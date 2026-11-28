@@ -21,6 +21,69 @@ test('连接失败只在已有本地启动配置通过时标可启动，不伪�
 test('单项ASR或字体文件预检失败不阻止其他能力出结果',async()=>{
  const input=fixture();input.providers.localAsr=()=>({options:()=>{throw Error('模型不存在');}});input.subtitleFonts.list=()=>{throw Error('字体目录不可读');};const report=await buyerEnvironment(input);assert.equal(report.items[1].status,'missing');assert.equal(report.items[5].status,'missing');assert.equal(report.canCreate,true);
 });
+function h3Fixture(){
+ const input=fixture();Object.assign(input.store.data.settings.provider,{avatarProtocol:'comfy-h3',avatarUrl:'http://127.0.0.1:8188'});
+ const nodes=['UNETLoader','CLIPLoader','VAELoader','LoraLoaderModelOnly','MiniMaxH3ImageToVideo','MiniMaxH3SigmaShift','RandomNoise','KSamplerSelect','BasicScheduler','BasicGuider','SamplerCustomAdvanced','VAEDecode','VAEDecodeAudio','CreateVideo','SaveVideo','LoadImage','LoadAudio','MiniMaxH3AddGuide'];
+ const info=Object.fromEntries(nodes.map(name=>[name,{input:{required:{}}}]));
+ const set=(name,field,values)=>{info[name].input.required[field]=[values];};
+ set('UNETLoader','unet_name',['minimax_h3_fl2va_pruned_int8_convrot.safetensors']);set('UNETLoader','weight_dtype',['default']);
+ set('CLIPLoader','clip_name',['qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors']);set('CLIPLoader','type',['minimax']);set('CLIPLoader','device',['default']);
+ set('VAELoader','vae_name',['minimax_h3_video_vae_int8_convrot.safetensors','minimax_h3_audio_vae_fp32.safetensors']);
+ set('LoraLoaderModelOnly','lora_name',['minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors']);
+ set('KSamplerSelect','sampler_name',['res_multistep']);set('BasicScheduler','scheduler',['simple']);set('CreateVideo','bit_depth',[8,10]);set('SaveVideo','format',['auto']);set('SaveVideo','format.codec',['auto']);
+ info.MiniMaxH3ImageToVideo.input.required.first_frame=['IMAGE'];
+ for(const field of ['positive','latent','frame_idx','audio_vae','audio'])info.MiniMaxH3AddGuide.input.required[field]=['INPUT'];
+ const requests=[];
+ input.fetch=async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>info};};
+ // 环境检查不能通过生成封装或环境管理器启动服务。
+ input.providers.comfyH3=()=>{throw Error('禁止构建生成服务');};
+ input.localEnvironment.ensureComfy=()=>{throw Error('禁止启动服务');};
+ return {input,info,requests};
+}
+
+test('H3 形象模式按实际音频引导节点与权重预检，不再要求 MuseTalk',async()=>{
+ const {input,requests}=h3Fixture(),before=structuredClone(input.store.data),report=await buyerEnvironment(input),avatar=report.items.find(row=>row.id==='avatar');
+ assert.equal(avatar.status,'ready');assert.equal(avatar.inferenceVerified,false);assert.match(avatar.message,/音频引导/);assert.match(avatar.guide,/不依赖 MuseTalk/);
+ assert.equal(requests.length,1);assert.equal(requests[0].url,'http://127.0.0.1:8188/object_info');assert.equal(requests[0].options.method,'GET');assert.equal(requests[0].options.redirect,'error');assert(requests[0].options.signal instanceof AbortSignal);assert.equal(requests[0].options.body,undefined);assert.deepEqual(input.store.data,before);
+});
+
+test('Comfy 和分镜节点可用不能掩盖缺失的声音引导节点或输入',async()=>{
+ for(const mutate of [info=>delete info.MiniMaxH3AddGuide,info=>delete info.LoadAudio,info=>delete info.MiniMaxH3AddGuide.input.required.audio_vae,info=>delete info.MiniMaxH3ImageToVideo.input.required.first_frame]){
+  const {input,info}=h3Fixture();mutate(info);const report=await buyerEnvironment(input),avatar=report.items.find(row=>row.id==='avatar');assert.equal(avatar.status,'missing');assert.equal(avatar.inferenceVerified,false);assert.match(avatar.message,/音频引导工作流仍缺少/);assert.equal(report.items.find(row=>row.id==='media').status,'ready');
+ }
+});
+
+test('H3 缺音频 VAE、固定权重或采样参数时不标就绪',async()=>{
+ for(const mutate of [info=>info.VAELoader.input.required.vae_name=[['minimax_h3_video_vae_int8_convrot.safetensors']],info=>info.UNETLoader.input.required.unet_name=[['其他模型']],info=>info.KSamplerSelect.input.required.sampler_name=[['euler']],info=>info.CLIPLoader.input.required.type=[['wan']],info=>info.CreateVideo.input.required.bit_depth=[[10]]]){
+  const {input,info}=h3Fixture();mutate(info);assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'missing');
+ }
+});
+
+test('H3 预检兼容 Comfy 新版 format 的嵌套编码枚举',async()=>{
+ const {input,info}=h3Fixture();delete info.SaveVideo.input.required['format.codec'];info.SaveVideo.input.required.format=['COMFY_DYNAMICCOMBO_V3',{options:[{key:'auto',inputs:{required:{codec:[['auto','h264']]}}}]}];
+ assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'ready');
+ info.SaveVideo.input.required.format[1].options[0].inputs.required.codec=[['h264']];assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'missing');
+});
+
+test('H3 HTTP错误、超时或无效节点响应不影响其余检查',async()=>{
+ for(const fetcher of [async()=>({ok:false}),async()=>{throw new DOMException('超时','TimeoutError');},async()=>({ok:true,json:async()=>null}),async()=>({ok:true,json:async()=>{throw new SyntaxError('无效JSON');}})]){
+  const {input}=h3Fixture();input.fetch=fetcher;const report=await buyerEnvironment(input);assert.equal(report.items.find(row=>row.id==='avatar').status,'missing');assert.equal(report.items.find(row=>row.id==='fonts').status,'ready');assert.equal(report.canCreate,true);
+ }
+});
+
+test('H3 请求超时信号可中断读取且不会重试',async()=>{
+ const {input}=h3Fixture();input.h3TimeoutMs=5;let calls=0;
+ input.fetch=async(url,{signal})=>{calls++;await new Promise((resolve,reject)=>{const timer=setTimeout(resolve,1000);signal.addEventListener('abort',()=>{clearTimeout(timer);reject(signal.reason);},{once:true});});throw Error('不应等到此处');};
+ assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'missing');assert.equal(calls,1);
+});
+
+test('H3 错误地址在发出请求前拒绝，其他模式不请求 Comfy',async()=>{
+ for(const address of ['https://127.0.0.1:8188','http://example.com:8188','http://user:password@127.0.0.1:8188','http://127.0.0.1:8188?token=private']){
+  const {input,requests}=h3Fixture();input.store.data.settings.provider.avatarUrl=address;assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'missing');assert.equal(requests.length,0);
+ }
+ const {input,requests}=h3Fixture();input.store.data.settings.provider.avatarProtocol='musetalk-local';assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'ready');assert.equal(requests.length,0);
+});
+
 test('买家错误保留中文可执行提示，过滤路径堆栈和纯技术异常',()=>{
  assert.equal(buyerErrorMessage(new Error('软件未激活，请先输入激活码')),'软件未激活，请先输入激活码');
  for(const value of [undefined,'ENOENT','读取失败 C:\\私有目录\\model.bin','读取失败 \\\\server\\secret','失败\n    at private (main.cjs:23:1)','失败 Traceback:']){const message=buyerErrorMessage(value);assert.match(message,/请检查/);assert(!/C:|server|Traceback|ENOENT|main.cjs/.test(message));}

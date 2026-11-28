@@ -31,6 +31,7 @@ import {runAvatarAction} from '../avatar-action.mjs';
 import ExtractionPanel from '../components/ExtractionPanel.vue';
 import {batchOwnsOperationStatus} from '../extract-batch-ui.mjs';
 import WorkflowStatus from '../components/WorkflowStatus.vue';
+import WorkflowModels from '../components/WorkflowModels.vue';
 import OperationStatus from '../components/OperationStatus.vue';
 import {call} from '../api';
 import {recognitionSnapshot,canApplyRecognition} from '../recognition-state';
@@ -102,6 +103,7 @@ function formatTime(n){return Number(n||0).toFixed(2);}
   <section class="workflow-main workflow-main-full"><nav class="workflow-step-navigation" aria-label="创作步骤"><button v-for="(name,i) in stepNames" :key="i" :class="{active:activeStep===i}" :aria-current="activeStep===i?'step':undefined" :disabled="stepNavigating||!!busy||workflowLocked" @click="goStep(i)"><span class="workflow-step-number">{{i+1}}</span><span>{{name}}</span></button></nav><h2 class="page-title">{{stepNames[activeStep]}}<span v-if="view==='old'" class="subtle">同一任务 · 紧凑视图</span></h2>
     <div v-if="view==='old'" class="legacy-strip"><button v-for="(name,i) in stepNames" :key="i" :class="{active:activeStep===i}" :disabled="stepNavigating" @click="goStep(i)">{{i+1}} {{name}}<small>{{i<2?'文案':i<4?'生成':'制作'}}</small></button></div>
     <section class="stage-body" :class="['stage-'+activeStep,{'stage-story':activeStep===3&&['story','product'].includes(d.video.mode)}]" :inert="workflowLocked">
+      <WorkflowModels :step="activeStep"/>
       <template v-if="activeStep===0"><div class="segmented main-tabs"><button v-for="[id,label] in tabs" :key="id" :class="{active:d.tab===id}" @click="d.tab=id">{{label}}</button></div>
         <ExtractionPanel v-if="d.tab==='extract'" @batch-visible="visibleExtractionBatch=$event"/>
 

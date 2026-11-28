@@ -33,11 +33,11 @@ test('数字型号被改写或新增时拒绝，中文数字不冒认完全等�
  for(const units of [{u1:'USB给L8供电。',u2:'宽度为12厘米。'},{u1:'USB给L7供电。',u2:'宽度为20厘米。'},{u1:'USB给L7供电。',u2:'宽度十二厘米。'},{u1:'USB给L7供电。',u2:'12厘米宽3档'}])assert.throws(()=>assembleUnits(plan,{units}),/数字|标识/);
 });
 
-test('只有开头在调用模型前失败，一般自定义模板维持原执行方式',async()=>{
+test('只有开头的参考模板调用前失败，自定义模板仍返回原始正文并执行长度检查',async()=>{
  const {generateRewrite}=await import('../server/rewrite-generation.mjs');let calls=0;
- const provider={text:async()=>{calls++;return {text:'独立模板的返回'};}},input={fields:{sourceText:'先摆灯。',wordLimit:30},generation:{model:'本机模型'},template:{content:'模板',source:{kind:'reference-visible'}}};
+ const provider={text:async()=>{calls++;return {text:'独立模板的返回。'};}},input={fields:{sourceText:'先摆灯。',wordLimit:30},generation:{model:'本机模型'},template:{content:'模板',source:{kind:'reference-visible'}}};
  await assert.rejects(generateRewrite(provider,input,{}),/只有模板要求保留的开头/);assert.equal(calls,0);
- const result=await generateRewrite(provider,{...input,template:{content:'自定义模板'}},{});assert.equal(result.text,'独立模板的返回');assert.equal(calls,1);
+ const result=await generateRewrite(provider,{...input,template:{content:'自定义模板'}},{});assert.equal(result.text,'独立模板的返回。');assert.equal(result.attempts[0].rawText,'独立模板的返回。');assert.equal(calls,3);assert.equal(result.lengthAdjustment.inRange,false);
 });
 
 test('前导空白不导致保留开头误判，结构合格仍不代表质量通过',async()=>{
@@ -70,12 +70,12 @@ test('第二次仍校验失败时两次不同回包完整保留，不能自动�
  });assert.equal(calls,2);
 });
 
-test('网络或取消错误不触发纠正请求，普通模板仍单次调用',async()=>{
+test('网络或取消错误不触发纠正请求，普通模板长度合格时单次调用',async()=>{
  const {generateRewrite}=await import('../server/rewrite-generation.mjs');
  const input={fields:{sourceText:'先登记。把书分类摆好。',wordLimit:25},template:{content:'模板',source:{kind:'reference-visible'}},generation:{model:'fixture'}};let calls=0;
  await assert.rejects(generateRewrite({text:async()=>{calls++;throw Error('网络不可用');}},input,{}),/网络不可用/);assert.equal(calls,1);
  const controller=new AbortController();calls=0;
  await assert.rejects(generateRewrite({text:async()=>{calls++;controller.abort();return {text:'无效JSON'};}},input,{signal:controller.signal}),{name:'AbortError'});assert.equal(calls,1);
- calls=0;const ordinary={...input,template:{content:'普通模板'}};
- const result=await generateRewrite({text:async()=>{calls++;return {text:'普通模板的原始返回'};}},ordinary,{});assert.equal(calls,1);assert.equal(result.text,'普通模板的原始返回');
+ calls=0;const ordinaryText='普通模板的原始返回。',ordinary={...input,fields:{...input.fields,wordLimit:ordinaryText.length},template:{content:'普通模板'}};
+ const result=await generateRewrite({text:async()=>{calls++;return {text:ordinaryText};}},ordinary,{});assert.equal(calls,1);assert.equal(result.text,ordinaryText);
 });

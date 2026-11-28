@@ -58,4 +58,4 @@ class CreativeFeedback{
  }
  remove({revision,entryId,entryRevision}){return this.commit(revision,next=>{const entry=next.entries.find(e=>e.id===entryId);if(!entry||entry.revision!==entryRevision)throw Error('这条经验已变化，请刷新后重试');next.entries=next.entries.filter(e=>e.id!==entryId);});}
 }
-module.exports={CreativeFeedback,freezeLearning,feedbackSource,runScope};
+module.exports={CreativeFeedback,freezeLearning,feedbackSource,runScope,routeForRun};

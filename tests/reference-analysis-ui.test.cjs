@@ -10,9 +10,11 @@ function fixture(options={}){
  const studio={draft,state,busy,workflowLocked,save:options.save||(async()=>{}),notify:(...args)=>notices.push(args),refresh:async replace=>{refreshes.push(replace);if(options.refresh)await options.refresh(state,draft,replace);},act:async(label,work)=>{busy.value=label;try{return await work();}catch{return undefined;}finally{busy.value='';}}};
  const call=async(action,payload)=>{calls.push({action,payload});if(options.call)return options.call(action,payload,{draft,state});if(action==='analyzeReferenceVideo'){const output=report();state.value.runs.unshift({id:'analysis-1',draftId:'draft',type:'reference-analysis',status:'succeeded',snapshot:{sourceUrl:draft.value.sourceUrl},parameters:payload,output});return output;}if(action==='createReferenceScript'){const output={text:'这是根据我自己的主题和事实生成的一份可编辑文案，采用先提出问题、再逐条解释的结构。',sourceRunId:payload.runId,inputSignature:'signature',brief:payload.brief,qualityAccepted:false,stale:false};state.value.runs.unshift({id:'script-1',draftId:'draft',type:'reference-script',status:'succeeded',output});return output;}return true;};
  const source=compileScript(descriptor,{id:'reference-analysis-test'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
- const component=new Function('computed','inject','ref','watch','onBeforeUnmount','I','AssetPicker','call','mediaUrl',source)(computed,()=>studio,ref,watch,()=>{},{},{},call,id=>'/media/'+id);
+ const component=new Function('computed','inject','ref','watch','onBeforeUnmount','I','AssetPicker','ReferenceTechniques','Modal','call','mediaUrl',source)(computed,()=>studio,ref,watch,()=>{},{},{},{},{},call,id=>'/media/'+id);
  const vm=component.setup({}, {expose(){}});return {vm,draft,state,busy,workflowLocked,calls,refreshes,notices};
 }
+function restoreSilentReport(vm,review){const row=vm.historicalReports.value[0],output={...row.output,source:{...row.output.source,hasAudio:false},transcript:{text:'  ',segments:[]},outline:{text:'镜头先展示桌面的盒子，再观察盒子外观与摆放位置；此处仅为模型画面草案，物件名称仍待用户核对。',basis:'visual-analysis'},visual:{status:'succeeded',observations:[{time:0,description:'模型观察中的盒子，尚未经人工核对'}]},visualFactsReview:review};vm.restoreReport({...row,output});return output;}
+function savedReview(fact={}){return {revision:1,analysisRunId:'analysis-1',sourceAssetId:'video',sourceSha256:'hash',observationsSha256:'observations-fixture',reviewSha256:'review-fixture',facts:[{id:'entity',sample:0,name:'接砂盒',color:'米白色',structure:'不确定',use:'不确定',...fact}]};}
 
 test('新组件和Workflow真实模板可以编译，视频拆解页签接入唯一',()=>{
  for(const file of [filename,path.resolve(__dirname,'../src/views/Workflow.vue')]){const {descriptor,errors}=parse(fs.readFileSync(file,'utf8'),{filename:file});assert.deepEqual(errors,[]);compileScript(descriptor,{id:file});assert.deepEqual(compileTemplate({id:file,source:descriptor.template.content,filename:file}).errors,[]);}
@@ -93,4 +95,56 @@ test('从响应式历史报告恢复已核对实体，不对Vue代理直接struc
 test('实体采样跳转只定位暂停帧，解除参考冻结期间阻止重复操作',async()=>{
  let release;const {vm,draft,calls}=fixture({history:true,call:async(action)=>new Promise(resolve=>release=resolve)});let paused=0;vm.report.value.visual={status:'succeeded',observations:[{time:2.75,description:'盒子'}]};vm.factsPlayer.value={pause(){paused++;},currentTime:0};vm.seekSample(0);assert.equal(paused,1);assert.equal(vm.factsPlayer.value.currentTime,2.75);vm.seekSample(99);assert.equal(paused,1);
  draft.value.referenceSelection={sourceRunId:'analysis-1'};const pending=vm.detachReference();await Promise.resolve();assert.equal(vm.detaching.value,true);assert.equal(vm.locked.value,true);await vm.detachReference();assert.equal(calls.length,1);assert.equal(calls[0].action,'detachReferenceSource');release({});await pending;assert.equal(vm.locked.value,false);
+});
+
+test('无转写报告不能用创作要求、模型观察或画面草案替代事实，生成前零保存零调用',async()=>{
+ let saves=0;const {vm,calls,draft}=fixture({history:true,save:async()=>{saves++;}});const output=restoreSilentReport(vm);vm.brief.value='请用模型观察中的盒子生成详细宣传稿';
+ assert.equal(vm.needsCreationFacts.value,true);assert.equal(vm.hasTranscriptBasis.value,false);assert.equal(vm.hasSavedFactBasis.value,false);assert.match(vm.creationFactsMessage.value,/实体名称及至少一项颜色、结构或用途/);await vm.createScript();
+ assert.equal(saves,0);assert.equal(calls.length,0);assert.equal(vm.scriptWorking.value,false);assert.match(vm.error.value,/不能生成或选用创作稿/);assert.equal(vm.sourceScript.value,output.outline.text);assert.equal(draft.value.sourceText,'保持原有文案');
+ // 这一门禁仅约束创作稿，原有画面草案仍按原入口交给后台核对。
+ assert.equal(vm.canUseScript.value,true);await vm.useScript();assert.equal(calls[0].action,'useReferenceScript');assert.equal(calls[0].payload.kind,'outline');
+});
+
+test('全部不确定、只有名称或只有属性的已保存记录均不足以生成创作稿',async()=>{
+ const {vm,calls}=fixture({history:true});vm.brief.value='按参考结构写一段文案';
+ for(const fact of [{name:'不确定',color:'不确定'},...['待核实','待确认','待核对','未核实','未确认','未经核实','尚未确认','无法确认','不能确认','尚不明确'].map(name=>({name,color:'米白色'})),{name:'接砂盒',color:'不确定'},{name:'',color:'米白色'}]){
+  restoreSilentReport(vm,savedReview(fact));assert.equal(vm.factsDirty.value,false);assert.equal(vm.hasSavedFactBasis.value,false);assert.equal(vm.needsCreationFacts.value,true);await vm.createScript();
+ }
+ assert.equal(calls.length,0);
+});
+
+test('无转写时只认可匹配来源且已保存的事实，编辑未保存不会放行',async()=>{
+ let saves=0;const {vm,calls}=fixture({history:true,save:async()=>{saves++;}});restoreSilentReport(vm);vm.brief.value='描述已核对的外观';vm.addVisualFact();Object.assign(vm.visualFacts.value[0],savedReview().facts[0]);
+ assert.equal(vm.factsComplete.value,true);assert.equal(vm.needsCreationFacts.value,true);assert.match(vm.creationFactsMessage.value,/未保存/);await vm.createScript();assert.equal(saves,0);assert.equal(calls.length,0);
+ restoreSilentReport(vm,savedReview());assert.equal(vm.needsCreationFacts.value,false);vm.visualFacts.value[0].color='不确定';assert.equal(vm.needsCreationFacts.value,true);await vm.createScript();assert.equal(calls.length,0);
+ for(const [key,value]of [['analysisRunId','other-run'],['sourceAssetId','other-asset'],['sourceSha256','other-hash'],['observationsSha256',''],['reviewSha256','']]){restoreSilentReport(vm,{...savedReview(),[key]:value});assert.equal(vm.hasSavedFactBasis.value,false);await vm.createScript();}
+ assert.equal(saves,0);assert.equal(calls.length,0);
+});
+
+test('已保存的确定名称和任一确定属性可进入创作，其他属性可如实保留不确定',async()=>{
+ for(const field of ['color','structure','use']){
+  const {vm,calls}=fixture({history:true});restoreSilentReport(vm,savedReview({color:'不确定',structure:'不确定',use:'不确定',[field]:field==='color'?'米白色':field==='structure'?'盒体无筛孔':'接取猫砂结块'}));vm.brief.value='仅按已核对的事实创作';
+  assert.equal(vm.hasSavedFactBasis.value,true);assert.equal(vm.needsCreationFacts.value,false);await vm.createScript();assert.equal(calls[0].action,'createReferenceScript');assert.equal(vm.createdRunId.value,'script-1');assert.equal(vm.canUseScript.value,true);
+ }
+});
+
+test('有有效转写的正常报告不因缺少实体核对被新增门禁阻止',async()=>{
+ const {vm,calls}=fixture({history:true});vm.brief.value='根据原始台词改写';vm.report.value.visualFactsReview=savedReview({name:'不确定',color:'不确定'});assert.equal(vm.hasTranscriptBasis.value,true);assert.equal(vm.hasSavedFactBasis.value,false);assert.equal(vm.needsCreationFacts.value,false);await vm.createScript();assert.equal(calls[0].action,'createReferenceScript');
+});
+
+test('缺少事实的历史创作稿可查看但不能选用，既有正文不被清空',async()=>{
+ let saves=0;const {vm,calls,draft}=fixture({history:true,save:async()=>{saves++;}});restoreSilentReport(vm);const text='这是一份旧的创作稿，当前来源没有可靠转写，也没有完成实体事实核对，因此只能保留查看。';vm.restoreScript({id:'created-old',output:{text,sourceRunId:'analysis-1',brief:'旧要求'}});
+ assert.equal(vm.scriptMode.value,'created');assert.equal(vm.createdScript.value,text);assert.equal(vm.selectedScript.value,text);assert.equal(vm.canUseScript.value,false);await vm.useScript();assert.equal(calls.length,0);assert.equal(saves,0);assert.equal(draft.value.sourceText,'保持原有文案');assert.equal(vm.createdScript.value,text);
+ restoreSilentReport(vm,savedReview());vm.restoreScript({id:'created-old',output:{text,sourceRunId:'analysis-1'}});assert.equal(vm.canUseScript.value,true);draft.value.sourceUrl='新的来源';assert.equal(vm.sourceStale.value,true);assert.equal(vm.canUseScript.value,false);await vm.useScript();assert.equal(calls.length,0);
+});
+
+test('事实定位聚焦已滚入视口的区块，不转移到离屏按钮、不修改事实，来源变化和忙碌时不会执行',()=>{
+ const {vm,calls,draft,busy}=fixture({history:true});restoreSilentReport(vm);const events=[];vm.factsReviewSection.value={scrollIntoView:value=>events.push({type:'scroll',value}),focus:value=>events.push({type:'focus-section',value}),querySelector:()=>{throw Error('不应查询或聚焦可能在视口外的子控件');}};
+ vm.locateFactReview();assert.deepEqual(events,[{type:'scroll',value:{block:'start',behavior:'auto'}},{type:'focus-section',value:{preventScroll:true}}]);assert.equal(vm.visualFacts.value.length,0);assert.equal(calls.length,0);assert.match(descriptor.template.content,/ref="factsReviewSection"[^>]*tabindex="-1"/);
+ busy.value='保存中';vm.locateFactReview();busy.value='';draft.value.sourceUrl='新来源';vm.locateFactReview();assert.equal(events.length,2);assert.equal(vm.canLocateFacts.value,false);
+});
+
+test('没有可核对画面时提示重新观察，页面对禁用生成和历史只读提供明确说明',()=>{
+ const {vm}=fixture({history:true});vm.report.value.transcript={text:'',segments:[]};assert.equal(vm.needsCreationFacts.value,true);assert.equal(vm.canLocateFacts.value,false);
+ assert.match(descriptor.template.content,/先核对事实，再使用创作稿/);assert.match(descriptor.template.content,/去核对实体事实/);assert.match(descriptor.template.content,/请勾选“同时观察画面”后重新解析/);assert.match(descriptor.template.content,/needsCreationFacts\?'创作稿（仅供查看）'/);assert.match(descriptor.template.content,/:disabled="locked\|\|sourceStale\|\|needsCreationFacts\|\|!currentReportRunId/);
 });

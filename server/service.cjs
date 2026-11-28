@@ -211,7 +211,17 @@ function createService(root,secrets={get:async()=>'',set:async()=>{throw new Err
   for(const [action,method]of Object.entries({copyTopics:'topics',copyCandidates:'copies',useCopyCandidate:'use'}))handlers[action]=p=>copyStudio[method](p);
   const materials=new (require('./materials.cjs').Materials)(service);service.materials=materials;
   service.references=new(require('./reference-analysis.cjs').ReferenceAnalysis)(service);
-  handlers.analyzeReferenceVideo=p=>service.references.analyze(p);handlers.createReferenceScript=p=>service.references.create(p);handlers.useReferenceScript=p=>service.references.use(p);handlers.confirmReferenceVisualFacts=p=>service.references.confirmVisualFacts(p);handlers.detachReferenceSource=p=>service.references.detach(p);
+  service.techniques=new(require('./reference-techniques.cjs').ReferenceTechniques)(service);
+  handlers.referenceTechniquesState=p=>service.techniques.state(p);
+  handlers.learnReferenceTechniques=p=>service.techniques.learn(p);
+  handlers.updateReferenceTechniques=p=>service.techniques.update(p);
+  handlers.reviewReferenceTechniques=p=>service.techniques.review(p);
+  handlers.analyzeReferenceVideo=async p=>{
+   const output=await service.references.analyze(p),record=store.data.runs.find(r=>r.output===output);
+   // 技巧归纳失败不伪装成视频解析失败；原报告保留，界面独立显示学习状态。
+   if(record&&!output.stale){try{output.techniqueLearning=service.techniques.learn({id:p.id,runId:record.id});}catch(error){output.techniqueLearning={status:'not-saved',message:error.message};}}
+   store.save();return output;
+  };handlers.createReferenceScript=p=>service.references.create(p);handlers.useReferenceScript=p=>service.references.use(p);handlers.confirmReferenceVisualFacts=p=>service.references.confirmVisualFacts(p);handlers.detachReferenceSource=p=>service.references.detach(p);
   service.products=new(require('./product-studio.cjs').ProductStudio)(service,{pageReader:options.productBrowser});
   for(const [action,method]of Object.entries({collectProduct:'collect',createProductScript:'create',useProductScript:'useScript',syncProductShots:'sync',generateProductVideo:'generate',useProductVideo:'use'}))handlers[action]=p=>service.products[method](p);
   handlers.prepareProductIntroduction=p=>require('./product-introduction.cjs').prepareIntroduction(service.products,p);

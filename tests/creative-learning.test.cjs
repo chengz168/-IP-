@@ -8,7 +8,7 @@ function fixture(t){
  const listeners=process.listeners('exit').filter(fn=>!before.has(fn));t.after(()=>{for(const fn of listeners)process.removeListener('exit',fn);fs.rmSync(root,{recursive:true,force:true});});
  const d=s.store.draft();Object.assign(d,{template:'default',sourceText:'把桌面上散落的物品整理到固定位置，用完放回原处。',wordLimit:'60',creativePreset:{mode:'manual',presetId:'general',instruction:''}});
  Object.assign(s.store.data.settings.provider,{baseUrl:'http://127.0.0.1:11434',model:'test-local-model',textProtocol:'ollama',textMaxTokens:'1024'});
- s.requests=[];s.providers.request=async(url,options)=>{const body=JSON.parse(options.body);s.requests.push(body);return {json:async()=>({message:{content:'先把眼前的物品归到固定位置。每次使用后，再放回原处，下一次拿取时更容易找到。'},done_reason:'stop',prompt_eval_count:100,eval_count:50})};};
+ s.requests=[];s.providers.request=async(url,options)=>{const body=JSON.parse(options.body);s.requests.push(body);return {json:async()=>({message:{content:'先把眼前散落的物品整理好，各自归到固定的位置。每次使用结束，再把东西放回原处。按这个顺序整理，也把用完放回的动作做好。'},done_reason:'stop',prompt_eval_count:100,eval_count:50})};};
  s.store.save();return s;
 }
 const latest=s=>s.store.data.runs[0];

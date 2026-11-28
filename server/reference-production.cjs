@@ -1,5 +1,6 @@
 const fs=require('node:fs'),crypto=require('node:crypto');
 const {productionInput,currentPlan}=require('./video-production-plan.cjs');
+const {portableStructure}=require('./reference-script-quality.cjs');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 
 // 只从同一草稿的成功报告取制作依据，客户端画像不能代替来源凭据。
@@ -12,7 +13,17 @@ function productionReference(draft,data,{verifyFile=false,strict=false}={}){
  const asset=data.assets?.find(a=>a.id===source.assetId);if(!asset?.path||!fs.existsSync(asset.path))return reject();
  if(verifyFile){try{if(hash(fs.readFileSync(asset.path))!==source.sha256)return reject();}catch{return reject();}}
  const analysis=output.analysis||{},visual=output.visual?.status==='succeeded'?output.visual.observations||[]:[];
- try{return productionInput(draft,{reference:{sourceRunId:run.id,sourceSha256:source.sha256,contentType:analysis.contentType||'uncertain',summary:analysis.summary||'',reusableStructure:analysis.reusableStructure||[],sections:(analysis.sections||[]).map(s=>({label:s.label||'',purpose:s.purpose||'',basis:s.basis||'transcript',visualSamples:s.visualSamples||[]})),visualObservations:visual.map((s,sample)=>({sample,description:s.description}))}}).reference;}catch{return reject();}
+ try{
+  const structure=portableStructure(analysis);
+  const methods=[...new Set([structure.hook,...structure.sections,structure.ending].flatMap(row=>row.methods))];
+  // 原始报告留作审计，执行载荷只传固定方法标签；指纹保留报告修订后的失效保护。
+  const evidenceSha256=hash(JSON.stringify({analysis,visual}));
+  return productionInput(draft,{reference:{sourceRunId:run.id,sourceSha256:source.sha256,evidenceSha256,contentType:analysis.contentType||'uncertain',
+   summary:'参考仅提供内容组织方法；未核对观察不作为当前任务的实体、参数或性能事实。',
+   reusableStructure:methods,
+   sections:structure.sections.map((row,index)=>({label:row.stage,purpose:row.methods.join('；')||'按已确认正文组织本段内容',basis:row.basis,visualSamples:analysis.sections[index].visualSamples||[]})),
+   visualObservations:visual.map((_,sample)=>({sample,description:'采样编号仅用于定位原报告，未核对观察不作为当前任务事实。'}))}}).reference;
+ }catch{return reject();}
 }
 function trustedPlan(draft,data,options={}){
  const plan=currentPlan(draft);if(!plan)return null;

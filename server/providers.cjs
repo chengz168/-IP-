@@ -30,7 +30,8 @@ class Providers{
     const body=local?{model,messages,stream:false,think:false,...(schema?{format:schema}:{}),options:{num_predict:1200,temperature:0,num_ctx:8192}}:{model,messages,stream:false,max_tokens:1200,...(schema?{response_format:{type:'json_schema',json_schema:{name:'material_annotation',strict:true,schema}}}:{})};
     const endpoint=local?address(base).replace(/\/v1$/,'')+'/api/chat':address(base)+'/chat/completions';
     const headers={...(local?{}:await this.headers('vision')),'Content-Type':'application/json'},ticket=this.usageGuard?.reserve({capability:'vision',protocol:localOllama(local,base)?'ollama':'compatible',reservedTokens:Buffer.byteLength(system+user,'utf8')+1200+images.length*4096});let settled=false;
-    try{
+    let modelCall;try{
+    modelCall=require('./model-call-evidence.cjs').beginModelCall(ctx,{capability:'vision',model,protocol:local?'ollama':'compatible'});
     const response=await this.request(endpoint,{method:'POST',headers,body:JSON.stringify(body)},ctx),data=await response.json(),text=local?data.message?.content:data.choices?.[0]?.message?.content;
     if(typeof text!=='string'||!text.trim()||(local?data.done_reason:data.choices?.[0]?.finish_reason)==='length'){
       const error=new Error(typeof text!=='string'||!text.trim()?'视觉服务没有返回描述':'视觉模型输出不完整，原描述保留');
@@ -38,12 +39,14 @@ class Providers{
       error.evidence={usage:local?{prompt_tokens:data.prompt_eval_count,completion_tokens:data.eval_count}:data.usage||null,requestId:data.id||''};throw error;
     }
     const usage=local?{prompt_tokens:data.prompt_eval_count,completion_tokens:data.eval_count}:data.usage||null;settled=true;const usageRecord=ticket?this.usageGuard.succeed(ticket,usage):null;
+    modelCall?.('returned',data.model);
     return {text,model,protocol:local?'ollama':'compatible',requestId:data.id||'',usage,...(usageRecord&&!usageRecord.local?{usageRecord}:{})};
-    }catch(error){if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
+    }catch(error){modelCall?.(ctx?.signal?.aborted?'cancelled':'failed');if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
   }
   async text(system,user,ctx,{schema,model,temperature,maxTokens,thinking,presencePenalty}={}){
     // 固定本次任务的经验快照，后续修改只影响新任务；不介入取证、校对或图像模型。
     const learning=ctx?.creativeLearning;user+=require('./creative-learning.mjs').learningPrompt(learning);
+    const techniques=ctx?.techniqueLearning;user+=require('./reference-techniques.cjs').techniquesPrompt(techniques);
     const config=this.config(),requestedModel=model||config.model;if(!config.baseUrl||!requestedModel)throw new Error('请在设置 → 模型设置中配置文本服务地址和模型名称');
     const local=config.textProtocol==='ollama',transportTimeoutMs=textTimeoutSeconds(config)*1000;
     if(thinking!==undefined&&typeof thinking!=='boolean')throw Error('本地思考开关需为布尔值');
@@ -64,8 +67,9 @@ class Providers{
     const body=local?{model:requestedModel,messages,stream:false,think:thinking??false,...(schema?{format:schema}:{}),options:{num_predict:limit||2048,...(context?{num_ctx:context}:{}),...(presencePenalty!==undefined?{presence_penalty:presencePenalty}:{}),...(temperature!==undefined?{temperature}:schema?{temperature:0}:{})}}:{model:requestedModel,messages,stream:false,...(limit?{max_tokens:limit}:{}),...(temperature!==undefined?{temperature}:{}),...(schema?{response_format:{type:'json_schema',json_schema:{name:'subtitle_auxiliary',strict:true,schema}}}:{})};
     const endpoint=local?address(config.baseUrl).replace(/\/v1$/,'')+'/api/chat':address(config.baseUrl)+'/chat/completions';
     const headers={...(local?{}:await this.headers('text')),'Content-Type':'application/json'},ticket=this.usageGuard?.reserve({capability:'text',protocol:localOllama(local,config.baseUrl)?'ollama':'compatible',reservedTokens:Buffer.byteLength(system+user,'utf8')+(limit||2048)});let settled=false;
-    try{
-    ctx?.signal?.throwIfAborted();ctx?.learningUsed?.();
+    let modelCall;try{
+    ctx?.signal?.throwIfAborted();ctx?.learningUsed?.();ctx?.techniquesUsed?.();
+    modelCall=require('./model-call-evidence.cjs').beginModelCall(ctx,{capability:'text',model:requestedModel,protocol:local?'ollama':'compatible'});
     const response=await this.request(endpoint,{method:'POST',headers,body:JSON.stringify(body)},ctx,transportTimeoutMs);
     let data;try{data=await response.json();}catch(error){if(ctx?.signal?.aborted)throw Error('请求已停止');if(error.name==='AbortError'||error.name==='TimeoutError')throw Error('模型服务请求超时');throw error;}const text=local?data.message?.content:data.choices?.[0]?.message?.content;
     const finishReason=local?data.done_reason:data.choices?.[0]?.finish_reason;
@@ -82,8 +86,9 @@ class Providers{
       throw error;
     }
     const usage=local?{prompt_tokens:data.prompt_eval_count,completion_tokens:data.eval_count}:data.usage||null;settled=true;const usageRecord=ticket?this.usageGuard.succeed(ticket,usage):null;
+    modelCall?.('returned',data.model);
     return {text,requestId:data.id||'',usage,...(learning?.entries?.length?{creativeLearning:structuredClone(learning)}:{}),...(usageRecord&&!usageRecord.local?{usageRecord}:{}),request:{model:requestedModel,protocol:local?'ollama':'compatible',transportTimeoutMs,messages,parameters:local?{think:body.think,...body.options,...(schema?{format:schema}:{})}:{...(limit?{max_tokens:limit}:{}),...(temperature!==undefined?{temperature}:{}),...(schema?{response_format:body.response_format}:{})}},finishReason};
-    }catch(error){if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
+    }catch(error){modelCall?.(ctx?.signal?.aborted?'cancelled':'failed');if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
   }
   async speech(draft,ctx,context){
     const {speechContext,speechRequest,speechEvidence}=require('./speech-request.cjs');context=context||speechContext(this.store.data);const config=context.provider,request=speechRequest(draft,context);if(config.ttsProtocol==='windows')return new WindowsSpeech(this.store,this.media).synthesize(draft,ctx,config);

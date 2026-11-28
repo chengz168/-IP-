@@ -4,6 +4,7 @@ import {call} from '../api';
 import '../creative-presets.css';
 import {creativeStageNames} from '../../server/production-skills.mjs';
 import CreativeLearning from './CreativeLearning.vue';
+import ReferenceTechniques from './ReferenceTechniques.vue';
 import Modal from './Modal.vue';
 import {learningStages} from '../../server/creative-learning.mjs';
 
@@ -12,9 +13,12 @@ const {draft:d,state,busy,workflowLocked,save,refresh}=inject('studio');
 const catalog=ref([]),route=ref(null),mode=ref('auto'),presetId=ref(''),instruction=ref(''),error=ref(''),loading=ref(false),saving=ref(false);
 const saved=ref(''),loaded=ref(false);
 const learningOpen=ref(false);
+const techniquesOpen=ref(false);
+const techniquesPending=ref(false);
 let requestToken=0,saveToken=0,refreshTimer;
 const stageNames={...creativeStageNames,analysis:'参考拆解'};
 const selection=()=>({mode:mode.value,presetId:presetId.value,instruction:instruction.value});
+const draftInput=()=>JSON.stringify({...d.value,updatedAt:undefined});
 const normalize=value=>({mode:['auto','manual','off'].includes(value?.mode)?value.mode:'auto',presetId:String(value?.presetId||''),instruction:String(value?.instruction||'')});
 const dirty=computed(()=>JSON.stringify(selection())!==saved.value);
 const locked=computed(()=>props.disabled||!!busy?.value||!!workflowLocked?.value||saving.value);
@@ -40,15 +44,15 @@ function applyContentProfile(){
 }
 function setSelection(value){const next=normalize(value);mode.value=next.mode;presetId.value=next.presetId;instruction.value=next.instruction;saved.value=JSON.stringify(next);}
 async function loadPreview(){
- const token=++requestToken,id=d.value.id,stage=props.stage;loading.value=true;error.value='';
+ const token=++requestToken,id=d.value.id,stage=props.stage,context=JSON.stringify(props.context);loading.value=true;error.value='';
  try{
   const result=await call('creativePresetPreview',{id,stage,context:props.context});
-  if(token!==requestToken||id!==d.value.id||stage!==props.stage)return;
+  if(token!==requestToken||id!==d.value.id||stage!==props.stage||context!==JSON.stringify(props.context))return;
   catalog.value=Array.isArray(result.catalog)?result.catalog:[];route.value=result.route||null;
   // 推荐刷新不能覆盖用户尚未保存的选择或要求。
   if(!loaded.value&&!dirty.value)setSelection(result.selection||d.value.creativePreset);
   loaded.value=true;
- }catch(e){if(token===requestToken&&id===d.value.id)error.value='预设读取失败：'+e.message;}
+ }catch(e){if(token===requestToken&&id===d.value.id&&stage===props.stage&&context===JSON.stringify(props.context))error.value='预设读取失败：'+e.message;}
  finally{if(token===requestToken)loading.value=false;}
 }
 async function persist(){
@@ -56,17 +60,20 @@ async function persist(){
  const token=++saveToken,id=d.value.id,stage=props.stage,value=selection();saving.value=true;error.value='';
  try{
   // 先通过现有草稿保存入口保护同页未保存的资料，再保存预设。
-  await save();if(token!==saveToken||id!==d.value.id||stage!==props.stage)return;
+  await save();if(token!==saveToken||id!==d.value.id||stage!==props.stage)return;const input=draftInput();
   await call('saveCreativePreset',{id,selection:value});
   if(token!==saveToken||id!==d.value.id||stage!==props.stage)return;
-  await refresh(true);if(token!==saveToken||id!==d.value.id||stage!==props.stage)return;
+  if(draftInput()!==input){error.value='同页内容已变化，预设已保存到原任务，未覆盖当前编辑；请先保存当前内容再刷新推荐。';return;}
+  let inputPreserved=true;
+  await refresh(true,{expectedId:id,guard:()=>inputPreserved=token===saveToken&&id===d.value.id&&stage===props.stage&&draftInput()===input});if(token!==saveToken||id!==d.value.id||stage!==props.stage)return;
+  if(!inputPreserved){error.value='同页内容已变化，预设已保存到原任务，未覆盖当前编辑；请先保存当前内容再刷新推荐。';return;}
   setSelection(value);await loadPreview();
  }catch(e){if(token===saveToken&&id===d.value.id)error.value='预设保存失败：'+e.message;}
  finally{if(token===saveToken)saving.value=false;}
 }
-function reset(){clearTimeout(refreshTimer);requestToken++;saveToken++;route.value=null;catalog.value=[];loading.value=false;saving.value=false;loaded.value=false;error.value='';setSelection(d.value.creativePreset);loadPreview();}
-watch([()=>d.value.id,()=>props.stage],reset,{immediate:true});
-watch(()=>JSON.stringify(props.context),()=>loadPreview());
+function reset(){clearTimeout(refreshTimer);requestToken++;saveToken++;learningOpen.value=false;techniquesOpen.value=false;techniquesPending.value=false;route.value=null;catalog.value=[];loading.value=false;saving.value=false;loaded.value=false;error.value='';setSelection(d.value.creativePreset);loadPreview();}
+watch([()=>d.value.id,()=>props.stage],reset,{immediate:true,flush:'sync'});
+watch(()=>JSON.stringify(props.context),()=>loadPreview(),{flush:'sync'});
 // 同任务的保存或后台刷新只更新推荐；编辑中的补充要求继续保留。
 watch(()=>JSON.stringify({selection:d.value.creativePreset,text:d.value.sourceText,final:d.value.finalText,product:d.value.product,topic:d.value.topic,marketing:d.value.marketing,tab:d.value.tab}),()=>{
  if(!dirty.value)setSelection(d.value.creativePreset);
@@ -98,11 +105,12 @@ onBeforeUnmount(()=>{clearTimeout(refreshTimer);requestToken++;saveToken++;});
    <p v-if="error" class="creative-presets-error" role="alert">{{error}}</p>
    <details v-if="route" class="creative-presets-rules"><summary>查看已保存设置的阶段规则与来源</summary><p class="creative-presets-help">{{routeTitle}}<template v-if="route.version"> · 版本 {{route.version}}</template>。推荐用于本阶段，实际采用情况以生成记录为准。</p><ul v-if="rules.length"><li v-for="(rule,index) in rules" :key="index">{{rule}}</li></ul><p v-else class="creative-presets-help">{{route.mode==='off'?'当前已关闭创作预设。':'此预设当前阶段没有附加规则，沿用原有生成要求。'}}</p><div v-if="sourceRows.length" class="creative-presets-sources"><p>公开方法来源（可核查资料地址）</p><div v-for="(source,index) in sourceRows" :key="index"><strong>{{source.name}}</strong><small v-if="source.version">{{source.version}}</small><small v-if="source.license">许可：{{source.license}}</small><code v-if="source.url">{{source.url}}</code></div></div></details>
    <p v-if="route?.skills?.length" class="creative-presets-help">本阶段将组合：{{route.skills.map(skill=>skill.name).join('、')}}。详情可在设置 → 提示词管理 → 创作技能库查看。</p>
-   <div v-if="learningStages[stage]" class="creative-learning-entry"><span>对生成结果反馈，让同类任务记住你的表达与镜头偏好。</span><button type="button" @click="learningOpen=true">创作反馈与经验</button></div>
+   <div v-if="learningStages[stage]" class="creative-learning-entry"><span>按类型调用对标技巧，并记录自己的创作偏好。</span><button type="button" :disabled="locked" @click="techniquesOpen=true">对标制作技能</button><button type="button" :disabled="locked" @click="learningOpen=true">创作反馈与经验</button></div>
    <p v-if="actual" class="creative-presets-actual">最近生成实际采用：{{actual.name||actual.id||'创作预设'}}<template v-if="actual.version"> · 版本 {{actual.version}}</template><template v-if="actual.skills?.length"> · {{actual.skills.map(skill=>skill.name).join('、')}}</template>。</p>
   </div>
  </details>
  <Modal v-if="learningOpen" title="创作反馈与经验" variant="learning-feedback" wide :mask-closable="false" @close="learningOpen=false"><CreativeLearning :stage="stage"/><template #footer><button type="button" @click="learningOpen=false">返回创作</button></template></Modal>
+ <Modal v-if="techniquesOpen" title="对标制作技能" variant="reference-techniques" wide :mask-closable="false" :close-disabled="techniquesPending" @close="techniquesOpen=false"><ReferenceTechniques :stage="stage" :disabled="locked" @busy-change="techniquesPending=$event"/><template #footer><button type="button" :disabled="techniquesPending" @click="techniquesOpen=false">返回创作</button></template></Modal>
 </template>
 
 <style>

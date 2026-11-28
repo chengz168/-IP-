@@ -1,0 +1,16 @@
+/* 两个入口共用弹窗布局，长内容只在正文区域滚动。 */
+.reference-techniques-modal{width:min(960px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);min-height:0}
+.reference-techniques-modal>header,.reference-techniques-modal>footer{flex:none;min-width:0;gap:12px}
+.reference-techniques-modal>header h2{min-width:0;overflow-wrap:anywhere}
+.reference-techniques-modal>.modal-body{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.reference-techniques-modal>footer{flex-wrap:wrap}
+.reference-techniques :is(button,summary){white-space:normal;overflow-wrap:anywhere;min-height:36px}
+.reference-techniques .techniques-heading>div{flex:1;min-width:0}
+.reference-techniques .technique-card>header>div{min-width:0;flex:1 1 220px}
+.reference-techniques :is(h3,h4,li,label){overflow-wrap:anywhere}
+.reference-techniques :is(.techniques-toolbar,.technique-review) label{margin:0}
+.reference-techniques :is(select,textarea){max-width:100%}
+.reference-techniques .technique-review>div{flex-wrap:wrap}
+.reference-techniques video{width:100%;object-fit:contain}
+.reference-techniques .techniques-error{padding:10px 12px;border:1px solid #a86565;border-radius:7px;background:#8b343414}
+@media(max-width:680px){.reference-techniques-modal>.modal-body{padding:16px}.reference-techniques-modal>header,.reference-techniques-modal>footer{padding:14px 16px}.reference-techniques .technique-card{padding:12px}.reference-techniques .techniques-heading,.reference-techniques .techniques-toolbar{align-items:stretch}.reference-techniques .techniques-heading>div{flex-basis:100%}}

@@ -5,7 +5,7 @@ import {creativePresetPrompt} from './creative-presets.mjs';
 
 export async function generateRewrite(providers,input,ctx){
  const request=rewriteRequest(input),reference=input.template.source?.kind==='reference-visible';
- if(!reference)return {...await providers.text(request.system,request.user+creativePresetPrompt(input.creativePreset),ctx,{model:input.generation.model,...rewriteModelOptions(input)}),wrapperSource:request.wrapperSource,creativePreset:input.creativePreset};
+ if(!reference)return (await import('./rewrite-length-adjustment.mjs')).generateLengthAdjustedRewrite(providers,input,ctx,request);
  const execution=rewriteExecutionSystem(input);
  if(Number(input.fields.wordLimit)>=600&&Number(input.fields.wordLimit)>input.fields.sourceText.length*1.5)return (await import('./rewrite-expansion.mjs')).generateExpansion(providers,input,ctx,execution);
  const plan=rewriteUnits(input.fields.sourceText,input.fields.wordLimit),protectedClauses=negativeClauses(input.fields.sourceText),wrapperSource='local-reference-rewrite-units-v2';

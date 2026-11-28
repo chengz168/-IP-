@@ -12,14 +12,16 @@ function object(value,label){if(!value||typeof value!=='object'||Array.isArray(v
 function strings(value,label,maxItems,maxLength){if(value===undefined)return [];if(!Array.isArray(value)||value.length>maxItems)throw Error(label+'数量无效');return value.map(item=>text(item,label,maxLength,true));}
 function normalizedReference(value){
  if(value===undefined||value===null)return null;object(value,'参考制作依据');
- const allowed=['sourceRunId','sourceSha256','contentType','summary','reusableStructure','sections','visualObservations'];
+ const allowed=['sourceRunId','sourceSha256','evidenceSha256','contentType','summary','reusableStructure','sections','visualObservations'];
  if(Object.keys(value).some(key=>!allowed.includes(key)))throw Error('参考制作依据包含未授权字段');
  const sourceRunId=text(value.sourceRunId,'参考执行记录',160,true),sourceSha256=text(value.sourceSha256,'参考来源哈希',64,true);
  if(!/^[a-f0-9]{64}$/i.test(sourceSha256)||!['spoken','music-visual','mixed','uncertain','visual'].includes(value.contentType))throw Error('参考来源哈希或内容类型无效');
+ const evidenceSha256=value.evidenceSha256===undefined?undefined:text(value.evidenceSha256,'参考报告依据哈希',64,true);
+ if(evidenceSha256!==undefined&&!/^[a-f0-9]{64}$/i.test(evidenceSha256))throw Error('参考报告依据哈希无效');
  if(!Array.isArray(value.sections||[])||(value.sections||[]).length>100||!Array.isArray(value.visualObservations||[])||(value.visualObservations||[]).length>100)throw Error('参考结构或画面观察数量无效');
  const sections=(value.sections||[]).map(row=>{object(row,'参考段落');if(!['transcript','visual','none'].includes(row.basis)||!Array.isArray(row.visualSamples||[])||(row.visualSamples||[]).length>100||(row.visualSamples||[]).some(n=>!Number.isSafeInteger(n)||n<0))throw Error('参考段落证据无效');return {label:text(row.label,'参考段落名称',300),purpose:text(row.purpose,'参考段落用途',3000),basis:row.basis,visualSamples:[...(row.visualSamples||[])]};});
  const visualObservations=(value.visualObservations||[]).map(row=>{object(row,'画面采样');if(!Number.isSafeInteger(row.sample)||row.sample<0)throw Error('画面采样编号无效');return {sample:row.sample,description:text(row.description,'画面观察',5000,true)};});
- return {sourceRunId,sourceSha256:sourceSha256.toLowerCase(),contentType:value.contentType,summary:text(value.summary,'参考摘要',5000),reusableStructure:strings(value.reusableStructure,'参考结构',100,1500),sections,visualObservations};
+ return {sourceRunId,sourceSha256:sourceSha256.toLowerCase(),...(evidenceSha256===undefined?{}:{evidenceSha256:evidenceSha256.toLowerCase()}),contentType:value.contentType,summary:text(value.summary,'参考摘要',5000),reusableStructure:strings(value.reusableStructure,'参考结构',100,1500),sections,visualObservations};
 }
 function productionInput(draft,{reference}={}){
  object(draft,'制作任务');const p=draft.product||{};object(p,'商品资料');
@@ -101,7 +103,7 @@ async function inferProductionPlan({draft,reference,providers,ctx={}}){
  if(!input.text.trim())return fallback('没有可判断的最终文案');
  let config;try{config=localConfiguration(providers);}catch{return fallback('本地文本配置不可读取');}
  if(!config)return fallback('当前未配置可用的回环地址本地文本模型，未调用云服务');
- const effectiveSystem=system+'\n题材枚举释义：'+JSON.stringify(contentTypeCatalog().map(({id,name})=>({id,name})))+'。优先选与完整正文含义匹配的题材，仅在确实无法判断时选unknown；例如解释原理或概念可选knowledge，不要求原文必须出现“科普”二字。';
+ const effectiveSystem=system+'\n参考中的抽象方法只供制作方式规划，不能作为当前任务的实体、参数或性能事实；evidenceSha256仅为报告修订校验指纹，不是内容证据。\n题材枚举释义：'+JSON.stringify(contentTypeCatalog().map(({id,name})=>({id,name})))+'。优先选与完整正文含义匹配的题材，仅在确实无法判断时选unknown；例如解释原理或概念可选knowledge，不要求原文必须出现“科普”二字。';
  const user=JSON.stringify(input),bytes=Buffer.byteLength(effectiveSystem+user,'utf8'),context=Number(config.textContextTokens)||32768;
  if(input.text.length>MAX_SOURCE||bytes>MAX_INPUT_BYTES||bytes+1400+512>context)return fallback('完整文案与参考超过本次保守上下文预算，未截断正文或提交模型');
  let response;const settings={schema,maxTokens:1400,thinking:false,temperature:0};
