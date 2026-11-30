@@ -43,6 +43,19 @@ function validateStory(value){
 }
 // 商品事实只参与指定商品或含该商品的镜头；隔离标记只影响提示确实变化的派生输入。
 function commerceImagePromptScope(s,{assetId,assetIds=[]}={}){if(s.commerceBinding===undefined)return undefined;const productId=s.commerceBinding.productAsset.id;return {version:2,includeProductFacts:assetId!==undefined?assetId===productId:assetIds.includes(productId)};}
+// 仅明确商品在画外的本地H3资产镜隔离自动来源段；不靠缺少绑定推断画面语义。
+function commerceVideoPromptScope(s,shot,{protocol,instruction=''}={}){
+ if(protocol!=='comfy-h3'||s.commerceBinding===undefined||s.productIntroduction||shot.referenceMode!=='assets'||!Array.isArray(shot.assetIds)||shot.assetIds.includes(s.commerceBinding.productAsset.id))return undefined;
+ const fields=['visual','action','camera','imagePrompt','videoPrompt'].map(key=>String(shot[key]||''));fields.push(String(instruction||''));
+ // 保守准入只识别当前镜头的独立陈述，不解释条件、提问、反问或双重否定。
+ const uncertain=/[?？]|如果|假如|假设|如需|除非|只要|只有|否则|若|当|一旦|等到|直到|待到|在[^，,。；;！!\r\n]*(?:时|后)|是否|能否|可否|要不要|吗|么|并非|不是|不再(?:要求|限制|强调)|不能不|不要|取消|无需|不用|不必|不需要|未要求|没要求|不要求|第[一二三四五六七八九十百零〇\d、，,至到和及\-－—]+镜|镜头\s*\d/u;
+ if(fields.some(value=>uncertain.test(value)))return undefined;
+ const declaration=/(^|[，,。；;！!\r\n])\s*(?:商品|产品)(?:\s*(?:与|和|及)\s*(?:双手|手部|手))?\s*(?:均|全程|始终|全部)?\s*(?:在画外|不入画|不出镜)(?=\s*(?:$|[，,。；;！!\r\n]))/gu;
+ if(!fields[0].match(declaration))return undefined;
+ const productName=s.assets?.find(asset=>asset.id===s.commerceBinding.productAsset.id)?.name;
+ if(fields.some(value=>{const rest=value.replace(declaration,'$1');return /商品|产品/u.test(rest)||Boolean(productName&&rest.includes(productName));}))return undefined;
+ return {version:1,includeProductFacts:false};
+}
 // 已核对商品prop是来源输入，保留原图候选签名；非商品资产旧污染候选不能沿用新规则。
 function commerceAssetInput(s,a){if(s.commerceBinding===undefined)return {};const projection=require('./story-commerce.cjs').commerceFingerprint(s);return s.commerceBinding.productAsset.id===a.id?{}:{...projection,commerceImagePromptScope:commerceImagePromptScope(s,{assetId:a.id})};}
 function assetInput(s,a){return {...(s.productionPlanHash?{productionPlanHash:s.productionPlanHash}:{}),...(s.referenceFacts?{referenceFacts:s.referenceFacts}:{}),...commerceAssetInput(s,a),aspect:s.aspect,style:s.style,instructions:s.instructions,kind:a.kind,name:a.name,description:a.description,prompt:a.prompt};}
@@ -61,4 +74,4 @@ function reconcile(before,after){
  }
  return after;
 }
-module.exports={hash,uid,createStory,validateStory,assetInput,shotInput,videoInput,validateVideoControls,reconcile,frozenProductIcons,storyAudioMix,commerceImagePromptScope};
+module.exports={hash,uid,createStory,validateStory,assetInput,shotInput,videoInput,validateVideoControls,reconcile,frozenProductIcons,storyAudioMix,commerceImagePromptScope,commerceVideoPromptScope};
