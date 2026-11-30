@@ -10,7 +10,7 @@ const DEFAULT_H3='minimax_h3_fl2va_pruned_int8_convrot.safetensors';
 const DEFAULT_REFERENCE_H3='minimax_h3_ref2va_pruned_int8_convrot.safetensors';
 const REFERENCE_H3_LORA='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors';
 const Z_IMAGE_DEFAULTS={storyImageZUnet:'z_image_turbo_bf16.safetensors',storyImageZClip:'qwen_3_4b.safetensors',storyImageZVae:'ae.safetensors'};
-const PROMPT_COMPILER_VERSION=9;
+const PROMPT_COMPILER_VERSION=10;
 // 绑定描述与提示词都可能包含外观约束，不能用二选一回退丢掉其中一份。
 function referenceRequirements(ref){return [...new Set([ref.description,ref.prompt].filter(value=>typeof value==='string'&&value.trim()).map(value=>value.trim()))].join('; ');}
 function imageArchitecture(config={}){const value=config.storyImageArchitecture||'sdxl';if(!['sdxl','z-image-turbo'].includes(value))throw Error('图片架构尚未接入，请选择SDXL或Z-Image Turbo');return value;}

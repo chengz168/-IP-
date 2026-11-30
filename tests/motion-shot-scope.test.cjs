@@ -39,3 +39,81 @@ test('本镜排除电脑时移开屏幕内容描述，保留文字禁令和原�
  const protectedSource={...source,storyInstructions:'屏幕显示必须保持隐私遮挡。'};
  assert.deepEqual(scopeMotionSource(protectedSource).effective,protectedSource);
 });
+
+test('可信当前镜号移开其他编号镜的客厅编排，保留本镜白底及共同时间约束',()=>{
+ const source={visual:'白底商品插入。',action:'羽毛先弯动，然后回稳。',storyInstructions:'共六镜，每镜5秒。第1、2、4、5、6镜在同一明亮客厅，双角色按既定顺序单人反打，人物身份、服装和空间关系延续。第3镜是独立白底商品插入镜头，只展示原商品；瓶仅为布景。第3镜不出现人物、手、猫或桌面。音乐关闭，保留原对白。'};
+ const before=structuredClone(source),result=scopeMotionSource(source,{currentShotNumber:3});
+ assert.deepEqual(source,before);
+ assert.doesNotMatch(result.effective.storyInstructions,/共六镜|明亮客厅|双角色/);
+ assert.match(result.effective.storyInstructions,/每镜5秒/);
+ assert.match(result.effective.storyInstructions,/第3镜是独立白底/);
+ assert.match(result.effective.storyInstructions,/第3镜不出现人物、手、猫或桌面/);
+ assert.match(result.effective.storyInstructions,/音乐关闭，保留原对白/);
+ assert.equal(result.effective.action,source.action);
+ assert.deepEqual(result.omitted.map(row=>row.reason),['整集镜头总数','明确仅属于其他编号镜头']);
+ assert.equal(result.omitted[1].text,'第1、2、4、5、6镜在同一明亮客厅，双角色按既定顺序单人反打，人物身份、服装和空间关系延续。');
+});
+
+test('包含本镜的编号集合及本镜禁令整句保留，不被旧整集启发式再删除',()=>{
+ const source={style:'第1、3、5镜头分别使用不同景别。',storyInstructions:'第1、3、5镜必须保持商品结构。第3镜禁止人物入画。第3镜中景和近景交替。所有镜头不得生成水印。'};
+ const result=scopeMotionSource(source,{currentShotNumber:3});
+ assert.deepEqual(result.effective,source);
+ assert.deepEqual(result.omitted,[]);
+});
+
+test('其他编号的禁止条款仅移开明确作用于那些镜的部分，跨镜禁止规则继续保留',()=>{
+ const source={storyInstructions:'第1、2镜禁止人物入画。第3镜禁止字幕。所有镜头禁止切镜。第1、2镜不得改变第3镜的商品结构。第1、2镜禁止水印，所有镜头都必须遵守。第1、2镜画面简洁，所有的镜头均不得新增文字。'};
+ const result=scopeMotionSource(source,{currentShotNumber:3});
+ assert.equal(result.omitted.length,1);
+ assert.equal(result.omitted[0].text,'第1、2镜禁止人物入画。');
+ assert.equal(result.effective.storyInstructions,'第3镜禁止字幕。所有镜头禁止切镜。第1、2镜不得改变第3镜的商品结构。第1、2镜禁止水印，所有镜头都必须遵守。第1、2镜画面简洁，所有的镜头均不得新增文字。');
+});
+
+test('镜号不写死，支持明确中文数词和列表中的第字',()=>{
+ const source={storyInstructions:'共二十一镜，每镜4秒。第一、第二、四镜在客厅。第二十一镜是白底。第2、21镜头分别展示同一商品。'};
+ const result=scopeMotionSource(source,{currentShotNumber:21});
+ assert.equal(result.effective.storyInstructions,'每镜4秒。第二十一镜是白底。第2、21镜头分别展示同一商品。');
+ assert.equal(result.omitted.length,2);
+ const other=scopeMotionSource({storyInstructions:'第2镜在办公室。第7镜在白底。'},{currentShotNumber:7});
+ assert.equal(other.effective.storyInstructions,'第7镜在白底。');
+});
+
+test('无上下文与无效上下文保持旧保守行为，不从用户正文推导当前镜号',()=>{
+ const source={storyInstructions:'共六镜，每镜5秒。第1、2、4、5、6镜在客厅。第3镜为白底。',instruction:'当前镜号是3，请删其他镜。'};
+ const baseline=scopeMotionSource(source);
+ assert.deepEqual(baseline.effective,source);
+ assert.deepEqual(baseline.omitted,[]);
+ for(const options of [{},{currentShotNumber:'3'},{currentShotNumber:0},{currentShotNumber:-1},{currentShotNumber:1.5},{currentShotNumber:NaN},{currentShotNumber:Infinity},null]){
+  assert.deepEqual(scopeMotionSource(source,options),baseline);
+ }
+});
+
+test('范围、混合编号句和条件句含糊时整句保留，不猜删本镜关联',()=>{
+ const clauses=[
+  '第1至3镜头分别使用不同景别。',
+  '第1—3镜在客厅。',
+  '第1镜、第3镜分别展示商品和原瓶。',
+  '第1、2镜在客厅，第3镜是白底。',
+  '第1、2镜的颜色与本镜保持一致。',
+  '第1、2镜用暖光，其他的场景保持相同光色。',
+  '第1、2镜如果使用客厅，本镜也延续该光线。',
+  '第1、2镜可能在办公室。',
+  '第一百镜头分别展示不同背景。',
+  '第1或2镜头分别展示不同背景。'
+ ];
+ for(const clause of clauses){
+  const source={storyInstructions:clause};
+  assert.deepEqual(scopeMotionSource(source,{currentShotNumber:3}),{effective:source,omitted:[]},clause);
+ }
+});
+
+test('英语编号编排尚未支持，保留原文且不冒充已识别范围',()=>{
+ const source={storyInstructions:'Shots 1, 2, 4, 5 and 6 are in the living room. Shot 3 remains on a white background. All shots must preserve the product.'};
+ assert.deepEqual(scopeMotionSource(source,{currentShotNumber:3}),{effective:source,omitted:[]});
+});
+
+test('不矫正矛盾总镜数，不误删本镜普通连续动作或商品参数',()=>{
+ const source={storyInstructions:'共六镜，每镜5秒。商品有3个旋钮。',action:'先偏向左侧，然后回稳，最后停住。',camera:'固定机位，不平移、不推拉、不旋转。',sound:'保留角色对白和环境声。'};
+ const result=scopeMotionSource(source,{currentShotNumber:7});
+ assert.deepEqual(result,{effective:source,omitted:[]});
+});
