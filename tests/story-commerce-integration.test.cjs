@@ -152,7 +152,7 @@ test('SDXL翻译等待期间变化阻断上传，真实请求上下文包含安�
 
 test('视频编译实际保留商品约束，编译等待后变化不得调用生成器',async t=>{
  for(const changed of [false,true]){
-  const f=await fixture(t);await bind(f);f.draft.story.episodes[0].shots[0].selectedImageId=f.image.id;let calls=0,compiled='',translated='';
+  const f=await fixture(t);await bind(f);await f.studio.selectImage({id:f.id,episodeId:'episode',shotId:'shot',imageId:f.image.id});let calls=0,compiled='',translated='';
   f.providers.text=async(_system,user)=>{translated=user;if(changed)f.draft.product.title+='变化';return {text:JSON.stringify({prompt:'One person raises a feather toy while the camera remains fixed.'})};};
   f.generator.video=async value=>{calls++;compiled=value.prompt;return fakeVideo(f,'compiled');};
   if(changed)await assert.rejects(f.studio.generateVideo({id:f.id,episodeId:'episode',shotId:'shot'}),/变化/);

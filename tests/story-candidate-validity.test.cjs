@@ -14,7 +14,7 @@ function fixture(t,{old=true,legacy=false,mode='assets'}={}){
  const episode={id:'e',title:'测试集',text:draft.finalText,shots:[shot],resultId:''};story.assets=[asset];story.episodes=[episode];story.episodesSourceHash=hash([story.sourceText,story.episodeCount,story.episodeDuration]);draft.story=story;
  const assets=new Map();for(const [id,type] of [['asset-image','image'],['frame','image'],['video','video']]){const file=path.join(root,id);fs.writeFileSync(file,'独立测试素材 '+id);assets.set(id,{id,type,path:file,duration:4});}
  let saves=0;const store={data:{runs:[],workflowJobs:[],assets:[...assets.values()]},draft:()=>draft,asset(id){const a=assets.get(id);if(!a)throw Error('素材不存在');return a;},save(){saves++;}};
- const studio=new StoryStudio({store});
+ const studio=new StoryStudio({store,generator:{config:()=>({storyVideoProtocol:'bridge'})}});
  const preset=kind=>{const value=resolveCreativePreset(draft,kind);if(old)value.contentProfile.version='2026-11-22.2';return value;};
  const candidate=(id,inputHash,kind)=>({id,status:'ready',inputHash,...(legacy?{}:{creativePreset:preset(kind)})});
  asset.images=[candidate('asset-image',hash(assetInput(story,asset)),'image')];shot.images=[candidate('frame',hash(shotInput(story,shot)),'image')];shot.videos=[candidate('video',studio.videoHash(story,shot),'video')];
