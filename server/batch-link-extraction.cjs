@@ -1,16 +1,21 @@
 const crypto=require('node:crypto');
 const fs=require('node:fs');
-const {shareLink,extractionMode}=require('./local-link-extractor.cjs');
+const {shareLink,extractionMode,annotateLinkError}=require('./local-link-extractor.cjs');
 const pending=['queued','running','stopping'];
 const now=()=>new Date().toISOString();
 const copy=value=>structuredClone(value);
 const copyFields=['sourceUrl','sourceText','rewrite','finalText','confirmed'];
 const draftSnapshot=draft=>Object.fromEntries(copyFields.map(key=>[key,draft[key]]));
+const clearItemError=item=>{for(const key of ['error','errorCode','errorKind','retryable','errorPhase','remoteUnknown','recoveryAction'])delete item[key];};
+function setItemError(item,error,context={}){
+ const classified=annotateLinkError(error,context);
+ Object.assign(item,{error:classified.message,errorCode:classified.linkErrorCode,errorKind:classified.linkErrorKind,retryable:classified.linkErrorRetryable,errorPhase:classified.linkErrorPhase,remoteUnknown:classified.linkErrorRemoteUnknown,recoveryAction:classified.linkErrorRecoveryAction});
+}
 
 function linkItems(input){
  if(typeof input!=='string'&&!Array.isArray(input))throw Error('请提供视频分享文本或链接列表');
  const rows=Array.isArray(input)?input:input.split(/\r?\n/),items=[],seen=new Map();
- if(rows.length>500||typeof input==='string'&&input.length>500000)throw Error('每批最多提取50条链接');
+ if(typeof input==='string'&&input.length>500000)throw Error('每批最多提取50条链接');
  for(const row of rows){
   if(typeof row!=='string')throw Error('每条链接必须为分享文本');
   if(row.length>10000)throw Error('每条分享文本最多10000字');
@@ -21,7 +26,7 @@ function linkItems(input){
    if(items.length>=50)throw Error('每批最多提取50条链接');
    const item={id:crypto.randomUUID(),originalShareText:entry.trim(),url:'',status:'queued',progress:0,message:'等待提取',text:'',error:''};
    try{item.url=shareLink(entry);if(seen.has(item.url)){item.status='duplicate';item.duplicateOf=seen.get(item.url);item.message='重复链接，本批仅提取一次';}else seen.set(item.url,item.id);}
-   catch(error){item.status='failed';item.error=error.message;item.message='链接格式无效';}
+   catch(error){item.status='failed';setItemError(item,error,{phase:'input'});item.message='链接格式无效';}
    items.push(item);
   }
  }
@@ -87,9 +92,9 @@ class BatchLinkExtraction{
     if(run&&run.status==='unknown'&&(item.remoteId||'')!==(run.remoteId||'')){item.remoteId=run.remoteId||'';if(run.remote)item.remote=copy(run.remote);changed=true;}
     if(!run||this.service.runtime.controllers.has(run.id)||!['succeeded','failed','cancelled'].includes(run.status))continue;
     if(run.status==='succeeded'){
-     try{this.output(item,run.output);item.status='succeeded';item.progress=100;item.message='已按原运行记录收取结果，等待选用';delete item.error;}
-     catch(error){item.status='failed';item.error=error.message;item.message='原运行结果已过期或无效，未接收正文';}
-    }else{item.status=run.status;item.error=run.error||'';item.message=run.status==='failed'?'原运行记录已确认失败':'原运行记录已确认终止';}
+     try{this.output(item,run.output);item.status='succeeded';item.progress=100;item.message='已按原运行记录收取结果，等待选用';clearItemError(item);}
+     catch(error){item.status='failed';setItemError(item,error,{phase:'reconcile'});item.message='原运行结果已过期或无效，未接收正文';}
+    }else{item.status=run.status;setItemError(item,Error(run.error||(run.status==='failed'?'原运行记录已确认失败':'原运行记录已确认取消')),{phase:'reconcile'});item.message=run.status==='failed'?'原运行记录已确认失败':'原运行记录已确认终止';}
     item.reconciliation={basis:'authoritative-local-run',runId:run.id,status:run.status,observedAt:now()};item.endedAt=run.endedAt||now();changed=true;
    }
    if(changed){batch.status=this.settledStatus(batch);batch.reconciledAt=now();batch.endedAt=now();this.save(batch);}
@@ -108,7 +113,7 @@ class BatchLinkExtraction{
   run.unresolvedHistory=[...(run.unresolvedHistory||[]),unresolved];
   item.unresolvedHistory=[...(item.unresolvedHistory||[]),{status:item.status,error:item.error||'',message:item.message||'',endedAt:item.endedAt||'',remoteId:item.remoteId||'',archivedAt:now()}];
   item.status='cancelled';item.message='用户已核对原远程任务终止，保留人工回执';item.terminationReceipt=copy(receipt);item.endedAt=now();
-  delete item.error;
+  clearItemError(item);
   run.status='cancelled';run.terminationReceipt=copy(receipt);run.endedAt=now();run.error='用户已核对远程任务终止；该结论来自人工回执，不是服务自动查询';batch.status=this.settledStatus(batch);batch.endedAt=now();
   try{this.save(batch);}catch(error){for(const key of Object.keys(batch))delete batch[key];Object.assign(batch,beforeBatch);for(const key of Object.keys(run))delete run[key];Object.assign(run,beforeRun);throw error;}
   return copy(batch);
@@ -153,15 +158,14 @@ class BatchLinkExtraction{
        return result;
       }catch(error){
        // 服务桥提交后断网或停止等待不能证明远端未接单，保留未知状态防止重复提交。
-       if(batch.protocol==='bridge'&&/无法连接模型服务|模型服务请求超时|请求已停止/.test(error.message))error.unknown=true;
-       throw error;
+       throw annotateLinkError(error,{protocol:batch.protocol,phase:'extract'});
       }
      });
      this.output(item,result);item.status='succeeded';item.progress=100;item.message='提取完成，等待选用';
     }catch(error){
      const run=this.store.data.runs.find(row=>row.id===item.runId);
      item.status=error.unknown||run?.status==='unknown'||run?.remoteId?'unknown':control.cancelled||run?.status==='cancelled'?'cancelled':'failed';
-     item.error=error.message;item.message=item.status==='unknown'?'远程结果待确认，未继续提交':item.status==='cancelled'?'已停止当前提取':'本条提取失败';
+     setItemError(item,error,{protocol:batch.protocol,phase:'extract',runStatus:item.status==='unknown'?'unknown':run?.status});item.message=item.status==='unknown'?'远程结果待确认，未继续提交':item.status==='cancelled'?'已停止当前提取':'本条提取失败';
      if(run?.remoteId)item.remoteId=run.remoteId;
      if(run?.remote)item.remote=copy(run.remote);
      if(item.status==='unknown'||item.status==='cancelled')control.cancelled=true;

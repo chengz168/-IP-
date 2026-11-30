@@ -4,7 +4,7 @@ const pending=new WeakSet();
 const core=draft=>JSON.stringify({...draft,updatedAt:undefined});
 
 // 服务端完成原子保存后才应用确认结果；中途改字、换任务或保存失败均不启动后续流程。
-export async function confirmCopyAction({draft,save,act,call,notify,startWorkflow}){
+export async function confirmCopyAction({draft,save,act,call,notify,startWorkflow,keepCurrentStep=false}){
  if(pending.has(draft))return false;
  pending.add(draft);
  try{
@@ -16,14 +16,21 @@ export async function confirmCopyAction({draft,save,act,call,notify,startWorkflo
   if(current.id!==id||['sourceText','rewrite','finalText'].some(key=>current[key]!==original[key])){
    notify('确认期间文案或任务已变化，请核对当前内容后重新确认');return false;
   }
-  const snapshot=core(draft.value),input=confirmationInput(draft.value);
+  const snapshot=core(draft.value),input=confirmationInput(draft.value),initialStep=draft.value.step||0;
   const result=await act('确认文案',async()=>{try{return await call('confirmCopy',{id,input});}catch(error){throw Error(String(error.message).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u,''));}});
   if(!result)return false;
   if(draft.value.id===id&&core(draft.value)===snapshot)draft.value=result;
   if(result.id!==id||!confirmationMatches(confirmationInput(result),draft.value)||!draft.value.confirmed||draft.value.mode!==mode){
    notify('文案确认已保存，但当前编辑或任务已变化，未启动后续处理，请重新核对');return false;
   }
-  if(['story','product'].includes(result.video?.mode)&&!result.video.assetId&&!result.edit?.sourceId){
+  if(keepCurrentStep&&!['auto','background'].includes(mode)){
+   // 手动下一步由界面顺序导航；自动和后台继续经过制作守卫后启动原工作流。
+   draft.value.step=initialStep;
+   try{await save();}catch(error){notify('文案已确认，步骤保存失败：'+error.message,'error');return false;}
+   if(draft.value.id!==id)return false;
+   notify('已确认为最终文案','success');
+  }
+  else if(['story','product'].includes(result.video?.mode)&&!result.video.assetId&&!result.edit?.sourceId){
    // 分镜和商品尚未交接成片时转入对应工作台，不误启动人物口型或把准备步骤报成失败。
    draft.value.step=3;
    try{await save();}catch(error){notify('文案已确认，制作步骤保存失败：'+error.message,'error');return false;}

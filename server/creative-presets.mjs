@@ -29,6 +29,23 @@ const presets=[
  make('lifestyle','生活记录','具体情境 → 自然行为 → 细节变化 → 自然收尾。',{topic:['从已有生活片段的对象和变化切入，不编造亲身体验。'],script:['使用具体观察和自然口语，画面能表达的内容少重复旁白，不强套产品推销。'],rewrite:['保留真实观察与语气，减少口号和形容词堆砌，不替作者虚构经历。'],shots:['保持时间、环境和人物或动物的自然行为；让细节变化可见，动物不表演人类推理或产品测评。']})
 ];
 const stages=new Set(['topic','script','rewrite','episodes','shots','assets','image','video','analysis']);
+// 制作方式比空泛的题材关键词更接近当前执行链路；题材为 unknown 时仍按呈现方式选规则。
+const presentationPreset={
+ 'drama':'story',
+ 'product-demo':'product',
+ 'talking-head':'general',
+ 'narrated-scenes':'general',
+ 'visual-story':'general',
+ 'screen-demo':'tutorial',
+ 'motion-graphics':'data'
+};
+const presentationContentType={
+ 'drama':'story-drama',
+ 'product-demo':'product-promo',
+ 'visual-story':'non-verbal-visual',
+ 'screen-demo':'tutorial',
+ 'motion-graphics':'data-explainer'
+};
 export function creativeCatalog(){return structuredClone(presets);}
 export function normalizeCreativeSelection(value){
  if(value===undefined||value===null)return {mode:'auto',presetId:'',instruction:''};
@@ -74,16 +91,24 @@ export function resolveCreativePreset(draft,stage,context={}){
  const productionPlan=productionPlanContext(draft,stage);
  let contentProfile=detectContentProfile({sourceKind:productionPlan?.reference?'reference-video':sourceKind,text:topicText,analysis:context.analysis||productionPlan?.reference});
  // 已核验方案的语义题材优先于旧关键词画像，避免分镜链路又附加人物口型建议。
- const plannedType=productionPlan?.status==='inferred'?contentTypeById(productionPlan.contentType?.id):null;
+ const plannedTypeId=productionPlan?.contentType?.id&&productionPlan.contentType.id!=='unknown'
+  ?productionPlan.contentType.id
+  :presentationContentType[productionPlan?.presentation];
+ const plannedType=productionPlan?.status==='inferred'?contentTypeById(plannedTypeId):null;
  if(plannedType){const confidence=productionPlan.confidence||'low';contentProfile={...contentProfile,type:plannedType.id,name:plannedType.name,presetId:plannedType.presetId,outputMode:plannedType.outputMode,requires:plannedType.requires,pipeline:plannedType.pipeline,rules:plannedType.rules,confidence,reason:'采用当前制作方案的语义题材建议。',candidates:[],needsUserConfirmation:confidence!=='high'};}
  let id='general',reason='未识别到明确题材，采用通用表达。';
  if(selection.mode==='manual'){id=selection.presetId;reason='由你手动选择。';}
  else if(kind==='product'||(['episodes','shots','assets','image','video'].includes(stage)&&draft.story?.productIntroduction)){id='product';reason='当前是商品宣传流程，采用商品证据与演示规则。';}
  else if(kind==='marketing'){id='product';reason='当前是营销文案，采用有资料依据的商品表达。';}
  else{
+  // 制作方式已经明确时，优先使用对应的系统预设，避免 unknown 题材回退成口播规则。
+  const plannedPreset=productionPlan?.status==='inferred'?presentationPreset[productionPlan.presentation]:'';
+  if(plannedPreset&&presets.some(p=>p.id===plannedPreset)){id=plannedPreset;reason='根据当前制作方式选择对应创作预设。';}
+  else{
   const scores=Object.entries(signals).map(([key,patterns])=>({id:key,score:patterns.reduce((n,p)=>n+(topicText.match(p)||[]).length,0)})).sort((a,b)=>b.score-a.score);
   if(scores[0].score>0&&scores[0].score>scores[1].score){id=scores[0].id;reason='根据当前资料的题材关键词推荐；可手动更换。';}
   else if(scores[0].score>0)reason='资料包含多种题材且依据接近，采用通用表达；可手动指定。';
+  }
  }
  if(selection.mode==='auto'&&contentProfile?.presetId&&(plannedType||contentProfile.confidence!=='low')&&!(kind==='product'||kind==='marketing'||(['episodes','shots','assets','image','video'].includes(stage)&&draft.story?.productIntroduction))){
   id=contentProfile.presetId;

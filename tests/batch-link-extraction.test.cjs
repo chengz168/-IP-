@@ -7,7 +7,13 @@ async function ended(f,batchId){const deadline=Date.now()+5000;while(f.batches.a
 test('分享文本解析：单条、多行、同URL去hash去重，错误行保留，最多50条',()=>{
  const rows=linkItems('第一条 https://v.douyin.com/abc/。\nhttps://v.douyin.com/abc/#other\nhttps://example.com/video1 https://example.com/video2\n无效文本');
  assert.equal(rows.length,5);assert.equal(rows[1].status,'duplicate');assert.equal(rows[1].duplicateOf,rows[0].id);assert.equal(rows[4].status,'failed');assert.equal(rows[0].url,'https://v.douyin.com/abc/');
- assert.throws(()=>linkItems(Array.from({length:51},(_,i)=>'https://example.com/'+i)),/50/);assert.throws(()=>linkItems([{}]),/分享文本/);assert.throws(()=>linkItems(' \n '),/至少/);
+ assert.equal(linkItems(Array.from({length:50},(_,i)=>'https://example.com/'+i)).length,50);
+ assert.equal(linkItems(Array.from({length:50},(_,i)=>'https://example.com/'+i).join('\n\n')+'\n\n').length,50);
+ assert.equal(linkItems(['',...Array.from({length:50},(_,i)=>'https://example.com/'+i),' ']).length,50);
+ assert.throws(()=>linkItems(Array.from({length:51},(_,i)=>'https://example.com/'+i)),/50/);
+ assert.throws(()=>linkItems(Array.from({length:51},(_,i)=>'https://example.com/'+i).join('\n')),/50/);
+ assert.throws(()=>linkItems(Array.from({length:51},(_,i)=>'https://example.com/'+i).join(' ')),/50/);
+ assert.throws(()=>linkItems([{}]),/分享文本/);assert.throws(()=>linkItems(' \n '),/至少/);
 });
 
 test('真实Store/Runtime串行调度，立即返回queued、逐条进度，普通失败继续，原稿和旧快照保存不丢结果',async t=>{
@@ -37,6 +43,13 @@ test('远程unknown保留任务凭据，停止后续提交并阻止重交；停�
 
 test('桥接网络不确定失败保留unknown，本地普通网络失败允许下一项',async t=>{
  const f=fixture(t,async()=>{throw Error('模型服务请求超时');});f.service.providers.config=()=>({extractProtocol:'bridge'});const batch=f.batches.start({id:f.id,links:'https://example.com/one\nhttps://example.com/two'});const result=await ended(f,batch.id);assert.equal(result.status,'unknown');assert.equal(f.store.data.runs.length,1);
+ assert.equal(result.items[0].errorCode,'LINK_NETWORK_TIMEOUT');assert.equal(result.items[0].errorKind,'network-timeout');assert.equal(result.items[0].retryable,false);assert.equal(result.items[0].remoteUnknown,true);assert.equal(result.items[0].recoveryAction,'confirm-remote-status');
+});
+
+test('本地网络失败保留稳定分类并继续后续项目',async t=>{
+ let calls=0;const f=fixture(t,async()=>{calls++;if(calls===1)throw Error('无法连接模型服务，请检查地址与网络');return {text:'第二条成功正文'};});
+ const batch=f.batches.start({id:f.id,links:'https://example.com/one\nhttps://example.com/two'}),result=await ended(f,batch.id);
+ assert.equal(result.status,'partial');assert.equal(result.items[0].status,'failed');assert.equal(result.items[0].errorCode,'LINK_NETWORK_ERROR');assert.equal(result.items[0].errorKind,'network');assert.equal(result.items[0].retryable,true);assert.equal(result.items[0].remoteUnknown,false);assert.equal(result.items[0].recoveryAction,'retry');assert.equal(result.items[1].status,'succeeded');
 });
 
 test('跨草稿同URL未知任务防重，不同来源可独立提取',async t=>{
@@ -76,7 +89,7 @@ test('提取返回stale拒绝成功，旧记录后来被标stale也不可选用'
 test('未知批次按原run终态对账，仍unknown绝不假查询或自动重交',async t=>{
  const f=fixture(t,async(_,ctx)=>{ctx.remote('original-job',{kind:'reference-extract-v1'});const error=Error('待确认');error.unknown=true;throw error;});const batch=f.batches.start({id:f.id,links:'https://example.com/one'});await ended(f,batch.id);
  assert.equal(f.batches.status({id:f.id,batchId:batch.id}).status,'unknown');const run=f.store.data.runs[0];run.status='succeeded';run.output={text:'权威运行回包'};run.endedAt=new Date().toISOString();
- const checked=f.batches.status({id:f.id,batchId:batch.id});assert.equal(checked.status,'succeeded');assert.equal(checked.items[0].text,'权威运行回包');assert.equal(checked.items[0].reconciliation.basis,'authoritative-local-run');assert.equal(f.store.data.runs.length,1);
+ const checked=f.batches.status({id:f.id,batchId:batch.id});assert.equal(checked.status,'succeeded');assert.equal(checked.items[0].text,'权威运行回包');assert.equal(checked.items[0].reconciliation.basis,'authoritative-local-run');assert.equal(checked.items[0].remoteUnknown,undefined);assert.equal(checked.items[0].recoveryAction,undefined);assert.equal(f.store.data.runs.length,1);
 });
 
 test('人工终止必须明确核对说明及匹配原任务凭据，保留回执并允许后续重试',async t=>{

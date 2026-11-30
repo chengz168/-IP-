@@ -1,0 +1,40 @@
+/* 商品来源核对沿用工作台语义色，面板默认折叠，图片保持完整可见。 */
+.product-commerce-panel>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;min-height:40px;flex-wrap:wrap}
+.product-commerce-panel>summary::before{content:'';width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);flex:0 0 7px}
+.product-commerce-panel[open]>summary::before{transform:rotate(45deg)}
+.product-commerce-panel>summary>strong{flex:1 1 220px}
+.product-commerce-panel>summary>span{color:var(--muted);font-size:var(--app-font-size-caption)}
+.product-commerce-content{display:grid;gap:14px;margin-top:16px;min-width:0}
+.product-commerce-content p{margin:0;overflow-wrap:anywhere}
+.product-commerce-saved{display:grid;gap:6px;border-left:3px solid var(--accent);padding:10px 14px;background:var(--surface)}
+.product-commerce-saved>span,.product-commerce-saved p{color:var(--muted);font-size:var(--app-font-size-caption);line-height:1.6}
+.product-commerce-fields{display:grid;gap:14px;border:1px solid var(--border);border-radius:8px;padding:14px;min-width:0;margin:0}
+.product-commerce-fields legend{padding:0 6px}
+.product-commerce-fields>label,.product-commerce-form-row>label{display:grid;gap:8px;min-width:0}
+.product-commerce-form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.product-commerce-fields select,.product-commerce-fields textarea{width:100%;max-width:100%;min-width:0}
+.product-commerce-options>summary{min-height:38px;cursor:pointer;padding:8px 0;line-height:1.6}
+.product-commerce-facts{display:grid;gap:10px;max-height:320px;overflow:auto;padding:8px 2px}
+.product-commerce-facts>label,.product-commerce-ack{display:flex;align-items:flex-start;gap:10px;line-height:1.6;min-width:0}
+.product-commerce-facts>label>span{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.product-commerce-facts small,.product-commerce-review-facts small{display:block;color:var(--muted);font-size:var(--app-font-size-caption)}
+.product-commerce-panel input[type=checkbox]{appearance:auto;accent-color:var(--accent);width:18px;height:18px;min-height:18px;flex:0 0 18px;padding:0;margin:4px 0 0}
+.product-commerce-images{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px;min-width:0;margin-top:10px}
+.product-commerce-images figure{display:grid;align-content:start;gap:8px;min-width:0;margin:0;padding:10px;border:1px solid var(--border);border-radius:8px}
+.product-commerce-images label{display:grid;gap:8px;min-width:0}
+.product-commerce-images img{width:100%;height:140px;object-fit:contain;background:var(--surface);border-radius:5px}
+.product-commerce-images strong,.product-commerce-images figcaption{overflow-wrap:anywhere;line-height:1.6}
+.product-commerce-images figcaption{color:var(--muted);font-size:var(--app-font-size-caption)}
+.product-commerce-review{display:grid;gap:14px;padding:14px;border:1px solid var(--accent);border-radius:8px;min-width:0}
+.product-commerce-review h4{margin:0}
+.product-commerce-review dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;margin:0;line-height:1.6}
+.product-commerce-review dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.product-commerce-review dt{color:var(--muted)}
+.product-commerce-review-facts{display:grid;gap:10px;margin:0;padding-left:20px;overflow-wrap:anywhere;line-height:1.6}
+.product-commerce-actions{display:flex;gap:10px;flex-wrap:wrap}
+.product-commerce-clear{border-top:1px solid var(--border);padding-top:12px;min-width:0}
+.product-commerce-clear>summary{cursor:pointer;min-height:38px;line-height:1.6}
+.product-commerce-clear>div{display:grid;gap:12px;margin-top:10px;min-width:0}
+.product-commerce-clear>div>label:not(.product-commerce-ack){display:grid;gap:8px;min-width:0}
+.product-commerce-panel :is(button,select,input,textarea,summary):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@container(max-width:680px){.product-commerce-form-row{grid-template-columns:minmax(0,1fr)}.product-commerce-review dl{grid-template-columns:minmax(0,1fr)}.product-commerce-review dd{padding-bottom:6px}}

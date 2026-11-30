@@ -3,6 +3,38 @@ import json
 import sys
 from pathlib import Path
 
+ERROR_CODES = {
+    'INVALID_INPUT': 'LINK_INVALID_INPUT',
+    'CONFIG_INVALID': 'LINK_CONFIG_INVALID',
+    'DEPENDENCY_MISSING': 'LINK_DEPENDENCY_MISSING',
+    'PLATFORM_UNSUPPORTED': 'LINK_PLATFORM_UNSUPPORTED',
+    'AUTH_REQUIRED': 'LINK_AUTH_REQUIRED',
+    'NETWORK_TIMEOUT': 'LINK_NETWORK_TIMEOUT',
+    'NETWORK_ERROR': 'LINK_NETWORK_ERROR',
+    'MEDIA_INVALID': 'LINK_MEDIA_INVALID',
+    'RESULT_INVALID': 'LINK_RESULT_INVALID',
+    'EXTRACTION_FAILED': 'LINK_EXTRACTION_FAILED',
+}
+
+
+def classify_error(message):
+    lower = message.lower()
+    if any(token in lower for token in ('登录', '验证', '验证码', 'captcha', 'sign in', 'login required', 'private', 'members only', 'authentication', 'cookie')):
+        return ERROR_CODES['AUTH_REQUIRED'], 'authentication', False
+    if any(token in lower for token in ('超时', 'timeout', 'timed out', 'socket')):
+        return ERROR_CODES['NETWORK_TIMEOUT'], 'network-timeout', True
+    if any(token in lower for token in ('无法连接', '连接失败', 'network', 'temporary failure', 'dns')):
+        return ERROR_CODES['NETWORK_ERROR'], 'network', True
+    if any(token in lower for token in ('直播', '预告', 'playlist', 'multi_video', '播放列表', 'drm', '受保护', 'unsupported url', '仅支持单条')):
+        return ERROR_CODES['PLATFORM_UNSUPPORTED'], 'platform-unsupported', False
+    if any(token in lower for token in ('音轨', '媒体', '时长', '200mb', '文件为空', '唯一媒体文件')):
+        return ERROR_CODES['MEDIA_INVALID'], 'media-invalid', False
+    if any(token in lower for token in ('依赖无法加载', '模块', 'python', 'yt_dlp')):
+        return ERROR_CODES['DEPENDENCY_MISSING'], 'dependency', False
+    if any(token in lower for token in ('链接', 'url', '输出目录')):
+        return ERROR_CODES['INVALID_INPUT'], 'invalid-input', False
+    return ERROR_CODES['EXTRACTION_FAILED'], 'extraction', True
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -107,5 +139,13 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
-        print(json.dumps({'error': str(error)}, ensure_ascii=False))
+        message = str(error)
+        code, kind, retryable = classify_error(message)
+        print(json.dumps({
+            'error': message,
+            'errorCode': code,
+            'errorKind': kind,
+            'retryable': retryable,
+            'phase': 'worker',
+        }, ensure_ascii=False))
         raise

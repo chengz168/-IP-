@@ -11,6 +11,7 @@ import {call,mediaUrl} from '../api';
 import {storyEditorValue,upstreamStoryText,storyShotProblems,storyVideoControlProblems,storyPrimaryReferenceId,createStoryShot,createStoryAsset,storyKindLabel,storyUiDrafts,storyEpisodeFingerprint,storyProductionPlanChanged,storyEpisodeProgress,storyEpisodeAssets,storyVersionConflict,storyScopedSelection,storyAssetNeedsGeneration,storyBatchStatusLabel,storyBatchSummary,storyOriginalAudioPercent,storyCandidatePresets,storyCandidateAvailable,storyCandidateSelectable,storyCandidateDescription,storySelectedCandidate,storyNarrationAlignment} from '../story-ui.mjs';
 import '../story-studio.css';
 import '../shot-localization.css';
+import '../product-commerce-binding.css';
 
 const props=defineProps({productMode:{type:Boolean,default:false}});
 const {state,draft,busy,workflowLocked,act,refresh,notify,navigate,registerDraftFlusher}=inject('studio');
@@ -133,6 +134,16 @@ const creationSteps=computed(()=>{
     {id:'composition',label:'合成当前集',description:'检查成片，交接网感剪辑',target:{tab:'videos',section:'composition'},done:ready(4),enabled:videosReady}
   ];
 });
+function creationStepDisabledReason(item){
+  if(activeRun.value)return '存在执行中或待核验的任务，请先到任务中心查询原任务';
+  if(busy.value||pending.value||saving.value)return '当前操作正在处理或保存，请稍候再切换步骤';
+  if(workflowLocked.value)return '当前工作流正在处理，请稍候再切换步骤';
+  if(item?.enabled)return '';
+  if(item?.id==='assets')return '请先完成并拆分分镜';
+  if(item?.id==='videos')return props.productMode?'请先准备产品介绍分镜':'请先完成并确认资产图片';
+  if(item?.id==='composition')return '请先确认所有镜头视频';
+  return '请先完成前序步骤';
+}
 const currentCreationStep=computed(()=>tab.value==='videos'&&videoSection.value==='composition'?'composition':tab.value);
 const creationStepIndex=computed(()=>creationSteps.value.findIndex(item=>item.id===currentCreationStep.value));
 const nextCreationStep=computed(()=>creationSteps.value[creationStepIndex.value+1]);
@@ -241,6 +252,152 @@ async function applyShotDesign(){
   const design=candidate.design;cancelShotDesign();
   for(const key of shotDesignKeys)shot.value[key]=design[key];
   await run('saveStory',{},'应用并保存中文镜头设计');
+}
+
+// 商品来源核对只通过专用接口建立合同，不把客户端快照或商家声明当成检测结论。
+const commerceSourceKind=ref(''),commerceSourceNote=ref(''),commerceProductAssetId=ref(''),commerceImageIds=ref([]),commerceFactRefs=ref([]),commerceReviewNote=ref(''),commerceAcknowledged=ref(false);
+const commercePreview=ref(null),commerceError=ref(''),commerceNotice=ref(''),commerceErrorElement=ref(null);
+const commerceClearReason=ref(''),commerceClearAcknowledged=ref(false);
+let commerceVersion=0,commerceDisposed=false;
+const commerceProduct=computed(()=>draft.value.product||{});
+const commerceSourceRun=computed(()=>state.value.runs.find(item=>item.id===commerceProduct.value.sourceRunId&&item.draftId===draft.value.id&&item.type==='product-collect'&&item.status==='succeeded'&&!item.output?.stale&&item.output?.sourceUrl===commerceProduct.value.url&&item.output?.product));
+const commerceFacts=computed(()=>{
+  const p=commerceProduct.value,labels={title:'商品名称',description:'商品描述',brand:'品牌',sku:'货号',price:'价格',currency:'币种'};
+  return [...Object.entries(labels).map(([ref,label])=>({ref,label,value:String(p[ref]??'').trim()})).filter(item=>item.value),...(p.specifications||[]).map((item,index)=>({ref:'specifications.'+index,label:'规格：'+String(item.name||'').trim(),value:{name:String(item.name||'').trim(),value:String(item.value??'').trim()}})).filter(item=>item.value.name&&item.value.value)];
+});
+const commerceAllImages=computed(()=>{
+  const p=commerceProduct.value,media=state.value.assets||[],rows=[];
+  for(const id of p.assetIds||[]){const item=media.find(asset=>asset.id===id&&asset.type==='image');if(item)rows.push({id,name:item.name||'商品图片',role:p.imageRoles?.[id]||'product',provenance:'本地导入 · 来源关系未核验'});}
+  const report=commerceSourceRun.value;
+  if(report)for(const index of p.selectedIndices||[]){
+    const remote=report.output.product.images?.[index];if(!remote)continue;
+    for(const item of media.filter(asset=>asset.type==='image'&&asset.productSource?.sourceRunId===report.id&&asset.productSource?.url===remote.url)){
+      if(!rows.some(row=>row.id===item.id))rows.push({id:item.id,name:item.name||'页面商品图',role:p.imageRoles?.['remote:'+index]||p.imageRoles?.[item.id]||(remote.kind==='detail'?'detail':'product'),provenance:'本稿页面采集 · 商家资料'});
+    }
+  }
+  return rows.sort((a,b)=>a.id.localeCompare(b.id));
+});
+const commerceImages=computed(()=>commerceAllImages.value.filter(item=>['product','detail'].includes(item.role)));
+const commerceProps=computed(()=>story.value.assets.filter(item=>item.kind==='prop'&&item.role!=='icon'));
+const commerceProp=computed(()=>commerceProps.value.find(item=>item.id===commerceProductAssetId.value));
+const commerceBinding=computed(()=>story.value.commerceBinding);
+const commerceEnvironment=computed(()=>JSON.stringify({
+  id:draft.value.id,product:{facts:commerceFacts.value,url:commerceProduct.value.url||'',sourceRunId:commerceProduct.value.sourceRunId||'',assetIds:commerceProduct.value.assetIds||[],selectedIndices:commerceProduct.value.selectedIndices||[],imageRoles:commerceProduct.value.imageRoles||{}},
+  props:commerceProps.value.map(item=>({id:item.id,kind:item.kind,name:item.name,description:item.description,prompt:item.prompt,selectedImageId:item.selectedImageId,images:item.images})),
+  source:commerceSourceRun.value?.output,images:commerceAllImages.value,
+  media:commerceAllImages.value.map(image=>{const item=state.value.assets.find(asset=>asset.id===image.id);return{id:item.id,type:item.type,path:item.path,productSource:item.productSource};})
+}));
+const commerceContext=computed(()=>JSON.stringify({environment:commerceEnvironment.value,story:story.value,productMode:props.productMode,source:commerceSourceKind.value,note:commerceSourceNote.value,prop:commerceProductAssetId.value,images:commerceImageIds.value.slice().sort(),facts:commerceFactRefs.value.slice().sort(),reviewNote:commerceReviewNote.value,clearReason:commerceClearReason.value}));
+const commerceSavedEnvironment=ref('');
+watch(()=>commerceBinding.value?.bindingHash,()=>{commerceSavedEnvironment.value=commerceBinding.value?commerceEnvironment.value:'';commerceClearReason.value='';commerceClearAcknowledged.value=false;},{immediate:true,flush:'sync'});
+const commerceBindingReason=computed(()=>{
+  const binding=commerceBinding.value;if(!binding)return '';
+  if(binding.draftId!==draft.value.id)return '绑定不属于当前任务，请重新核对。';
+  if(commerceSavedEnvironment.value&&commerceSavedEnvironment.value!==commerceEnvironment.value)return '商品资料、来源或道具已变化，请重新核对。';
+  const prop=commerceProps.value.find(item=>item.id===binding.productAsset?.id);
+  if(!prop||prop.selectedImageId!==binding.productAsset.selectedImageId||!prop.images?.some(item=>item.id===prop.selectedImageId&&item.status==='ready'))return '商品道具或选图已变化，请重新核对。';
+  if(!binding.images?.length||binding.images.some(image=>!commerceImages.value.some(item=>item.id===image.id&&item.role===image.role)))return '核对图片不在当前商品图清单内，请重新核对。';
+  if(binding.facts?.some(fact=>JSON.stringify(commerceFacts.value.find(item=>item.ref===fact.ref)?.value)!==JSON.stringify(fact.value)))return '已核对的商品资料发生变化，请重新核对。';
+  if(binding.source?.kind==='product-collect'&&binding.source.runId!==commerceSourceRun.value?.id)return '本稿采集来源已变化或失效，请重新核对。';
+  if(binding.source?.kind==='local-import'&&(commerceProduct.value.sourceRunId||(commerceProduct.value.selectedIndices||[]).length||binding.source.declaredUrl!==(commerceProduct.value.url||'').trim()))return '本地资料的来源选择已变化，请重新核对。';
+  return '';
+});
+const commerceBindingLabel=computed(()=>!commerceBinding.value?'未核对':commerceBindingReason.value?'需重新核对':'已保存绑定，服务端仍会复核');
+function commerceTime(value){return value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('zh-CN'):'暂无可靠核对时间';}
+function commerceFactText(value){return value&&typeof value==='object'?value.name+'：'+value.value:String(value??'');}
+const commerceValidationReason=computed(()=>{
+  if(props.productMode||story.value.productIntroduction)return '产品介绍使用原有合同，此处仅核对普通故事的商品来源。';
+  if(draft.value.id!==taskId)return '任务已切换，请重新进入当前任务的创作工作台后核对。';
+  if(!String(commerceProduct.value.title||'').trim())return '先在第一步商品资料中填写商品名称与来源。';
+  if(!['product-collect','local-import'].includes(commerceSourceKind.value))return '请选择本稿页面采集或本地导入资料。';
+  if(commerceSourceKind.value==='product-collect'&&!commerceSourceRun.value)return '当前没有可用的同稿采集记录，请回商品资料重新采集并核对链接。';
+  if(commerceSourceKind.value==='local-import'){
+    if(commerceProduct.value.sourceRunId||(commerceProduct.value.selectedIndices||[]).length)return '本地路线不能沿用页面采集选择，请先在商品资料中清除旧采集来源。';
+    if(!commerceSourceNote.value.trim()||commerceSourceNote.value.length>1500)return '请填写不超过1500字的本地资料来源说明；来源关系仍未核验。';
+  }
+  if(!commerceImageIds.value.length||commerceImageIds.value.length>20||commerceImageIds.value.some(id=>!commerceImages.value.some(item=>item.id===id)))return '请选择1至20张当前真实商品图或详情图，图标不可代替商品。';
+  const prop=commerceProp.value;
+  if(!prop)return '请选择当前故事内已有的真实商品道具；不要使用人物、场景或图标。';
+  if(!commerceImageIds.value.includes(prop.selectedImageId)||!prop.images?.some(item=>item.id===prop.selectedImageId&&item.status==='ready'))return '道具当前选图必须是本次勾选的真实商品图，并已在资产图片中明确选用。';
+  if(!commerceFactRefs.value.length||commerceFactRefs.value.some(ref=>!commerceFacts.value.some(item=>item.ref===ref)))return '请选择至少一项当前非空商品资料。';
+  if(commerceReviewNote.value.length>1500)return '核对备注不能超过1500字。';
+  return '';
+});
+watch(commerceContext,()=>{
+  commerceVersion++;commerceAcknowledged.value=false;commerceClearAcknowledged.value=false;commerceError.value='';
+  if(commercePreview.value){commercePreview.value=null;commerceNotice.value='资料、选图、故事或核对输入已变化，旧预览已撤销，请重新预览。';}
+},{flush:'sync'});
+watch(()=>draft.value.id,()=>{
+  commercePreview.value=null;commerceSourceKind.value='';commerceSourceNote.value='';commerceProductAssetId.value='';commerceImageIds.value=[];commerceFactRefs.value=[];commerceReviewNote.value='';commerceAcknowledged.value=false;commerceClearReason.value='';commerceClearAcknowledged.value=false;commerceError.value='';commerceNotice.value='任务已切换，请按当前资料重新核对。';
+},{flush:'sync'});
+onBeforeUnmount(()=>{commerceDisposed=true;commerceVersion++;});
+function commerceRequest(){return{id:draft.value.id,sourceChoice:commerceSourceKind.value==='local-import'?{kind:'local-import',note:commerceSourceNote.value.trim()}:{kind:'product-collect'},productAssetId:commerceProductAssetId.value,imageIds:[...commerceImageIds.value],factRefs:[...commerceFactRefs.value]};}
+function commerceStillCurrent(record){return !commerceDisposed&&draft.value.id===record.request.id&&record.version===commerceVersion&&record.context===commerceContext.value;}
+async function commerceFailure(message){commerceError.value=message;await nextTick();commerceErrorElement.value?.focus();}
+async function previewCommerceBinding(){
+  if(locked.value)return;
+  commerceError.value='';commerceNotice.value='';commercePreview.value=null;commerceAcknowledged.value=false;
+  if(commerceValidationReason.value){await commerceFailure(commerceValidationReason.value);return;}
+  const id=draft.value.id;pending.value=true;let failure;
+  try{
+    const record=await act('预览商品来源核对',async()=>{try{
+      await persist();
+      if(draft.value.id!==id||commerceDisposed)throw Error('任务已切换，未继续核对其他稿件');
+      if(commerceValidationReason.value)throw Error(commerceValidationReason.value);
+      const request=commerceRequest(),context=commerceContext.value,version=commerceVersion;
+      const value=await call('previewStoryProductBinding',request);return{request,context,version,value};
+    }catch(e){failure=e;throw e;}});
+    if(!record)throw failure||Error('未取得可确认的预览，请查看错误后重新预览');
+    if(!commerceStillCurrent(record))throw Error('核对期间资料或任务已变化，返回预览已撤销，请重新核对');
+    const value=record.value;
+    if(!value||value.draftId!==id||value.revision!==story.value.revision||!/^[a-f0-9]{64}$/.test(value.reviewHash||'')||!value.source||value.source.kind!==record.request.sourceChoice.kind||!Array.isArray(value.images)||value.images.length!==record.request.imageIds.length||value.images.some(image=>!record.request.imageIds.includes(image.id)||!['product','detail'].includes(image.role))||!Array.isArray(value.facts)||value.facts.length!==record.request.factRefs.length||value.facts.some(fact=>!record.request.factRefs.includes(fact.ref)||fact.kind!==(value.source.kind==='product-collect'?'merchant-claim':'user-statement'))||value.productAsset?.id!==record.request.productAssetId||value.productAsset?.selectedImageId!==commerceProp.value?.selectedImageId)throw Error('核对服务未返回与当前选择一致的完整预览，请重新核对');
+    commercePreview.value=record;commerceNotice.value='请逐项核对以下服务端返回的来源、资料与原图，再明确确认。';
+  }catch(e){await commerceFailure(e.message);}finally{pending.value=false;}
+}
+async function confirmCommerceBinding(){
+  if(locked.value||!commercePreview.value||!commerceAcknowledged.value)return;
+  const record=commercePreview.value;
+  if(!commerceStillCurrent(record)||dirty.value){commercePreview.value=null;await commerceFailure('旧预览已失效，请按当前资料重新预览');return;}
+  pending.value=true;commerceError.value='';commerceNotice.value='';let failure,saved;
+  try{
+    const result=await act('确认商品来源绑定',async()=>{try{
+      if(!commerceStillCurrent(record))throw Error('资料或任务已变化，未提交旧预览');
+      saved=await call('confirmStoryProductBinding',{...record.request,revision:record.value.revision,expectedReviewHash:record.value.reviewHash,reviewNote:commerceReviewNote.value.trim()});return saved;
+    }catch(e){failure=e;throw e;}});
+    if(!result)throw failure||Error('未取得可确认的保存结果，请刷新原任务后重新核对');
+    if(!commerceStillCurrent(record))throw Error('服务端已返回原任务的保存结果，但当前任务或资料已变化；未覆盖当前编辑，请刷新原任务核对');
+    if(!result.story||!result.binding||result.binding.draftId!==record.request.id||result.binding.review?.reviewHash!==record.value.reviewHash||result.story.commerceBinding?.bindingHash!==result.binding.bindingHash)throw Error('保存结果缺少一致的商品绑定，请刷新原任务核对');
+    commercePreview.value=null;commerceAcknowledged.value=false;hydrate(result.story);
+    commerceNotice.value='商品来源绑定已保存；后续生成仍会复核，成片质量尚未验收。';notify('商品来源绑定已保存','success');
+  }catch(e){
+    commercePreview.value=null;commerceAcknowledged.value=false;
+    const message=e.message+(saved?'。请检查原任务的服务端记录，不要直接重试旧预览。':'。旧预览已撤销，请重新预览后再确认。');
+    await commerceFailure(message);if(draft.value.id!==record.request.id)notify(message,'error');
+  }finally{pending.value=false;}
+}
+
+async function clearCommerceBinding(){
+  if(locked.value||!commerceBinding.value)return;
+  const reason=commerceClearReason.value.trim();
+  if(dirty.value||!reason||commerceClearReason.value.length>2000||!commerceClearAcknowledged.value){await commerceFailure('请先保存当前编辑，填写本次解除原因，并明确确认解除影响');return;}
+  const record={request:{id:draft.value.id},context:commerceContext.value,version:commerceVersion,revision:story.value.revision,bindingHash:commerceBinding.value.bindingHash};
+  if(record.request.id!==taskId){await commerceFailure('任务已切换，请重新进入原任务核对后再解除');return;}
+  commercePreview.value=null;commerceAcknowledged.value=false;pending.value=true;commerceError.value='';commerceNotice.value='';let failure,saved;
+  try{
+    const result=await act('解除商品来源绑定',async()=>{try{
+      if(!commerceStillCurrent(record))throw Error('当前任务或解除输入已变化，未提交旧操作');
+      saved=await call('clearStoryProductBinding',{id:record.request.id,revision:record.revision,expectedBindingHash:record.bindingHash,reason});return saved;
+    }catch(e){failure=e;throw e;}});
+    if(!result)throw failure||Error('未取得可确认的解除结果，请刷新原任务后核对');
+    if(!commerceStillCurrent(record))throw Error('服务端已返回原任务的解除结果，但当前任务或编辑已变化；未覆盖当前编辑，请刷新原任务核对');
+    if(!result.story||result.story.commerceBinding!==undefined||result.cleared!==true)throw Error('解除结果不完整，请刷新原任务核对');
+    hydrate(result.story);commerceClearReason.value='';commerceClearAcknowledged.value=false;
+    commerceNotice.value='已解除商品来源绑定，原素材和历史候选保留。旧图若已失效，请通过原有导入动作重新导入商品图取得新素材ID，再选用、预览并明确确认；旧图不会自动恢复。';notify('商品来源绑定已解除，请重新核对','success');
+  }catch(e){
+    commerceClearAcknowledged.value=false;
+    const message=e.message+(saved?'。请检查原任务的服务端记录，不要重复解除。':'。没有自动重绑，请核对当前服务端状态后再操作。');
+    await commerceFailure(message);if(draft.value.id!==record.request.id)notify(message,'error');
+  }finally{pending.value=false;}
 }
 
 function hydrate(value){story.value=storyEditorValue({...draft.value,story:value});baseline.value=JSON.stringify(story.value);storyUiDrafts.delete(taskId);}
@@ -354,9 +511,61 @@ async function stopBatch(){
     <p v-if="activeRun&&!busy" class="story-notice warning" role="status">当前非口播任务仍在执行或有远程结果待确认，请保留原任务，避免重复生成。<button @click="navigate('tasks')">进入任务中心查看 / 查询</button></p>
     <nav class="story-creation-nav" aria-label="按顺序制作当前集">
       <div class="story-creation-heading"><strong>制作顺序</strong><span>{{props.productMode?'已承接商品脚本与素材，逐镜生成并确认后合成；可返回修改镜头。':'先分镜，再确认资产，最后生成并合成视频；可返回前一步修改。'}}</span></div>
-      <ol class="story-creation-steps" :class="{'product-steps':props.productMode}"><li v-for="(item,index) in creationSteps" :key="item.id"><button :disabled="locked||!item.enabled" :aria-current="currentCreationStep===item.id?'step':undefined" :class="{current:currentCreationStep===item.id,complete:item.done}" :title="item.enabled?'':(index===1?'请先完成并拆分分镜':index===2&&!props.productMode?'请先提取并确认本集资产图片':'请先确认所有镜头视频')" @click="selectCreationStep(item)"><span class="story-step-number">{{index+1}}</span><span class="story-step-copy"><strong>{{item.label}}</strong><small>{{item.description}}</small><em>{{currentCreationStep===item.id?'当前步骤':item.done?item.id==='composition'?'已有成片，待检查':'已完成，可返回检查':item.enabled?'待完成':'请先完成前序步骤'}}</em></span></button><I v-if="index<creationSteps.length-1" class="story-step-arrow" name="ArrowRight" :size="16" aria-hidden="true"/></li></ol>
+      <ol class="story-creation-steps" :class="{'product-steps':props.productMode}"><li v-for="(item,index) in creationSteps" :key="item.id"><button :disabled="locked||!item.enabled" :aria-current="currentCreationStep===item.id?'step':undefined" :class="{current:currentCreationStep===item.id,complete:item.done}" :title="creationStepDisabledReason(item)" @click="selectCreationStep(item)"><span class="story-step-number">{{index+1}}</span><span class="story-step-copy"><strong>{{item.label}}</strong><small>{{item.description}}</small><em>{{currentCreationStep===item.id?'当前步骤':locked?creationStepDisabledReason(item):item.done?item.id==='composition'?'已有成片，待检查':'已完成，可返回检查':item.enabled?'待完成':creationStepDisabledReason(item)}}</em></span></button><I v-if="index<creationSteps.length-1" class="story-step-arrow" name="ArrowRight" :size="16" aria-hidden="true"/></li></ol>
     </nav>
     <div class="story-toolbar"><strong>第 {{creationStepIndex+1}} 步 · {{creationSteps[creationStepIndex]?.label}}</strong><span class="story-save-state">{{dirty?'有未保存修改':'版本 '+story.revision+' · 已保存'}}</span><button :disabled="locked||!dirty" @click="run('saveStory')"><I name="Save" :size="16"/>保存修改</button></div>
+
+    <details v-if="!props.productMode&&!story.productIntroduction" class="card product-commerce-panel">
+      <summary><strong>商品短剧 · 来源核对（可选）</strong><span>{{commerceBindingLabel}}</span></summary>
+      <div class="product-commerce-content">
+        <p class="story-help">先在第一步准备商品资料，并在资产图片中为真实商品道具选用商品原图；此处只核对并绑定当前任务的来源。商家声明、用户资料均不等于检测事实。</p>
+        <div v-if="commerceBinding" class="product-commerce-saved" role="status"><strong>{{commerceBindingLabel}}</strong><span>服务端核对时间：{{commerceTime(commerceBinding.review?.confirmedAt)}}</span><p v-if="commerceBindingReason">{{commerceBindingReason}}</p><p>已保存记录不保证原图文件现在仍未变化，服务端在确认和后续生成时继续复核。</p></div>
+        <p v-if="story.commerceBindingHistory?.length" class="story-help">最近解除记录：{{commerceTime(story.commerceBindingHistory.at(-1).clearedAt)}} · {{story.commerceBindingHistory.at(-1).reason}}。历史由服务端保留。</p>
+        <div v-if="commerceError" ref="commerceErrorElement" class="story-notice error" role="alert" tabindex="-1">{{commerceError}}</div>
+        <fieldset :disabled="locked" class="product-commerce-fields">
+          <legend>本次核对选择</legend>
+          <div class="product-commerce-form-row">
+            <label>资料来源<select v-model="commerceSourceKind"><option value="">请选择来源</option><option value="product-collect">本稿页面采集 · 商家声明</option><option value="local-import">本地导入 · 来源未核验</option></select></label>
+            <label>故事中的真实商品道具<select v-model="commerceProductAssetId"><option value="">请选择已有商品道具</option><option v-for="item in commerceProps" :key="item.id" :value="item.id">{{item.name||'未命名道具'}}</option></select></label>
+          </div>
+          <label v-if="commerceSourceKind==='local-import'">本地资料来源说明<textarea v-model="commerceSourceNote" rows="2" maxlength="1500" placeholder="说明资料和图片由谁提供、从何处取得；此说明不构成来源核验。"></textarea></label>
+          <p v-if="commerceSourceKind==='local-import'" class="story-help">本地导入的来源关系未核验；填写说明不会将图片升级为商家原图或检测事实。</p>
+          <p v-if="!commerceProps.length" class="story-help">当前故事尚无真实道具。请先在资产图片中创建或提取商品道具，并明确选用真实商品图。</p>
+          <details class="product-commerce-options"><summary>选择要核对的商品资料（已选 {{commerceFactRefs.length}} 项）</summary><div class="product-commerce-facts">
+            <label v-for="fact in commerceFacts" :key="fact.ref"><input v-model="commerceFactRefs" type="checkbox" :value="fact.ref"/><span><strong>{{fact.label}}</strong><span>{{commerceFactText(fact.value)}}</span><small>{{commerceSourceKind==='product-collect'?'商家声明，未经检测':commerceSourceKind==='local-import'?'用户资料，未经检测':'请先明确资料来源'}}</small></span></label>
+            <p v-if="!commerceFacts.length" class="story-help">暂无可核对的非空商品资料，请先补充商品信息。</p>
+          </div></details>
+          <details class="product-commerce-options"><summary>选择真实商品图与详情图（已选 {{commerceImageIds.length}} 张）</summary>
+            <p class="story-help">只显示当前商品选中的正式图片资产。页面缩略图需先经现有商品流程保存为图片资产；图标不可代替商品主体。</p>
+            <p v-if="commerceAllImages.length>commerceImages.length" class="story-help">已排除 {{commerceAllImages.length-commerceImages.length}} 张图标或用途无效的图片。</p>
+            <div class="product-commerce-images"><figure v-for="image in commerceImages" :key="image.id">
+              <label><input v-model="commerceImageIds" type="checkbox" :value="image.id"/><img :src="mediaUrl(image.id)" :alt="image.name+'，待核对商品来源图'" width="160" height="120" loading="lazy"/><strong>{{image.name}}</strong></label>
+              <figcaption>{{image.role==='detail'?'详情图':'商品图'}} · {{image.provenance}}</figcaption><button type="button" @click="preview={id:image.id,title:image.name+' · 商品来源图'}">放大原图</button>
+            </figure></div>
+            <p v-if="!commerceImages.length" class="story-help">暂无符合条件的真实商品图片，请先准备商品图并明确选用。</p>
+          </details>
+          <label>本次核对备注（选填）<textarea v-model="commerceReviewNote" rows="2" maxlength="1500" placeholder="记录本次核对范围和仍不确定的事项；修改备注后需重新预览。"></textarea></label>
+        </fieldset>
+        <p v-if="!commercePreview&&commerceValidationReason" class="story-help">{{commerceValidationReason}}</p>
+        <p v-if="commerceNotice" class="story-help" role="status">{{commerceNotice}}</p>
+        <button v-if="!commercePreview" class="primary" :disabled="locked||!!commerceValidationReason" :title="commerceValidationReason" @click="previewCommerceBinding">{{pending?'正在核对…':'预览来源、资料与图片'}}</button>
+        <section v-else class="product-commerce-review" aria-label="服务端商品来源核对预览">
+          <h4>服务端核对预览</h4>
+          <dl><dt>来源等级</dt><dd>{{commercePreview.value.source.kind==='product-collect'?'本稿页面采集 · 商家声明，未经检测':'本地导入 · 来源未核验，用户资料未经检测'}}</dd><dt>来源记录</dt><dd>{{commercePreview.value.source.kind==='product-collect'?commercePreview.value.source.sourceUrl:commercePreview.value.source.note}}</dd><template v-if="commercePreview.value.source.kind==='local-import'&&commercePreview.value.source.declaredUrl"><dt>用户声明链接（未核验）</dt><dd>{{commercePreview.value.source.declaredUrl}}</dd></template><template v-if="commercePreview.value.source.kind==='product-collect'"><dt>采集时间</dt><dd>{{commerceTime(commercePreview.value.source.fetchedAt)}}</dd></template><dt>商品道具</dt><dd>{{commerceProp?.name||'未命名道具'}} · {{commercePreview.value.productAsset.id}}</dd></dl>
+          <ul class="product-commerce-review-facts"><li v-for="fact in commercePreview.value.facts" :key="fact.ref"><strong>{{commerceFacts.find(item=>item.ref===fact.ref)?.label||fact.ref}}：</strong>{{commerceFactText(fact.value)}}<small>{{fact.kind==='merchant-claim'?'商家声明，未经检测':'用户资料，未经检测'}}</small></li></ul>
+          <div class="product-commerce-images"><figure v-for="image in commercePreview.value.images" :key="image.id"><img :src="mediaUrl(image.id)" :alt="'核对原图 '+image.id" width="160" height="120" loading="lazy"/><figcaption>{{image.id===commercePreview.value.productAsset.selectedImageId?'商品道具当前选图 · ':''}}{{image.role==='detail'?'详情图':'商品图'}} · {{image.provenance.kind==='imported'?'本地图片，来源关系未核验':'本稿页面采集图片'}}</figcaption><button type="button" @click="preview={id:image.id,title:'商品来源核对原图'}">放大原图</button></figure></div>
+          <label class="product-commerce-ack"><input v-model="commerceAcknowledged" type="checkbox" :disabled="locked"/>我已核对本次来源、资料、原图及商品道具对应；其中声明不等于检测结论。</label>
+          <div class="product-commerce-actions"><button class="primary" :disabled="locked||!commerceAcknowledged" @click="confirmCommerceBinding">{{pending?'正在保存核对…':'确认并保存商品来源'}}</button><button :disabled="locked" @click="commercePreview=null;commerceAcknowledged=false">返回修改选择</button></div>
+        </section>
+        <details v-if="commerceBinding" class="product-commerce-clear"><summary>解除绑定并重新核对</summary><div>
+          <p>解除会清除受影响的当前选用、成片交接和下游引用；原素材与历史候选保留。若全局设定已变化或旧图已失效，请通过原有导入动作重新导入商品图取得新素材ID，再在商品资料与资产图片中选择新图、预览并确认来源；旧图不会自动恢复。</p>
+          <p v-if="dirty" class="story-help">请先保存当前故事编辑，再解除所示版本的绑定。</p>
+          <label>本次解除原因<textarea v-model="commerceClearReason" rows="2" maxlength="2000" :disabled="locked" placeholder="说明为何需要解除，例如商品原图已更换，需重新选用并核对。"></textarea></label>
+          <label class="product-commerce-ack"><input v-model="commerceClearAcknowledged" type="checkbox" :disabled="locked"/>我确认解除当前绑定，并重新核对受影响的选用。</label>
+          <button :disabled="locked||dirty||!commerceClearReason.trim()||commerceClearReason.length>2000||!commerceClearAcknowledged" @click="clearCommerceBinding">{{pending?'正在解除…':'解除当前绑定并重新核对'}}</button>
+        </div></details>
+      </div>
+    </details>
 
     <CreativePresets :stage="tab==='videos'?'video':'shots'" :context="props.productMode?{kind:'product'}:{}" :disabled="locked"/>
     <details v-if="episode?.shots.length" class="card shot-translation-panel" aria-label="历史镜头中文译稿">

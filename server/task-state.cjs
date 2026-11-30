@@ -10,7 +10,7 @@ const definitions = [
   {key:'cover', name:'封面生成', types:['frame','cover-video','title']},
   {key:'publish', name:'视频发布', types:['publish']},
 ];
-const labels = {pending:'待处理', running:'处理中', succeeded:'已完成', failed:'失败', unknown:'待确认', interrupted:'已中断', cancelled:'已取消'};
+const labels = {pending:'待处理', running:'处理中', ready:'已准备，待审核', succeeded:'已完成', failed:'失败', unknown:'待确认', interrupted:'已中断', cancelled:'已取消'};
 const runLabels = {running:'运行中', queued:'排队中', succeeded:'成功', failed:'失败', unknown:'远程待确认', interrupted:'已中断', cancelled:'已取消'};
 const dateValue = value => Number.isFinite(Date.parse(value)) ? Date.parse(value) : 0;
 const publicRun = run => run ? Object.fromEntries(['id','type','status','createdAt','endedAt','progress','error','remoteId'].map(key => [key,run[key]])) : null;
@@ -91,6 +91,7 @@ function summarizeTasks(data) {
     else if(workflow?.status==='failed')status='failed';
     else if(workflow?.status==='interrupted')status='interrupted';
     else if(workflow?.status==='cancelled')status='cancelled';
+    else if(workflow?.status==='awaiting_story_review')status='ready';
     else if (active) status = 'running';
     else if (unknown) status = 'unknown';
     else if (failed) status = 'failed';
@@ -98,10 +99,10 @@ function summarizeTasks(data) {
     else if (cancelled) status = 'cancelled';
     else if (completedStages === stages.length) status = 'succeeded';
     else if (completedStages || hasInput || runs.length) status = 'running';
-    const activeStage = stages.find(stage => ['running','queued'].includes(stage.status)) || stages.find(stage => stage.status === 'unknown') || (workflowRunning?stages[workflowState.pendingStep]:null) || failed || interrupted || cancelled || (workflowState&&['awaiting_publish','stale'].includes(workflowState.status)?stages[workflowState.pendingStep]:null) || stages.find(stage => !stage.completed);
+    const activeStage = stages.find(stage => ['running','queued'].includes(stage.status)) || stages.find(stage => stage.status === 'unknown') || (workflowRunning?stages[workflowState.pendingStep]:null) || failed || interrupted || cancelled || (workflowState&&['awaiting_story_review','awaiting_publish','stale'].includes(workflowState.status)?stages[workflowState.pendingStep]:null) || stages.find(stage => !stage.completed);
     const times = [draft.updatedAt,...runs.flatMap(run => [run.createdAt,run.endedAt]),exported?.createdAt].filter(Boolean).sort((a,b) => dateValue(b)-dateValue(a));
     return {
-      id:draft.id, title:draft.title, mode:workflow?.mode||draft.mode||'manual', modeLabel:{manual:'手动',auto:'自动',background:'后台'}[workflow?.mode||draft.mode||'manual'], status, statusLabel:!active&&!unknown&&!failed&&!interrupted&&!cancelled&&workflow?.status==='awaiting_publish'?workflowState.label:labels[status],workflow:workflowState,
+      id:draft.id, title:draft.title, mode:workflow?.mode||draft.mode||'manual', modeLabel:{manual:'手动',auto:'自动',background:'后台'}[workflow?.mode||draft.mode||'manual'], status, statusLabel:!active&&!unknown&&!failed&&!interrupted&&!cancelled&&['awaiting_story_review','awaiting_publish'].includes(workflow?.status)?workflowState.label:labels[status],workflow:workflowState,
       progress:Math.round(completedStages/stages.length*100), completedStages, totalStages:stages.length,
       currentStep:activeStage?.index ?? 6, currentStepName:activeStage?.name || '视频发布', viewedStep:draft.step,
       createdAt:draft.createdAt, updatedAt:times[0] || draft.createdAt, stages,

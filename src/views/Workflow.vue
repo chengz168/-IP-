@@ -56,6 +56,22 @@ const captionSession=ref(null);
 function showCaptionEditor(){captionSession.value=openCaptionSession(captionSession.value,d.value);subtitleModal.value=true;}
 const tabs=[['extract','提取文案'],['ref-analysis','视频拆解'],['product','商品宣传'],['brain','IP大脑'],['topic','爆款选题'],['marketing','营销文案']];
 const activeStep=computed(()=>d.value.step||0);
+const nextActionLabel=computed(()=>{
+ const target=stepNames[activeStep.value+1];
+ if(!target)return '已到最后一步';
+ if(activeStep.value===3&&['story','product'].includes(d.value.video?.mode))return '进入网感剪辑';
+ if(activeStep.value===4)return `进入${target}并生成标题`;
+ if(activeStep.value===5&&!d.value.cover.assetId)return `生成封面并进入${target}`;
+ return `下一步：${target}`;
+});
+const nextActionTitle=computed(()=>{
+ if(activeStep.value===3&&['story','product'].includes(d.value.video?.mode))return '先检查当前集交接条件，通过后进入网感剪辑。';
+ if(activeStep.value===1)return '确认最终文案后进入声音生成。';
+ if(activeStep.value===4)return '进入标题封面后自动生成标题。';
+ if(activeStep.value===5&&!d.value.cover.assetId)return '先生成封面，成功后进入一键发布。';
+ const target=stepNames[activeStep.value+1];
+ return target?`前往${target}。`:'当前已是最后一步。';
+});
 const stepNavigating=ref(false);
 const storyStudio=ref(null);
 function goStep(target){return moveWorkflowStep({target,draft:d,save,navigating:stepNavigating,notify,handoff:()=>storyStudio.value?.handoffToEditing()});}
@@ -74,13 +90,19 @@ const titleSummary=computed(()=>{const edit=d.value.edit,design=titleDesign(edit
 // 平台结果沿用任务中心的有效凭据判断，不能把任意发布记录当成导出。
 const publishStatus=computed(()=>{const v=d.value,stage=state.value.taskSummaries?.find(task=>task.id===v.id)?.stages[6];if(stage?.available)return '平台 '+stage.label;const latest=state.value.runs.find(run=>run.type==='publish'&&run.draftId===v.id);if(['running','queued'].includes(latest?.status))return '平台 正在处理';if(latest?.status==='unknown')return '平台 结果待确认';const record=state.value.publishRecords.find(record=>record.id===v.publish.recordId&&record.draftId===v.id);return record?.status==='exported'?'发布包 已导出':'发布信息 待发布';});
 const status=computed(()=>{const v=d.value;return [v.sourceText?'原文案 已填写':'原文案 未填写',v.confirmed?'最终文案 已确认':v.rewrite?'改写文案 已填写':'改写文案 未填写',...([2,3,4,5].map(step=>workflowOutputStatus(state.value,v,step))),publishStatus.value][activeStep.value];});
+const stepProgress=computed(()=>stepNames.map((name,index)=>{
+ if(index===0)return d.value.sourceText?'原文已填写':'待填写原文';
+ if(index===1)return d.value.confirmed?'文案已确认':d.value.rewrite?'待确认文案':'待改写文案';
+ if(index>=2&&index<=5)return workflowOutputStatus(state.value,d.value,index).replace(/^(当前音频|当前视频|剪辑结果|标题封面)\s*/u,'');
+ return publishStatus.value.replace(/^平台\s*/u,'');
+}));
 function choose(kind,assign,title){picker.value={kind,assign,title};}
 function selectVideoSource(asset){return changeCaptionSource({draft:d,save},asset.id);}
 async function selected(asset){const assign=picker.value.assign;picker.value=null;try{await assign(asset);await save();await refresh();}catch(error){notify(error.message,'error');}}
 function openPip(){if(!sourceVideo.value){notify('请先选择视频文件');return;}if(!d.value.edit.captions.length){notify('请先生成或导入字幕');return;}pipModal.value=true;}
 async function confirmPip(rows){const previous=JSON.parse(JSON.stringify(d.value.edit));pipSaving.value=true;try{d.value.edit.captions=rows;d.value.edit.pipMode='captions';d.value.edit.pipEnabled=rows.some(r=>r.pipId)||!!d.value.edit.pipCategory;await save();pipModal.value=false;notify('逐句画中画已保存','success');}catch(error){d.value.edit=previous;notify('画中画保存失败：'+error.message,'error');}finally{pipSaving.value=false;}}
 function textAction(kind){return runTextAction({draft:d,state,save,act,call,notify,showDialog,showLegal:text=>legal.value=text},kind);}
-function confirmCopy(){return confirmCopyAction({draft:d,save,act,call,notify,startWorkflow});}
+function confirmCopy(options={}){return confirmCopyAction({draft:d,save,act,call,notify,startWorkflow,...options});}
 async function generate(action,field){if(action==='speech')return runSpeechAction({draft:d,state,save,act,call,notify});if(action==='avatar')return runAvatarAction({draft:d,state,save,act,call,notify});const taskId=d.value.id;const r=await act({render:'剪辑视频'}[action],()=>call(action,{id:taskId}));if(r){if(r.stale||d.value.id!==taskId){notify('输入已变化，新产物已保存到素材库，请重新选择');return;}const [group,key]=field.split('.');d.value[group][key]=r.id;notify('产物已生成并通过媒体格式校验','success');}}
 async function importCaption(asset){const r=await act('导入字幕',async()=>call('importCaptions',{text:await call('assetText',{id:asset.id})}));if(r){d.value.edit.captions=r;d.value.edit.subtitlesEnabled=true;showCaptionEditor();}}
 async function analyzeSilence(){const r=await act('检测视频静音',()=>call('analyzeSilence',{id:d.value.id}));if(r)silenceReport.value=r;}
@@ -95,12 +117,12 @@ async function transcribe(){
 }
 async function openSubtitleEditor(){if(busy.value||workflowLocked.value)return;try{await save();}catch(error){notify(error.message,'error');return;}if(!sourceVideo.value){notify('请先选择视频');return;}showCaptionEditor();}
 async function exportPack(){const r=await act('导出发布包',()=>call('exportPackage',{id:d.value.id}));if(r){d.value.publish.recordId=r.id;showDialog('发布包已导出',r.directory+'\n已包含真实视频和发布信息，尚未上传到平台。');}}
-async function next(){if(busy.value||workflowLocked.value||stepNavigating.value)return;if(activeStep.value===1){if(!await confirmCopy())return;if(activeStep.value!==1||['auto','background'].includes(d.value.mode))return;}if(activeStep.value===5&&!d.value.cover.assetId){const generated=await coverEditor.value?.generate();if(!generated)return;}const generateCoverTitle=activeStep.value===4;if(activeStep.value<6&&!await goStep(activeStep.value+1))return;if(generateCoverTitle){await nextTick();await coverEditor.value?.generateTitle();}}
+async function next(){if(busy.value||workflowLocked.value||stepNavigating.value)return;if(activeStep.value===1){if(!await confirmCopy({keepCurrentStep:true}))return;if(activeStep.value!==1||['auto','background'].includes(d.value.mode))return;}if(activeStep.value===5&&!d.value.cover.assetId){const generated=await coverEditor.value?.generate();if(!generated)return;}const generateCoverTitle=activeStep.value===4;if(activeStep.value<6&&!await goStep(activeStep.value+1))return;if(generateCoverTitle){await nextTick();await coverEditor.value?.generateTitle();}}
 function formatTime(n){return Number(n||0).toFixed(2);}
 </script>
 <template>
 <div class="workflow" :class="{'old-workflow':view==='old'}">
-  <section class="workflow-main workflow-main-full"><nav class="workflow-step-navigation" aria-label="创作步骤"><button v-for="(name,i) in stepNames" :key="i" :class="{active:activeStep===i}" :aria-current="activeStep===i?'step':undefined" :disabled="stepNavigating||!!busy||workflowLocked" @click="goStep(i)"><span class="workflow-step-number">{{i+1}}</span><span>{{name}}</span></button></nav><h2 class="page-title">{{stepNames[activeStep]}}<span v-if="view==='old'" class="subtle">同一任务 · 紧凑视图</span></h2>
+  <section class="workflow-main workflow-main-full"><nav class="workflow-step-navigation" aria-label="创作步骤"><button v-for="(name,i) in stepNames" :key="i" :class="{active:activeStep===i,completed:i<activeStep,pending:i>activeStep}" :aria-current="activeStep===i?'step':undefined" :aria-label="`${i+1}. ${name}，${i===activeStep?'当前步骤，':''}${stepProgress[i]}`" :title="stepProgress[i]" :disabled="stepNavigating||!!busy||workflowLocked" @click="goStep(i)"><span class="workflow-step-number">{{i+1}}</span><span class="workflow-step-copy"><strong>{{name}}</strong><small>{{stepProgress[i]}}</small></span></button></nav><h2 class="page-title">{{stepNames[activeStep]}}<span v-if="view==='old'" class="subtle">同一任务 · 紧凑视图</span></h2>
     <div v-if="view==='old'" class="legacy-strip"><button v-for="(name,i) in stepNames" :key="i" :class="{active:activeStep===i}" :disabled="stepNavigating" @click="goStep(i)">{{i+1}} {{name}}<small>{{i<2?'文案':i<4?'生成':'制作'}}</small></button></div>
     <section class="stage-body" :class="['stage-'+activeStep,{'stage-story':activeStep===3&&['story','product'].includes(d.video.mode)}]" :inert="workflowLocked">
       <WorkflowModels :step="activeStep"/>
@@ -119,7 +141,7 @@ function formatTime(n){return Number(n||0).toFixed(2);}
       <CoverEditor ref="coverEditor" v-else-if="activeStep===5" @choose="(kind,assign,title)=>choose(kind,assign,title)"/>
       <template v-else><PublishPanel @choose="(kind,assign,title)=>choose(kind,assign,title)" @export="exportPack"/><ProductionReview :key="d.id"/></template>
     </section>
-    <WorkflowStatus/><footer class="workflow-footer"><div class="progress-track"><div :style="{width:((activeStep+1)/7*100)+'%'}"></div></div><div class="footer-actions"><button class="previous" :disabled="activeStep===0||stepNavigating" @click="goStep(activeStep-1)">上一步</button><OperationStatus v-if="(busy||activeRecognition)&&!extractionOwnsStatus" inline/><div v-else class="step-status" :class="{ready:isWorkflowStatusReady(status)}"><span></span>{{status}}<small v-if="activeStep<2">{{(d.rewrite||d.sourceText).slice(0,40)}}</small></div><button class="primary next" :disabled="activeStep===6||workflowLocked||!!busy||stepNavigating" @click="next">{{activeStep===5&&!d.cover.assetId?"生成封面并下一步":"下一步"}}</button></div></footer>
+    <WorkflowStatus/><footer class="workflow-footer"><div class="progress-track"><div :style="{width:((activeStep+1)/7*100)+'%'}"></div></div><div class="footer-actions"><button class="previous" :disabled="activeStep===0||stepNavigating" @click="goStep(activeStep-1)">上一步</button><OperationStatus v-if="(busy||activeRecognition)&&!extractionOwnsStatus" inline/><div v-else class="step-status" :class="{ready:isWorkflowStatusReady(status)}"><span></span>{{status}}<small v-if="activeStep<2">{{(d.rewrite||d.sourceText).slice(0,40)}}</small></div><button class="primary next" :disabled="activeStep===6||workflowLocked||!!busy||stepNavigating" :title="nextActionTitle" @click="next">{{nextActionLabel}}</button></div></footer>
   </section>
   <AssetPicker v-if="picker" :kind="picker.kind" :title="picker.title" @close="picker=null" @select="selected"/>
   <PipEditor v-if="pipModal" :key="d.id+sourceVideo" :captions="d.edit.captions" :saving="pipSaving" @close="pipModal=false" @confirm="confirmPip"/>

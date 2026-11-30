@@ -1,8 +1,11 @@
 const fs=require('node:fs'),crypto=require('node:crypto');
 const catalog=require('./voice-presets.json');
 const {hashFile}=require('./local-indextts.cjs');
-const sampleText='你好，今天我们一起看看这款产品。先看它的外观，再把几个需要留意的细节，慢慢说清楚。';
-function presetJob(preset){return {text:sampleText,instruct:preset.instruct,language:'Chinese',seed:20261125+catalog.findIndex(p=>p.id===preset.id),max_new_tokens:1024};}
+// 试听短文刻意加入问句、转折、短停和自然收尾，避免预设只按均匀陈述句生成而带出机械节奏。
+const sampleText='你是不是也遇到过这种情况？事情看起来不难，真正做起来，却总要反复确认。别急，我们先把关键的一步理清楚，再慢慢往下做。这样说，听起来会更自然。';
+// Qwen VoiceDesign 负责设计音色，下面的统一约束负责把预设往真人口语的节奏收敛；不承诺替代真实录音，最终仍以试听为准。
+const naturalSpeechGuidance='以真人口语自然度为第一优先：不要每个字等时长，不要合成器式平直音高，不要机械停顿或每句同一旋律；逗号处短暂停顿，问句先抬调再自然回落，句尾顺势收住，关键词只做轻微重音，保留轻微呼吸和自然连读。';
+function presetJob(preset){return {text:sampleText,instruct:`${preset.instruct} ${naturalSpeechGuidance}`,language:'Chinese',seed:20261125+catalog.findIndex(p=>p.id===preset.id),max_new_tokens:1024};}
 const definitionHash=preset=>crypto.createHash('sha256').update(JSON.stringify(presetJob(preset))).digest('hex');
 
 // 预设定义属于系统，生成样本属于本地工作区；不复用其他用户的私人参考声音。

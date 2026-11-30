@@ -93,6 +93,7 @@ class Providers{
   async speech(draft,ctx,context){
     const {speechContext,speechRequest,speechEvidence}=require('./speech-request.cjs');context=context||speechContext(this.store.data);const config=context.provider,request=speechRequest(draft,context);if(config.ttsProtocol==='windows')return new WindowsSpeech(this.store,this.media).synthesize(draft,ctx,config);
     if(config.ttsProtocol==='indextts-local')return this.localIndexTTS().synthesize(draft,ctx,context);
+    if(config.ttsProtocol==='voicestudio-local')return this.localVoiceStudio().synthesize(draft,ctx,context);
     const {speechInput}=await import('./speech-config.mjs'),input=speechInput(draft,config);
     const baseUrl=capabilityBaseUrl(config,'tts');if(!baseUrl||!input.model)throw new Error('请先配置语音服务与模型');
     const profile=context.voices.find(v=>v.id===draft.voice.profile);
@@ -106,6 +107,7 @@ class Providers{
   comfyH3(){if(!this.localH3){const {ComfyH3}=require('./comfy-h3.cjs');this.localH3=new ComfyH3(this.store,this.media);}return this.localH3;}
   localMuseTalk(){if(!this.localLipSync){const {LocalMuseTalk}=require('./local-musetalk.cjs');this.localLipSync=new LocalMuseTalk(this.store,this.media);}return this.localLipSync;}
   localIndexTTS(){if(!this.localSpeech){const {LocalIndexTTS}=require('./local-indextts.cjs');this.localSpeech=new LocalIndexTTS(this.store,this.media);}return this.localSpeech;}
+  localVoiceStudio(){if(!this.voiceStudio){const {VoiceStudioLocal}=require('./voicestudio-local.cjs');this.voiceStudio=new VoiceStudioLocal(this.store,this.media);}return this.voiceStudio;}
   localAsr(){if(!this.localRecognizer){const {LocalAsr}=require('./local-asr.cjs');this.localRecognizer=new LocalAsr(this.store,this.media);}return this.localRecognizer;}
   async transcribe(assetId,ctx){const config=this.config();if(config.asrProtocol==='local-whisper')return this.localAsr().transcribe(assetId,ctx);if(config.asrProtocol&&config.asrProtocol!=='compatible')throw new Error('未知语音识别方式');const baseUrl=capabilityBaseUrl(config,'asr');if(!baseUrl||!config.asrModel)throw new Error('请先配置语音识别服务和模型，或直接导入字幕文件');let asset=this.store.asset(assetId);if(asset.type==='video')asset=await this.media.extractAudio(assetId,ctx);const form=new FormData();form.set('model',config.asrModel);form.set('file',new Blob([fs.readFileSync(asset.path)]),asset.name);form.set('response_format','verbose_json');const response=await this.request(address(baseUrl)+'/audio/transcriptions',{method:'POST',headers:await this.headers('asr'),body:form},ctx);const data=await response.json();if(typeof data.text!=='string'||!data.text.trim())throw new Error('语音识别服务没有返回文本');return {text:data.text,segments:(data.segments||[]).map(s=>({start:s.start,end:s.end,text:s.text}))};}
   async bridge(url,body,ctx,capability='global'){if(!url)throw new Error('此能力尚未配置服务桥，请在模型设置中接入实际服务');return (await this.request(url,{method:'POST',headers:{...await this.headers(capability),'Content-Type':'application/json'},body:JSON.stringify(body)},ctx)).json();}

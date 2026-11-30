@@ -35,27 +35,47 @@ function productionInput(draft,{reference}={}){
 function productionSignature(draft,options){return hash(productionInput(draft,options));}
 function referenceTexts(reference){return reference?[reference.summary,...reference.reusableStructure,...reference.sections.flatMap(s=>[s.label,s.purpose]),...reference.visualObservations.map(s=>s.description)]:[];}
 function positiveClauses(value){return String(value).split(/[，,。！？；;\n]/).filter(clause=>!/(?:不要|无需|不必|不需要|禁止|避免|没有|未见|未出现|未发现|不存在).{0,16}(?:出镜|面对镜头|对着镜头|口播|旁白)/.test(clause)).join('\n');}
+const dramaPattern=/(?:角色剧情|角色对白|剧情短剧|故事短剧|剧情带货|短剧带货|人物对话|双人对话|多角色|剧情|短剧)/;
+const negativeDramaPattern=/(?:(?:不要|无需|不必|不需要|禁止|避免|没有|未见|未出现|未发现|不存在|不用|不做|不拍|不写|不演|不想|不走|不希望|不生成|不使用|不采用|不安排|取消|不是)(?:(?!旁白|口播|配音).){0,12}|(?:非|无)(?:角色)?)(?:剧情|短剧|对白|对话|多角色)/;
+function dramaInstruction(input){
+ // 明确要求按制作要求、创作要求依次判定；否定分句不提供正向剧情依据。
+ for(const [source,original]of [['productionInstruction',input.productionInstruction],['instruction',input.instruction]]){
+  const clauses=String(original||'').split(/[，,。！？；;\n]/),positive=clauses.filter(clause=>!negativeDramaPattern.test(clause)).map(clause=>dramaPattern.exec(clause)).find(Boolean);
+  if(positive)return {source,quote:positive[0],excluded:false};
+  if(clauses.some(clause=>negativeDramaPattern.test(clause)))return {excluded:true};
+ }
+ return null;
+}
+function dramaStructure(value){
+ const source=String(value||''),positive=source.split(/[，,。！？；;\n]/).filter(clause=>!negativeDramaPattern.test(clause)).join('\n');
+ const sceneCount=(positive.match(/(?:^|\n)\s*(?:[【\[])?(?:场景\s*[一二三四五六七八九十\d：:]|(?:内景|外景|地点)\s*[：:]|第[一二三四五六七八九十\d]+场|场\s*[：:])/g)||[]).length;
+ const labels=[...source.matchAll(/(?:^|\n)\s*([\u3400-\u9fffA-Za-z0-9_]{1,12})(?:[（(][^\n）)]{1,20}[）)])?\s*[：:]/g)].map(row=>row[1]).filter(label=>!/^(?:场景|地点|时间|内景|外景|镜头|旁白|画外音|配音|标题|正文|品牌|价格|材质|规格|尺寸|厚度|参数|颜色|卖点|步骤|注意|文案|画面|动作|音效|字幕|产品|商品|型号|建议|原因|优点|缺点|提示|总结|结论|操作|第一|第二|第三)/.test(label));
+ return {sceneCount,dialogueCount:labels.length,speakerCount:new Set(labels).size,explicit:sceneCount>=2||labels.length>=2&&new Set(labels).size>=2};
+}
 function explicitPresentation(input){
- // 独立制作要求优先，其次创作要求；正文中只有明确第一人称出镜要求才覆盖参考。
+ // 明确本人出镜优先；商品资料不决定是否必须改为口播介绍。
  for(const [source,original]of [['productionInstruction',input.productionInstruction],['instruction',input.instruction],['text',input.text]]){
   const positive=positiveClauses(original);
   const talking=/(?:让我|由我|我来|本人|真人|数字人|主持人).{0,8}(?:出镜|对着镜头|口播)|(?:单人|人物)出镜(?:讲解|口播)|对着镜头(?:讲|说)/.exec(positive);
   if(talking)return {presentation:'talking-head',source,quote:talking[0],reason:'输入明确要求人物出镜讲解，优先遵循该制作意图'};
-  if(source!=='text'){
-   const visual=/(?:不要|无需|不需要|无|不加)旁白|纯画面/.exec(original);if(visual)return {presentation:'visual-story',source,quote:visual[0],reason:'制作要求明确以无旁白画面表达'};
-   const graphics=/(?:动态图表|信息图动画|MG动画|二维动画解说|图形动画)/i.exec(original);if(graphics)return {presentation:'motion-graphics',source,quote:graphics[0],reason:'制作要求明确采用图形动画或数据示意'};
-   const scenes=/(?:旁白配|配旁白|多镜头|分镜|画面叙事|动画短片)/.exec(original);if(scenes)return {presentation:'narrated-scenes',source,quote:scenes[0],reason:'制作要求明确使用分镜画面承接内容'};
-  }
+ }
+ const drama=dramaInstruction(input);
+ for(const [source,original]of [['productionInstruction',input.productionInstruction],['instruction',input.instruction]]){
+  if(drama?.source===source)return {presentation:'drama',source,quote:drama.quote,reason:'制作要求明确采用角色剧情，商品资料仍需单独核对'};
+  const visual=/(?:不要|无需|不需要|无|不加)旁白|纯画面/.exec(original);if(visual)return {presentation:'visual-story',source,quote:visual[0],reason:'制作要求明确以无旁白画面表达'};
+  const graphics=/(?:动态图表|信息图动画|MG动画|二维动画解说|图形动画)/i.exec(original);if(graphics)return {presentation:'motion-graphics',source,quote:graphics[0],reason:'制作要求明确采用图形动画或数据示意'};
+  const scenes=/(?:旁白配|配旁白|多镜头|分镜|画面叙事|动画短片)/.exec(original);if(scenes)return {presentation:'narrated-scenes',source,quote:scenes[0],reason:'制作要求明确使用分镜画面承接内容'};
  }
  return null;
 }
 function ruleSuggestion(input){
  const explicit=explicitPresentation(input),profile=detectContentProfile({sourceKind:input.product.bound?'product-page':input.reference?'reference-video':'text',text:input.text,analysis:input.reference?{contentType:input.reference.contentType,summary:input.reference.summary}:undefined});
  if(explicit)return {...explicit,profile,confidence:'high',quotes:[{source:explicit.source,quote:explicit.quote}]};
+ const structure=dramaStructure(input.text),drama=dramaInstruction(input);
+ if(!drama?.excluded&&structure.explicit)return {presentation:'drama',profile,confidence:'high',reason:'正文含明确场景或不同角色对白，采用剧情分镜；商品绑定不覆盖剧情结构',quotes:[]};
  if(input.product.bound)return {presentation:'product-demo',profile,confidence:'high',reason:'已有商品脚本和绑定商品图，建议动态商品介绍',quotes:[]};
  if(input.reference&&['music-visual','visual'].includes(input.reference.contentType))return {presentation:'visual-story',profile,confidence:'high',reason:'参考报告以画面承担主体叙事，建议分镜画面流程',quotes:[]};
- const scenes=(input.text.match(/(?:^|\n)\s*(?:场景|镜头|第.{1,3}场)/g)||[]).length;
- if(scenes>=2||profile.type==='story-drama'&&profile.confidence!=='low')return {presentation:'drama',profile,confidence:'medium',reason:'正文含场景或剧情结构，建议分镜表达角色行动',quotes:[]};
+ if(!drama?.excluded&&profile.type==='story-drama'&&profile.confidence!=='low')return {presentation:'drama',profile,confidence:'medium',reason:'正文含场景或剧情结构，建议分镜表达角色行动',quotes:[]};
  if(profile.type==='data-explainer'&&profile.confidence!=='low')return {presentation:'motion-graphics',profile,confidence:'medium',reason:'正文需要解释指标或对比，建议分镜配合后期精确图表',quotes:[]};
  if(/(?:软件|界面|网页|应用).{0,18}(?:点击|设置|安装|操作)|(?:点击|安装).{0,15}(?:按钮|菜单|软件)/.test(input.text))return {presentation:'screen-demo',profile,confidence:'medium',reason:'正文含界面操作，需要真实录屏或可复现操作素材',quotes:[]};
  const directions=(input.text.match(/镜头.{0,12}(?:移到|切到|转向|对准|推进)|近景|特写|远景|全景|先展示|再展示/g)||[]).length;
@@ -74,6 +94,7 @@ function makePlan(input,suggestion,{status,reason,modelEvidence}={}){
  const mode=presentation==='talking-head'?'single':presentation==='product-demo'&&input.product.bound?'product':'story',kind={single:'spoken',product:'product'}[mode]||({drama:'drama','visual-story':'visual','narrated-scenes':'narrative'}[presentation]||'demonstration');
  const requirements=mode==='single'?['已确认文案','清晰的人物形象视频与驱动声音']:['已确认文案与分镜','保持主体一致的资产图','镜头生成后逐镜检查动作、清晰度与连续性'];
  if(presentation==='product-demo')requirements.push(input.product.bound?'核对商品外观、规格与卖点依据':'请补充有效商品资料和绑定商品图片；当前进入分镜流程');
+ else if(input.product.bound)requirements.push('核对商品外观、规格与卖点依据；剧情创作不能新增商品功效、实测结论或承诺');
  if(presentation==='screen-demo')requirements.push('需要真实录屏或可复现界面素材，生成画面不能代替真实软件演示');
  if(presentation==='motion-graphics')requirements.push('精确数字、单位、图表与文字交由后期绘制，不交给图像模型编造');
  if(input.reference)requirements.push('参考只提供已采样结构依据，不能推断帧间完整动作或复用原片冒充生成');
@@ -113,7 +134,9 @@ async function inferProductionPlan({draft,reference,providers,ctx={}}){
   response=await providers.text(effectiveSystem,user,ctx,settings);ctx.signal?.throwIfAborted();
   if(typeof response?.text!=='string'||response.text.length>16000)throw Error('本地模型没有返回有效制作方案');
   const raw=response.text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');let value=validateResult(JSON.parse(raw),input);
-  const explicit=explicitPresentation(input);if(explicit&&explicit.presentation!==value.presentation)value={...value,presentation:explicit.presentation,reason:explicit.reason,quotes:[{source:explicit.source,quote:explicit.quote}],confidence:'high',narrationMode:explicit.presentation==='visual-story'?'none':'upstream'};
+  const explicit=explicitPresentation(input);if(explicit&&explicit.presentation!==value.presentation)value={...value,presentation:explicit.presentation,reason:explicit.reason,quotes:[{source:explicit.source,quote:explicit.quote}],confidence:'high',narrationMode:['visual-story','drama'].includes(explicit.presentation)?'none':'upstream'};
+  // 明确的角色剧情或无旁白要求独立约束声音策略，同类型模型建议也不能恢复整段旁白。
+  if(explicit&&['visual-story','drama'].includes(explicit.presentation))value={...value,narrationMode:'none'};
   const presenterEvidence=explicit?.presentation==='talking-head'||/(?:人物|主持人|讲解者|本人|我).{0,12}(?:出镜|对着镜头|面对镜头)|(?:出镜|对着镜头).{0,8}(?:讲解|说话|介绍)/.test(positiveClauses([input.text,...(input.reference?.visualObservations||[]).map(row=>row.description)].join('\n')));
   if(value.presentation==='talking-head'&&!presenterEvidence)value={...value,presentation:'narrated-scenes',narrationMode:'upstream',reason:'原文依据未明确人物出镜；台词用于旁白，采用分镜画面承接正文',confidence:value.confidence==='high'?'medium':value.confidence};
   const evidence={model:String(config.model),protocol:config.textProtocol||'compatible',prompt:{system:effectiveSystem,user},responseText:response.text,quotes:value.quotes,...(value.rejectedQuotes?{rejectedQuotes:value.rejectedQuotes}:{}),parameters:{maxTokens:1400,thinking:false,temperature:0},requestId:typeof response.requestId==='string'?response.requestId:'',...(response.usage?{usage:response.usage}:{})};
@@ -124,6 +147,7 @@ function currentPlan(draft){
  const plan=draft?.video?.productionPlan;if(!plan||plan.version!==VERSION||!['inferred','fallback'].includes(plan.status)||!presentations.includes(plan.presentation)||!['single','multi','story','product'].includes(plan.mode)||!narrationModes.includes(plan.narrationMode)||!confidences.includes(plan.confidence)||plan.qualityAccepted!==false)return null;
  try{
   const input=productionInput(draft,{reference:plan.reference}),canonical=contentTypeById(plan.contentType?.id),expectedMode=plan.presentation==='talking-head'?'single':plan.presentation==='product-demo'&&input.product.bound?'product':'story';
+  if(plan.status==='fallback'&&ruleSuggestion(input).presentation!==plan.presentation)return null;
   if(plan.mode!==expectedMode||!canonical&&!(plan.contentType?.id==='unknown'&&plan.contentType?.name==='类型待核对')||canonical&&plan.contentType.name!==canonical.name)return null;
   text(plan.reason,'方案原因',1000,true);text(plan.style,'视觉风格',500);strings(plan.cues,'制作依据',6,160);strings(plan.steps,'制作步骤',12,500);strings(plan.requirements,'制作要求',12,500);
   if(plan.reference){const selection=draft.referenceSelection;if(!selection||selection.sourceRunId!==plan.reference.sourceRunId||String(selection.sourceSha256||'').toLowerCase()!==plan.reference.sourceSha256||selection.sourceUrl!==undefined&&selection.sourceUrl!==draft.sourceUrl)return null;}
@@ -135,4 +159,4 @@ function planPrompt(plan){
  const reference=normalizedReference(plan.reference),structure=reference?[...reference.reusableStructure.slice(0,4).map(value=>value.slice(0,180)),...reference.sections.slice(0,6).map(row=>row.label.slice(0,40)+'：'+row.purpose.slice(0,160)+'（'+(row.basis==='visual'?'采样画面':row.basis==='transcript'?'转写依据':'依据不足')+'）')].join('；'):'';
  return '\n本次制作方案（'+(plan.status==='inferred'?'本地语义建议':'规则回退建议')+'，不是内容质量验收或模型能力证明）：'+names[plan.presentation]+'。\n题材：'+text(plan.contentType?.name,'题材名',100)+'。旁白：'+(plan.narrationMode==='upstream'?'沿用已确认文案及上游配音':'不自动加入整段旁白')+'。'+(plan.style?'\n明确视觉风格：'+text(plan.style,'视觉风格',500):'')+(structure?'\n参考结构摘要（仅列有限结构项）：'+structure+'。采样不是完整动作或剪辑时间线，只借鉴信息组织，不补造未观察到的事实。':'')+'\n执行要求：'+strings(plan.requirements,'制作要求',12,500).join('；')+'。\n先设计匹配本段内容的实际画面和动作，再生成资产与镜头；不得把参考视频直接当生成结果。';
 }
-module.exports={productionInput,productionSignature,inferProductionPlan,currentPlan,planPrompt};
+module.exports={productionInput,productionSignature,inferProductionPlan,currentPlan,planPrompt,dramaStructure,dramaInstruction,explicitPresentation};

@@ -29,6 +29,8 @@ function coverInput(store,draft){
 }
 function assertCoverCurrent(store,draft,id=draft.cover?.assetId){
  const asset=store.asset(id);if(asset.type!=='image')throw Error('封面图片不能实际解码，请重新选择素材');
+ if(asset.stale===true)throw Error('该封面是过期结果，仅作证据保留，请重新生成封面');
+ if(asset.commerceBindingHash!==undefined){const binding=require('./story-commerce.cjs').assertCommerceBindingCurrentSync({store},{id:draft.id,story:draft.story});if(binding?.bindingHash!==asset.commerceBindingHash)throw Error('封面的商品来源绑定已变化，请重新生成封面');}
  if(asset.origin==='cover'){
   if(!asset.coverSource||asset.coverSource.version!==1)throw Error('历史自动封面缺少来源凭据，请重新生成封面');
   if(asset.coverSignature!==coverSignature(draft.cover))throw Error('封面设计已变化，请重新生成封面');

@@ -11,6 +11,7 @@
 .workflow-job-status>button{font-size:var(--app-font-size-caption);padding:4px 10px;min-height:30px}
 .workflow-job-status.failed,.workflow-job-status.unknown{border-color:#a76264;background:#49333f}
 .workflow-job-status.awaiting_publish{border-color:#477c70;background:#273f3b}
+.workflow-job-status.awaiting_story_review{border-color:#6f7eb2;background:#303a5a}
 .workflow-job-status.stale{border-color:#98784b;background:#40392e}
 .workflow-current-note{color:#f0d39d}
 .workflow-auto-start{margin-top:12px}

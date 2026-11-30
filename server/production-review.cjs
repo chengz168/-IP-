@@ -22,10 +22,20 @@ class ProductionReview{
   if(d.edit?.bgmEnabled)add(d.edit.bgmId,'背景音乐');if(d.edit?.sfxEnabled)add(d.edit.sfxId,'音效');if(d.edit?.pipEnabled){add(d.edit.pipId,'画中画');for(const row of d.edit.captions||[])add(row.pipId,'逐句画中画');}
   const episode=d.story?.episodes?.find(e=>e.id===d.story.activeEpisodeId&&(e.resultId===videoId||e.resultId===(d.edit?.sourceId||d.video?.assetId)));
   if(episode){add(episode.resultNarrationAssetId,'分集旁白');for(const sh of episode.shots||[]){add(sh.selectedVideoId,'镜头视频');add(sh.selectedImageId,'镜头首帧');add(sh.lastFrameId,'镜头尾帧');}}
-  const media=[...refs.values()],input=inputOf(d);return {videoId,media,fingerprint:jsonHash({input,media}),input};
+  let commerce;
+  if(d.story?.commerceBinding!==undefined){
+   // 商品来源失效仍可记录需修改，只有通过复核和实际交付必须被阻断。
+   try{const binding=require('./story-commerce.cjs').assertCommerceBindingCurrentSync({store:this.store},{id,story:d.story});commerce={current:true,bindingHash:binding.bindingHash};}catch(error){commerce={current:false,error:error.message};}
+   for(const image of Array.isArray(d.story.commerceBinding?.images)?d.story.commerceBinding.images:[])if(typeof image?.id==='string')add(image.id,'商品来源图');
+  }
+  const media=[...refs.values()],input=inputOf(d),snapshot={input,media};
+  // 旧无商品合同的草稿保留原指纹结构及字段顺序。
+  if(commerce)snapshot.commerce=commerce;
+  return {videoId,media,fingerprint:jsonHash(snapshot),input,...(commerce?{commerce}:{})};
  }
  async get({id}){
   const snapshot=this.freeze(id),checks=[{id:'video',passed:!!snapshot.videoId,label:snapshot.videoId?'已选择待交付视频':'尚未选择待交付视频'}];
+  if(snapshot.commerce)checks.push({id:'commerce',passed:snapshot.commerce.current,label:snapshot.commerce.current?'商品资料、来源与原图内容仍符合本次绑定':'商品来源核对未通过：'+snapshot.commerce.error});
   for(const row of snapshot.media)checks.push({id:'file:'+row.id,passed:!row.error,label:row.error?row.name+'：'+row.error:row.name+'：文件可读取，已冻结内容摘要'});
   const selected=snapshot.media.find(row=>row.id===snapshot.videoId);let duration=0;
   if(selected&&!selected.error){try{const info=await this.media.probe(this.store.asset(selected.id).path);duration=Number(info.format?.duration);const valid=selected.type==='video'&&info.streams?.some(s=>s.codec_type==='video')&&Number.isFinite(duration)&&duration>0;checks.push({id:'decode',passed:!!valid,label:valid?'视频轨道可解析，时长 '+duration.toFixed(2)+' 秒':'所选文件缺少有效视频轨道或时长'});}catch(error){checks.push({id:'decode',passed:false,label:'视频解析失败：'+error.message});}}
@@ -34,6 +44,11 @@ class ProductionReview{
   if(this.freeze(id).fingerprint!==snapshot.fingerprint)throw Error('检查期间文案、设置或媒体已变化，请重新检查');
   const history=structuredClone(this.store.draft(id).artifacts?.productionReviews||[]),latest=history[0]||null,currentReview=latest?.fingerprint===snapshot.fingerprint?latest:null;
   return {draftId:id,fingerprint:snapshot.fingerprint,historyVersion:jsonHash(history),videoId:snapshot.videoId,duration:duration||null,media:snapshot.media,checks,technicalPassed:checks.every(row=>row.passed),items:reviewItems,currentReview,status:currentReview?.status||(latest?'stale':'unchecked'),history};
+ }
+ assertApprovalCurrent({id,approval}){
+  const history=this.store.draft(id).artifacts?.productionReviews||[],latest=history[0],snapshot=this.freeze(id);
+  // 发布确认、上传和提交共用同一复核凭据；同步核查期间不让其他编辑穿插。
+  if(!approval||typeof approval.reviewId!=='string'||!approval.reviewId||latest?.id!==approval.reviewId||latest?.status!=='approved'||latest.fingerprint!==approval.fingerprint||jsonHash(history)!==approval.historyVersion||snapshot.fingerprint!==approval.fingerprint||snapshot.commerce?.current===false)throw Error('成片质量复核已变化或失效，请重新检查并确认人工通过');
  }
  async save({id,fingerprint,historyVersion,status,checked,notes}){
   this.active(id);

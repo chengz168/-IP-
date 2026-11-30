@@ -16,6 +16,10 @@ function fixture(t){
 }
 const action=(plan,key)=>plan.stages.find(stage=>stage.key===key).action;
 const payload=id=>({id,base64:'data:image/png;base64,'+Buffer.alloc(150).toString('base64')});
+async function approveQuality(service,id){
+ const view=await service.invoke('getProductionReview',{id});
+ await service.invoke('saveProductionReview',{id,fingerprint:view.fingerprint,historyVersion:view.historyVersion,status:'approved',checked:{facts:true,visual:true,motion:true,audio:true,captions:true},notes:'已完整播放并完成人工复核'});
+}
 
 test('自动封面只复用匹配当前视频的来源，换源和同ID文件变化都要求重新生成',async t=>{
  const f=fixture(t);assert.equal(action(await f.service.invoke('planWorkflow',{id:f.d.id}),'cover'),'reuse');
@@ -109,7 +113,7 @@ test('封面视频完成前换背景保留产物为失败证据，不能作为�
 });
 
 test('当前自动封面可正常导出发布包，且保存的字节与来源一致',async t=>{
- const f=fixture(t),result=await f.service.invoke('exportPackage',{id:f.d.id});
+ const f=fixture(t);await approveQuality(f.service,f.d.id);const result=await f.service.invoke('exportPackage',{id:f.d.id});
  assert.deepEqual(fs.readFileSync(path.join(result.directory,'cover.png')),fs.readFileSync(f.cover.path));
  assert.deepEqual(fs.readFileSync(path.join(result.directory,'video.mp4')),fs.readFileSync(f.video.path));
  assert.equal(result.status,'exported');

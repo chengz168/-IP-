@@ -8,18 +8,30 @@ function combinedDescription(description,tags){if(typeof description!=='string'|
 function validEvidence(result,mode,submittedAt){const e=result?.evidence;let u;try{u=new URL(e?.url);}catch{return false;}const words=mode==='draft'?['保存草稿成功','草稿保存成功','已保存草稿','已存为草稿']:['发布成功','作品发布成功'];return result.status===(mode==='draft'?'draft_saved':'published')&&e.kind==='fresh-platform-success-message'&&e.mode===mode&&u.protocol==='https:'&&u.hostname==='creator.douyin.com'&&Number.isFinite(Date.parse(e.observedAt))&&Date.parse(e.observedAt)>=Date.parse(submittedAt)&&words.some(w=>e.text===w||e.text?.startsWith(w+'，')||e.text?.startsWith(w+'！')||e.text?.startsWith(w+'!'));}
 function recoverPublish(run){if(run.type!=='publish'||!['running','queued'].includes(run.status))return;const touched=run.accounts?.some(a=>['upload_started','submitting','confirmed'].includes(a.stage));run.status=touched?'unknown':'interrupted';run.error=touched?'程序在发布期间退出，平台可能已收到文件或提交；请核对原任务，未自动重交。':'程序在上传前退出，未自动重跑发布。';run.endedAt=new Date().toISOString();for(const a of run.accounts||[])if(['queued','running'].includes(a.status)){a.status=['upload_started','submitting'].includes(a.stage)?'unknown':'interrupted';a.error=run.error;}}
 class PublishJobs{
- constructor(store,accounts,browser){this.store=store;this.accounts=accounts;this.browser=browser;this.reviews=new Map();this.controllers=new Map();this.tasks=new Map();}
+ constructor(store,accounts,browser){this.store=store;this.accounts=accounts;this.browser=browser;this.productionReview=null;this.reviews=new Map();this.controllers=new Map();this.tasks=new Map();}
+ setProductionReview(review){this.productionReview=review;return this;}
+ async assertQualityApproved(id){
+  if(!this.productionReview)return null;
+  const report=await this.productionReview.get({id});
+  if(report.currentReview?.status!=='approved'||report.technicalPassed!==true)throw Error('请先在“成片质量复核”中完整播放并保存“人工通过”，再发布或导出发布包');
+  const approval={reviewId:report.currentReview.id,fingerprint:report.fingerprint,historyVersion:report.historyVersion};
+  this.assertQualityCurrent(id,approval);return approval;
+ }
+ assertQualityCurrent(id,approval){if(this.productionReview)this.productionReview.assertApprovalCurrent({id,approval});}
  blocked(draftId,ids){return this.store.data.runs.find(r=>r.type==='publish'&&['running','queued','unknown'].includes(r.status)&&(r.draftId===draftId||r.accounts?.some(a=>ids.includes(a.id)&&['queued','running','unknown'].includes(a.status))));}
  async review(id){
   if(typeof this.browser?.publish!=='function')throw Error('请在桌面工作台使用平台发布');
+  const qualityApproval=await this.assertQualityApproved(id);
   const checked=await this.accounts.prepare(id),draft=this.store.draft(id),input=structuredClone(content(draft));
   if(this.blocked(id,input.accountIds))throw Error('已有发布任务运行中或结果待确认，请先核对原任务');
   const description=combinedDescription(input.description,input.tags),files={};for(const [kind,assetId]of [['video',input.videoId],['cover',input.coverId]])if(assetId){const asset=this.store.asset(assetId);files[kind]={id:asset.id,path:asset.path,sha256:hashFile(asset.path)};}
-  const reviewId=crypto.randomUUID(),at=Date.now(),snapshot={draftId:id,input,signature:signature(draft),description,files,accounts:input.accountIds.map(accountId=>({id:accountId,identity:identity(this.accounts.account(accountId)),generation:this.accounts.generations.get(accountId)||0})),expiresAt:at+600000};
+  const reviewId=crypto.randomUUID(),at=Date.now(),snapshot={draftId:id,input,signature:signature(draft),qualityApproval,description,files,accounts:input.accountIds.map(accountId=>({id:accountId,identity:identity(this.accounts.account(accountId)),generation:this.accounts.generations.get(accountId)||0})),expiresAt:at+600000};
+  this.assertCurrent(snapshot,{files:true});
   for(const [key,value]of this.reviews)if(value.expiresAt<at)this.reviews.delete(key);this.reviews.set(reviewId,snapshot);
   return{...checked,reviewId,expiresAt:new Date(snapshot.expiresAt).toISOString(),autoCloseBrowser:input.autoCloseBrowser,combinedDescription:description,uploadEnabled:true,message:input.mode==='draft'?'确认后将视频、封面和文案上传至所选账号并保存平台草稿。':'确认后将视频、封面和文案上传至所选账号并直接发布。'};
  }
  assertCurrent(snapshot,{files=false,accountId}={}){
+  this.assertQualityCurrent(snapshot.draftId,snapshot.qualityApproval);
   if(signature(this.store.draft(snapshot.draftId))!==snapshot.signature)throw Error('发布内容已变化，请重新检查并确认');
   for(const a of snapshot.accounts.filter(a=>!accountId||a.id===accountId))if(identity(this.accounts.account(a.id))!==a.identity||(this.accounts.generations.get(a.id)||0)!==a.generation)throw Error('发布账号或登录窗口已变化，请重新检查');
   if(files)for(const file of Object.values(snapshot.files))if(this.store.asset(file.id).path!==file.path||hashFile(file.path)!==file.sha256)throw Error('发布素材文件已变化，请重新检查');

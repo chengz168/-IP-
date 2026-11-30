@@ -1,6 +1,7 @@
 // 本机交付时只读既有验证结果，日常启动不依赖这些证据文件。
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {initializeWorkspace}=require('../server/local-workspace.cjs');
+const {paths}=require('../server/model-paths.cjs');
 const {digest}=require('../integrations/musetalk-local/input.cjs');
 const {Media}=require('../server/media.cjs'),{LocalAsr}=require('../server/local-asr.cjs');
 const root=path.resolve(__dirname,'..'),evidence=path.join(root,'evidence/validation/daily-local-workspace-20261116');
@@ -22,7 +23,7 @@ async function main(){
  const metadata=await media.probe(reference.path),duration=Number(metadata.format.duration);assert(duration>=1&&duration<=60);
  const modelResponse=await fetch(new URL('/api/tags',settings.provider.baseUrl),{signal:AbortSignal.timeout(5000)});assert(modelResponse.ok);
  const models=await modelResponse.json();assert(models.models.some(model=>model.name===settings.provider.model));
- const extraction={extractProtocol:'local',extractPythonPath:'C:/Python314/python.exe',extractPackagePath:'D:/AI-Runtimes/super-ip/link-extractor/2026.10.26/package'};
+ const extraction={extractProtocol:'local',extractPythonPath:'C:/Python314/python.exe',extractPackagePath:paths.extractPackagePath};
  if(fs.existsSync(extraction.extractPythonPath)&&fs.existsSync(extraction.extractPackagePath))Object.assign(settings.provider,extraction);
  write('baseline.json',{at:new Date().toISOString(),protectedFiles,originalDefaultWorkspace:path.join(root,'data/studio.json'),originalDefaultSha256:digest(path.join(root,'data/studio.json')),workspaceExisted:fs.existsSync(workspace)});
  const initialized=initializeWorkspace({workspace,settings,referenceFile:reference.path,referenceSha256:config.referenceSha256,referenceDuration:duration});

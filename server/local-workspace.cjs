@@ -1,12 +1,13 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {Store}=require('./store.cjs');
 const {ensureBuiltinAvatars}=require('./builtin-avatars.cjs');
+const {remapProviderPaths}=require('./model-paths.cjs');
 const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const providerFields=['textProtocol','baseUrl','model','textMaxTokens','textContextTokens','ttsProtocol','indexttsHome','voiceDesignHome','avatarProtocol','musetalkHome','asrProtocol','asrPythonPath','asrModelPath','asrLanguage','extractProtocol','extractPythonPath','extractPackagePath'];
+const providerFields=['textProtocol','baseUrl','model','textMaxTokens','textContextTokens','ttsProtocol','indexttsHome','voiceStudioBaseUrl','voiceStudioModel','voiceStudioVoice','voiceStudioResponseFormat','voiceStudioTimeoutSeconds','voiceDesignHome','avatarProtocol','musetalkHome','asrProtocol','asrPythonPath','asrModelPath','asrLanguage','extractProtocol','extractPythonPath','extractPackagePath'];
 
 // 只导入本机模型配置，账号、密钥及其他远程设置不进入新工作区。
 function localSettings(settings,workspace){
- const provider=Object.fromEntries(providerFields.filter(key=>typeof settings.provider?.[key]==='string').map(key=>[key,settings.provider[key]]));
+ const provider=remapProviderPaths(Object.fromEntries(providerFields.filter(key=>typeof settings.provider?.[key]==='string').map(key=>[key,settings.provider[key]])));
  if(provider.textProtocol!=='ollama'||provider.ttsProtocol!=='indextts-local'||provider.avatarProtocol!=='musetalk-local'||provider.asrProtocol!=='local-whisper')throw Error('初始化需要已验证的本地文案、配音、口型和识别配置');
  const endpoint=new URL(provider.baseUrl);
  if(!['http:','https:'].includes(endpoint.protocol)||!['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname)||endpoint.username||endpoint.password)throw Error('本地文字模型地址必须是无凭据的本机地址');

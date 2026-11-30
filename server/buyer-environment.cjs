@@ -14,14 +14,26 @@ function enumValues(info,name,field){
  const specification=inputSpec(info,name,field),values=Array.isArray(specification?.[0])?specification[0]:specification?.[1]?.options;
  return Array.isArray(values)?values.map(value=>value&&typeof value==='object'?value.key:value):[];
 }
+function h3Failure(code,message,details={}){
+ return Object.assign(Error(message),{h3Diagnostic:{code,...details}});
+}
+function h3RequestFailure(error,signal,details){
+ if(signal.aborted||error?.name==='TimeoutError')return h3Failure('H3_CHECK_TIMEOUT','本地 H3 只读检查超时，请等待 ComfyUI 就绪后重新检查；未启动服务或提交生成。',details);
+ if(error?.name==='AbortError')return h3Failure('H3_CHECK_ABORTED','本地 H3 只读检查已中断，请重新检查；未启动服务或提交生成。',details);
+ const code=error?.cause?.code||error?.code,knownCodes=['ECONNREFUSED','ECONNRESET','ENOTFOUND','EHOSTUNREACH','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'];
+ const reason=knownCodes.includes(code)?code:undefined;
+ return h3Failure('H3_CONNECTION_FAILED',reason==='ECONNREFUSED'?'无法连接本地 H3：连接被拒绝，请确认 ComfyUI 已启动并核对地址与端口。':'无法连接本地 H3，请检查 ComfyUI 地址、端口和服务状态后重新检查。',{...details,...(reason?{reason}: {})});
+}
 async function inspectH3Environment(provider,fetcher,timeoutMs){
- const base=localBase(provider.avatarUrl||'http://127.0.0.1:8188'),url=new URL(base);
- if(url.username||url.password||url.search||url.hash)throw Error('H3 地址不能包含账号或查询参数');
+ let base,url;
+ try{base=localBase(provider.avatarUrl||'http://127.0.0.1:8188');url=new URL(base);}catch{throw h3Failure('H3_ADDRESS_INVALID','本地 H3 地址无效，请填写本机 ComfyUI 的 HTTP 地址并核对端口。',{connected:false,phase:'address'});}
+ if(url.username||url.password||url.search||url.hash)throw h3Failure('H3_ADDRESS_INVALID','H3 地址不能包含账号、密码、查询参数或片段，请仅填写本机 ComfyUI 的 HTTP 地址。',{connected:false,phase:'address'});
  // 直接只读探测，不能复用会自动启动服务的生成请求封装。
- const response=await fetcher(base+'/object_info',{method:'GET',redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
- if(!response.ok)throw Error('H3 服务未通过只读检查');
- const info=await response.json();
- if(!info||typeof info!=='object'||Array.isArray(info))throw Error('H3 节点信息无效');
+ const signal=AbortSignal.timeout(timeoutMs);let response,info;
+ try{response=await fetcher(base+'/object_info',{method:'GET',redirect:'error',signal});}catch(error){throw h3RequestFailure(error,signal,{connected:false,phase:'request',timeoutMs});}
+ if(!response.ok){const httpStatus=Number.isInteger(response.status)?response.status:undefined;throw h3Failure('H3_HTTP_ERROR','H3 服务返回'+(httpStatus?' HTTP '+httpStatus:'异常 HTTP 状态')+'，请核对服务根地址、端口和 ComfyUI 服务日志。',{connected:true,phase:'response',...(httpStatus?{httpStatus}:{})});}
+ try{info=await response.json();}catch(error){if(signal.aborted||['TimeoutError','AbortError'].includes(error?.name))throw h3RequestFailure(error,signal,{connected:true,phase:'response',timeoutMs});throw h3Failure('H3_RESPONSE_INVALID','H3 节点接口没有返回有效 JSON，请核对地址是否指向 ComfyUI，并检查服务日志。',{connected:true,phase:'response'});}
+ if(!info||typeof info!=='object'||Array.isArray(info))throw h3Failure('H3_RESPONSE_INVALID','H3 节点接口返回的节点信息无效，请核对地址是否指向 ComfyUI。',{connected:true,phase:'response'});
  const graph=Object.values(buildGraph({image:'environment-check.png',audio:'environment-check.wav',duration:1,portrait:true,seed:0,prefix:'environment-check'}));
  const missingNodes=[...new Set(graph.map(row=>row.class_type))].filter(name=>!info[name]);
  const missingModels=[],invalidOptions=[];
@@ -32,13 +44,13 @@ async function inspectH3Environment(provider,fetcher,timeoutMs){
  // 分镜首尾帧检查不覆盖声音引导；必须单独确认当前形象工作流使用的输入。
  for(const field of ['positive','latent','frame_idx','audio_vae','audio'])if(!inputSpec(info,'MiniMaxH3AddGuide',field))invalidOptions.push('MiniMaxH3AddGuide.'+field);
  if(!inputSpec(info,'MiniMaxH3ImageToVideo','first_frame'))invalidOptions.push('MiniMaxH3ImageToVideo.first_frame');
- return {ready:!missingNodes.length&&!missingModels.length&&!invalidOptions.length,missingNodes,missingModels,invalidOptions};
+ return {connected:true,ready:!missingNodes.length&&!missingModels.length&&!invalidOptions.length,missingNodes,missingModels,invalidOptions};
 }
 
 // 复用已有环境探测和文件预检，不下载权重、不触发模型推理。
 async function buyerEnvironment({store,providers,media,localEnvironment,subtitleFonts,fetch:fetcher=globalThis.fetch,h3TimeoutMs=8000}){
  const p=store.data.settings.provider||{},items=[];
- const add=(id,name,status,message,guide)=>items.push({id,name,status,message,guide,inferenceVerified:false});
+ const add=(id,name,status,message,guide,details={})=>items.push({id,name,status,message,guide,...details,inferenceVerified:false});
  const missing=(id,name,guide)=>add(id,name,'missing','尚未检查通过；可先配置该能力，或跳过后再补齐。',guide);
  const workers=localEnvironment.state().services;
  const worker=(id,name,workerId,guide)=>{
@@ -69,8 +81,13 @@ async function buyerEnvironment({store,providers,media,localEnvironment,subtitle
   const guide='去设置 → 模型设置 → 数字人，核对本地 H3 的 ComfyUI 地址、节点和已有权重；此模式不依赖 MuseTalk。';
   try{
    const checked=await inspectH3Environment(p,fetcher,h3TimeoutMs);
-   add('avatar','数字人',checked.ready?'ready':'missing',checked.ready?'本地 H3 音频引导工作流的节点、模型和参数预检通过；尚未验证本次推理。':'ComfyUI 可连接，但 H3 音频引导工作流仍缺少节点、权重或兼容参数；请核对本地环境。',guide);
-  }catch{add('avatar','数字人','missing','未能检查本地 H3，请核对 ComfyUI 地址与服务状态；本次检查不会启动服务或提交生成。',guide);}
+   const issues=[...checked.missingNodes.map(name=>'节点 '+name),...checked.missingModels.map(name=>'权重 '+name),...checked.invalidOptions.map(name=>'参数 '+name)];
+   add('avatar','数字人',checked.ready?'ready':'missing',checked.ready?'本地 H3 音频引导工作流的节点、模型和参数预检通过；尚未验证本次推理。':'ComfyUI 可连接，但 H3 音频引导工作流仍缺少节点、权重或兼容参数：'+issues.join('；')+'。请核对本地环境。',guide,{diagnostic:{code:checked.ready?'H3_PRECHECK_PASSED':'H3_WORKFLOW_INCOMPLETE',...checked}});
+  }catch(error){
+   // 仅返回自建的安全诊断，避免服务异常中的路径、凭据或堆栈进入买家提示。
+   const diagnostic=error?.h3Diagnostic||{code:'H3_CHECK_FAILED',phase:'check'};
+   add('avatar','数字人','missing',error?.h3Diagnostic?error.message:'本地 H3 只读预检未完成，请核对 ComfyUI 节点与工作流兼容性；未启动服务或提交生成。',guide,{diagnostic});
+  }
  }
  else missing('avatar','数字人','去设置 → 模型设置 → 数字人，选择已安装的口型服务；未使用口播时可跳过。');
  try{await media.check();add('media','FFmpeg','ready','FFmpeg 与 FFprobe 版本检查通过。','去设置 → 常规设置 → 媒体工具，填写 FFmpeg 和 FFprobe 程序路径。');}catch{missing('media','FFmpeg','去设置 → 常规设置 → 媒体工具，填写 FFmpeg 和 FFprobe 程序路径。');}

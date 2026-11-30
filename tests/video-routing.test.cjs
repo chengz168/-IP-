@@ -62,7 +62,7 @@ test('自动切换制作链路撤销旧口型剪辑源及发布派生绑定，�
 
 test('自动流程不为剧情创建人物口型阶段；保存路由说明和切页不让原任务过期',async t=>{
  const {service,draft}=fixture(t);draft.finalText='场景一：客厅\n小林：要走了吗？\n老赵：准备好了。\n场景二：车站';draft.confirmed=true;service.store.save();
- const plan=await service.invoke('planWorkflow',{id:draft.id});assert(plan.issues.some(issue=>issue.includes('分镜')));assert(!plan.stages.some(stage=>stage.key==='avatar'&&stage.action==='generate'));
+ const plan=await service.invoke('planWorkflow',{id:draft.id});assert.deepEqual(plan.issues,[]);assert.equal(plan.stages.map(stage=>stage.action).join(','),'prepare-story,review');assert(!plan.stages.some(stage=>stage.key==='avatar'&&stage.action==='generate'));
  let calls=0;service.providers.avatar=async()=>{calls++;};await assert.rejects(service.invoke('avatar',{id:draft.id}),/不能直接走人物口型/);assert.equal(calls,0);assert.equal(service.store.data.runs.length,0);
  const {workflowInput}=require('../server/workflow-state.cjs'),before=workflowInput(draft),next=structuredClone(draft);next.video.routing.reason='说明文字变化';next.video.routing.sourceHash='新说明指纹';next.step=3;assert.equal(workflowInput(next),before);
 });

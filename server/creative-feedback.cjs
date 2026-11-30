@@ -14,7 +14,10 @@ function runScope(run){return learningScope(routeForRun(run),learningRunStages[r
 function freezeLearning(data,run){return selectLearning(data,runScope(run));}
 const excerpt=run=>String(run.output?.text||run.output?.rawText||JSON.stringify(run.output?.design||run.output?.candidates||run.output?.topics||run.output?.story?.episodes||'')).slice(0,500);
 function feedbackSource(run){
- if(run.status!=='succeeded'||run.output?.stale||run.output?.modelExecuted===false||run.output?.quality?.status==='rejected'||!run.output||!learningRunStages[run.type])throw Error('仅支持对未过期、未被检查拒绝的创作模型结果反馈；运行成功仍需你判断质量');
+ const output=run.output;
+ // 成功状态不能覆盖正文、参考事实或候选产物的明确拒绝标记。
+ const rejected=output?.quality?.status==='rejected'||output?.scriptQuality?.status==='rejected'||output?.evidence?.scriptQuality?.status==='rejected'||['rejected','stale'].includes(output?.candidate?.status);
+ if(run.status!=='succeeded'||output?.stale||output?.modelExecuted===false||rejected||!output||!learningRunStages[run.type])throw Error('仅支持对未过期、未被检查拒绝的创作模型结果反馈；运行成功仍需你判断质量');
  const scope=runScope(run);if(!scope)throw Error('此结果没有可匹配的创作类型，或当时关闭了创作预设');
  return {scope,source:{runId:run.id,draftId:run.draftId,type:run.type,createdAt:run.createdAt,outputSha256:hash(run.output),excerpt:excerpt(run)}};
 }

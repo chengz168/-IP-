@@ -54,7 +54,7 @@ function generationFixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'sdxl-compile-submit-'));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const store={data:{settings:{provider:{storyImageProtocol:'comfy',storyImagePromptLanguage:'english',storyImageDenoise:.38,storyImageReferenceFit:'cover'}}},outputDir:()=>root,asset:id=>({id,type:'image',path:path.join(root,'reference.ppm')})};
- const generator=new StoryGenerator(store,new Media(store),{text:async()=>({text:JSON.stringify({prompt:'One silver grill with three control knobs.'})})});
+ const generator=new StoryGenerator(store,new Media(store),{text:async()=>({text:JSON.stringify({prompt:'One silver grill with three control knobs.',negativePrompt:''})})});
  generator.comfy.json=async()=>({CheckpointLoaderSimple:{input:{required:{ckpt_name:[[DEFAULT_CHECKPOINT]]}}},...Object.fromEntries(['KSampler','CLIPTextEncode','EmptyLatentImage','VAEDecode','VAEEncode','LoadImage','SaveImage'].map(key=>[key,{}]))});
  return {root,store,generator};
 }
@@ -74,10 +74,10 @@ test('实际提交图使用英文编译结果，冻结配置与中文来源；�
  generator.executeComfy=async value=>{remote=value;return {id:'生成占位'};};
  await generator.image({prompt:'三旋钮扒炉',aspect:'9:16',inputHash:'frozen',revision:3});
  assert.equal(remote.graph['2'].inputs.text,'One silver grill with three control knobs.');
- assert.deepEqual(remote.referenceSettings,{fit:'cover',denoise:.38,language:'english'});assert.match(remote.input.imagePromptCompilation.source,/三旋钮扒炉/);
+ assert.deepEqual(remote.referenceSettings,{fit:'cover',denoise:.38,language:'english'});assert.match(remote.imagePromptCompilation.source,/三旋钮扒炉/);
  store.data.settings.provider.storyImageDenoise=.8;
  generator.comfy.request=async()=>({ok:true,arrayBuffer:async()=>Buffer.from('生成结果夹具')});
- generator.fitImageAndRegister=async(file,input,details)=>{assert(fs.existsSync(file));assert.equal(details.imageReferenceSettings.denoise,.38);assert.equal(details.imagePromptCompilation.sourceHash,remote.input.imagePromptCompilation.sourceHash);assert.equal(input.prompt,'三旋钮扒炉');return details;};
+ generator.fitImageAndRegister=async(file,input,details)=>{assert(fs.existsSync(file));assert.equal(details.imageReferenceSettings.denoise,.38);assert.equal(details.imagePromptCompilation.sourceHash,remote.imagePromptCompilation.sourceHash);assert.equal(input.prompt,'三旋钮扒炉');return details;};
  const details=await generator.collectComfy({filename:'result.png'},'original-task',remote);
  assert.equal(details.promptId,'original-task');assert.equal(details.imagePromptCompilation.qualityAccepted,false);
 });

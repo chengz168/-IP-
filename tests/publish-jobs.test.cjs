@@ -3,6 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {Store,createDraft}=require('../server/store.cjs');
 const {AccountConnections}=require('../server/account-connections.cjs');
 const {PublishJobs,signature,combinedDescription,hashFile,validEvidence}=require('../server/publish-jobs.cjs');
+const {ProductionReview,reviewItems}=require('../server/production-review.cjs');
 const {summarizeTasks}=require('../server/task-state.cjs');
 const {pageOperation}=require('../electron/douyin-publisher.cjs'),vm=require('node:vm');
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
@@ -15,9 +16,34 @@ async function fixture(t,count=1){
  fs.writeFileSync(path.join(root,'input.mp4'),'独立契约媒体');fs.writeFileSync(path.join(root,'cover.png'),'独立契约封面');const video=store.addAsset(path.join(root,'input.mp4')),cover=store.addAsset(path.join(root,'cover.png')),d=store.draft();Object.assign(d.publish,{videoId:video.id,coverId:cover.id,title:'夜间散步',description:'  忙了一天，慢慢聊。  ',tags:[' 夜间 ','#散步',''],accountIds:ids});store.save();return{store,browser,accounts,publisher,d,ids,calls,video,cover,windows};
 }
 async function start(f){const review=await f.publisher.review(f.d.id),run=f.publisher.start({id:f.d.id,reviewId:review.reviewId});return{review,run,done:f.publisher.tasks.get(run.id)};}
+function enableQuality(f){f.d.edit.subtitlesEnabled=false;const media={probe:async()=>({streams:[{codec_type:'video'}],format:{duration:'6.66'}})},quality=new ProductionReview({store:f.store,media});f.publisher.setProductionReview(quality);return quality;}
+async function saveQuality(f,quality,status='approved'){const view=await quality.get({id:f.d.id});return quality.save({id:f.d.id,fingerprint:view.fingerprint,historyVersion:view.historyVersion,status,checked:Object.fromEntries(reviewItems.map(item=>[item.id,true])),notes:status==='approved'?'测试夹具人工通过':'测试夹具要求修改'});}
 test('正文与标签严格按原版换行合并，不丢正文，不重复加#',()=>{assert.equal(combinedDescription('  正文\n第二行  ',[' 标签 ','#已有',' ']),'正文\n第二行\n#标签 #已有');assert.equal(combinedDescription('',[]),'');assert.throws(()=>combinedDescription('',[null]),/格式无效/);});
 test('首次页面检查尚无提交观察器时不抛异常或读取旧成功',()=>{const context={document:{querySelectorAll:()=>[]},location:{href:'https://creator.douyin.com/creator-micro/content/upload'}};const result=vm.runInNewContext('('+pageOperation.toString()+')("inspect",{})',context);assert.equal(result.ack,null);assert.equal(result.hasEditor,false);});
 test('预检返回具体清单且不写发布任务或修改稿件',async t=>{const f=await fixture(t),before=fs.readFileSync(f.store.file),review=await f.publisher.review(f.d.id);assert(review.reviewId);assert(review.uploadEnabled);assert(!review.uploaded);assert.equal(review.combinedDescription,'忙了一天，慢慢聊。\n#夜间 #散步');assert(before.equals(fs.readFileSync(f.store.file)));assert.equal(f.calls.length,0);});
+test('发布预检必须通过当前版本质量门禁',async t=>{
+ const f=await fixture(t),quality=enableQuality(f);
+ await assert.rejects(f.publisher.review(f.d.id),/成片质量复核/);
+ await saveQuality(f,quality,'needs-changes');
+ await assert.rejects(f.publisher.review(f.d.id),/成片质量复核/);
+ await saveQuality(f,quality);const probe=quality.media.probe;quality.media.probe=async()=>({streams:[],format:{duration:'0'}});
+ await assert.rejects(f.publisher.review(f.d.id),/成片质量复核/);
+ quality.media.probe=probe;
+ const checked=await f.publisher.review(f.d.id);
+ assert.equal(checked.uploadEnabled,true);
+});
+test('质量复核在预检后撤回时旧凭据不能创建发布任务',async t=>{
+ const f=await fixture(t),quality=enableQuality(f);await saveQuality(f,quality);const review=await f.publisher.review(f.d.id);await saveQuality(f,quality,'needs-changes');
+ assert.throws(()=>f.publisher.start({id:f.d.id,reviewId:review.reviewId}),/成片质量复核已变化/);assert.equal(f.store.data.runs.length,0);assert.equal(f.calls.length,0);
+});
+test('异步账号预检期间修改创作内容不能取得可用的发布凭据',async t=>{
+ const f=await fixture(t),quality=enableQuality(f);await saveQuality(f,quality);const original=f.accounts.prepare.bind(f.accounts);f.accounts.prepare=async id=>{const result=await original(id);f.d.finalText='检查期间修改的文案';return result;};
+ await assert.rejects(f.publisher.review(f.d.id),/成片质量复核已变化/);assert.equal(f.publisher.reviews.size,0);assert.equal(f.calls.length,0);
+});
+test('发布开始后内容变化在上传或提交边界阻断，已上传时保留未知状态',async t=>{
+ for(const uploaded of [false,true]){const f=await fixture(t),quality=enableQuality(f);await saveQuality(f,quality);let uploads=0,commits=0;f.browser.publish=async(id,input,context)=>{if(uploaded){await context.beforeUpload();uploads++;}fs.appendFileSync(f.video.path,'外部替换媒体');if(!uploaded){await context.beforeUpload();uploads++;}await context.beforeCommit();commits++;return ack(input.mode);};
+ const {run,done}=await start(f);await done;const saved=f.publisher.status(run.id);assert.equal(saved.status,uploaded?'unknown':'failed');assert.equal(uploads,uploaded?1:0);assert.equal(commits,0);assert.match(saved.accounts[0].error,/成片质量复核已变化/);}
+});
 test('确认凭据绑定稿件、输入、账号、媒体与有效期',async t=>{for(const kind of ['draft','text','file','account','expired']){const f=await fixture(t),review=await f.publisher.review(f.d.id);if(kind==='text')f.d.publish.title='新标题';if(kind==='file')fs.appendFileSync(f.video.path,'已变');if(kind==='account')f.accounts.close(f.ids[0]);if(kind==='expired')f.publisher.reviews.get(review.reviewId).expiresAt=Date.now()-1;assert.throws(()=>f.publisher.start({id:kind==='draft'?'其他稿件':f.d.id,reviewId:review.reviewId}),/变化|失效/);assert.equal(f.calls.length,0);assert.equal(f.store.data.runs.length,0);}});
 test('同凭据只消费一次，运行时禁止同账号跨稿并发',async t=>{const f=await fixture(t),gate=deferred(),started=deferred();f.browser.publish=async(id,input,ctx)=>{started.resolve();await gate.promise;await ctx.beforeUpload();await ctx.beforeCommit();return ack(input.mode);};const {run,done,review}=await start(f);await started.promise;assert.throws(()=>f.publisher.start({id:f.d.id,reviewId:review.reviewId}),/失效/);const other=createDraft();other.publish={...f.d.publish};f.store.data.drafts.push(other);await assert.rejects(f.publisher.review(other.id),/运行中|待确认/);gate.resolve();await done;assert.equal(f.publisher.status(run.id).status,'succeeded');});
 test('真实执行载荷使用校验过的媒体副本和合并正文',async t=>{const f=await fixture(t),{done,run}=await start(f);await done;const input=f.calls[0].input;assert(input.videoPath.includes(path.join('publish-runs',run.id)));assert.notEqual(input.videoPath,f.video.path);assert.equal(hashFile(input.videoPath),hashFile(f.video.path));assert.equal(input.description,'忙了一天，慢慢聊。\n#夜间 #散步');assert.equal(f.store.data.publishRecords[0].status,'draft_saved');assert.equal(f.store.draft().publish.recordId,f.store.data.publishRecords[0].id);assert.equal(summarizeTasks(f.store.data)[0].stages[6].label,'草稿已保存');});

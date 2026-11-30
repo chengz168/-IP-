@@ -71,6 +71,15 @@ test('独立剧本画像从当前剧本读取，不被草稿旧商品页签或�
  const route=resolveCreativePreset(d,'shots');assert.equal(route.id,'story');assert.equal(route.contentProfile.type,'story-drama');assert.equal(route.sourceKind,'text');
 });
 
+test('自动制作方式在题材未知时仍选择匹配的系统预设',async()=>{
+ const {resolveCreativePreset}=await import('../server/creative-presets.mjs');
+ const base={creativePreset:{mode:'auto'},story:{sourceMode:'upstream',sourceText:'小林在玄关找钥匙。'},video:{routing:{policy:'auto',productionPlan:{version:'production-plan-v1',status:'inferred',presentation:'drama',contentType:{id:'unknown',name:'类型待核对'},confidence:'high',narrationMode:'none',steps:[],requirements:[]}}}};
+ const drama=resolveCreativePreset(base,'shots');assert.equal(drama.id,'story');assert.equal(drama.contentProfile.type,'story-drama');assert.equal(drama.contentProfile.presetId,'story');
+ for(const [presentation,preset,type] of [['product-demo','product','product-promo'],['screen-demo','tutorial','tutorial'],['motion-graphics','data','data-explainer'],['visual-story','general','non-verbal-visual']]){
+  const d=structuredClone(base);d.video.routing.productionPlan.presentation=presentation;const route=resolveCreativePreset(d,'shots');assert.equal(route.id,preset,presentation);assert.equal(route.contentProfile.type,type,presentation);
+ }
+});
+
 test('非法选择、未知系统编号和原型键均拒绝',async()=>{
  const {normalizeCreativeSelection}=await import('../server/creative-presets.mjs');
  for(const value of [[],1,'manual',true,{mode:'other'},{mode:'manual',presetId:'missing'},{mode:'manual',presetId:'__proto__'},{mode:'manual',presetId:'constructor'},{mode:'manual',presetId:'prototype'},{instruction:3},{instruction:'字'.repeat(2001)},{unknown:true},JSON.parse('{"__proto__":{"mode":"off"}}'),{constructor:'off'},{prototype:'off'},Object.create({mode:'off'})])assert.throws(()=>normalizeCreativeSelection(value));
@@ -157,7 +166,7 @@ test('真实改写请求附加所选规则，system模板原文保留且输出�
  const before=structuredClone(s.store.draft(id)),template=s.store.data.prompts.find(p=>p.id==='default').content;
  let request;s.providers.text=async(system,user,ctx,options)=>{request={system,user,options};return {text:'文具归位以后，把桌面擦干。'};};
  const result=await s.invoke('text',{id,kind:'rewrite'});
- assert.equal(request.system,template);assert.match(request.user,/本地中文创作预设（操作教程/);assert.match(request.user,/保留每步检查结果/);
+ assert.ok(request.system.startsWith(template));assert.match(request.system,/本轮应用内部输出协议：此前的全文任务已由应用拆成固定来源段/);assert.match(request.user,/\"presetRules\"/);assert.match(request.user,/\"presetInstruction\":\"保留每步检查结果\"/);
  assert.equal(result.input.creativePreset.id,'tutorial');assert.equal(result.input.creativePreset.stage,'rewrite');assert.equal(result.stale,false);
  assert.equal(s.store.draft(id).rewrite,before.rewrite);assert.equal(s.store.draft(id).finalText,before.finalText);
 });
@@ -174,7 +183,7 @@ test('标题检查翻译不误附正文创作结构，关闭模式也不附加',
 
 test('改写生成期间切换预设、补充要求或模型均使结果过期',async t=>{
  for(const change of [async(s,id)=>s.invoke('saveCreativePreset',{id,selection:{mode:'manual',presetId:'review'}}),async(s,id)=>s.invoke('saveCreativePreset',{id,selection:{mode:'auto',instruction:'新补充要求'}}),async s=>{s.store.data.settings.provider.model='新模型';}]){
-  const s=fixture(t),id=s.store.draft().id,old=structuredClone(s.store.draft(id)),job=deferredProvider(s),pending=s.invoke('text',{id,kind:'rewrite'});
+  const s=fixture(t),id=s.store.draft().id; s.store.draft(id).wordLimit=13; s.store.save(); const old=structuredClone(s.store.draft(id)),job=deferredProvider(s),pending=s.invoke('text',{id,kind:'rewrite'});
   await job.ready;await change(s,id);job.finish('先归位文具，接着擦干桌面。');
   const result=await pending;assert.equal(result.stale,true);assert.equal(s.store.draft(id).rewrite,old.rewrite);assert.equal(s.store.data.runs[0].output.stale,true);
  }

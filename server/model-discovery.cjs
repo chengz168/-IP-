@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const capabilities=['text','vision','tts','asr'];
-const protocols={text:['compatible','ollama'],vision:['compatible','ollama'],tts:['compatible','indextts-local','windows'],asr:['compatible','local-whisper']};
-const providerFields=['baseUrl','ttsBaseUrl','asrBaseUrl','visionBaseUrl','textProtocol','visionProtocol','ttsProtocol','asrProtocol','indexttsHome','asrPythonPath','asrModelPath'];
+const protocols={text:['compatible','ollama'],vision:['compatible','ollama'],tts:['compatible','indextts-local','voicestudio-local','windows'],asr:['compatible','local-whisper']};
+const providerFields=['baseUrl','ttsBaseUrl','asrBaseUrl','visionBaseUrl','textProtocol','visionProtocol','ttsProtocol','asrProtocol','indexttsHome','voiceStudioBaseUrl','voiceStudioModel','voiceStudioVoice','voiceStudioResponseFormat','voiceStudioTimeoutSeconds','asrPythonPath','asrModelPath'];
 const unknown=()=>Object.fromEntries(capabilities.map(key=>[key,'unknown']));
 const failure=(code,message,extra={})=>Object.assign(new Error(message),{code,...extra});
 const {capabilityBaseUrl:endpoint}=require('./provider-endpoints.mjs');
@@ -60,6 +60,8 @@ class ModelDiscovery{
      await Promise.all(Array.from({length:Math.min(4,result.models.length)},async()=>{while(next<result.models.length){const entry=result.models[next++];try{const detail=await this.json(root+'/api/show',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:entry.id})},signal);if(Array.isArray(detail?.capabilities)&&detail.capabilities.every(value=>typeof value==='string')){entry.capabilityEvidence='ollama-show';for(const [key,label]of [['text','completion'],['vision','vision']])entry.capabilities[key]=detail.capabilities.includes(label)?'supported':'unsupported';}}catch(error){signal.throwIfAborted();entry.capabilityEvidence='unknown';entry.capabilityWarning='模型详情不可读取，能力尚未确认';}}}));
     }
     result.status=result.models.length?'ready':'empty';result.message=result.models.length?'已读取模型列表；未执行生成验证':'服务返回空模型列表，可保留手填模型';
+   }else if(protocol==='voicestudio-local'){
+    const value=await this.providers.localVoiceStudio().discover(provider,{signal});signal.throwIfAborted();result.status=value.status;result.models=(value.models||[]).map(id=>model(id,id,'local',{installed:null,capabilities:{...unknown(),tts:'supported'},capabilityEvidence:'voicestudio-discovery'}));result.voices=value.voices||[];result.voicesAvailable=value.voicesAvailable===true;result.issues=value.issues||[];result.message=value.status==='ready'?'已连接 VoiceStudio 并读取模型/引擎；音色接口若未提供则需手动填写':'VoiceStudio 未完成发现，请检查本地服务和配置';
    }else if(protocol==='windows'){
     const rows=await new (require('./windows-speech.cjs').WindowsSpeech)(this.providers.store,this.providers.media).voices({signal});signal.throwIfAborted();if(!Array.isArray(rows)||rows.some(row=>typeof row?.name!=='string'||!row.name.trim()))throw failure('DISCOVERY_INVALID_RESPONSE','系统音色列表无效');
     result.models=rows.map(row=>model(row.name,row.name,'local',{installed:true,capabilities:{...unknown(),tts:'supported'},capabilityEvidence:'integration-contract'}));result.status=result.models.length?'ready':'empty';result.message='已读取本机系统音色，未执行合成';

@@ -53,7 +53,7 @@ async function stop(){if(stopping.value||!publishing.value)return;stopping.value
       <div v-if="d.publish.mode==='direct'" class="publish-auto-close"><ACheckbox v-model:checked="d.publish.autoCloseBrowser" :disabled="publishing">发布后关闭浏览器</ACheckbox></div>
       <button class="primary full" :disabled="!!busy||publishing||latestPublish?.status==='unknown'||!videoId||!d.publish.title.trim()||!d.publish.accountIds.length" @click="prepare"><I name="Upload" :size="17"/>{{publishing?'正在发布…':busy==='发布前检查'?'检查中…':'立即发布'}}</button>
       <button class="secondary full" :disabled="!!busy||!videoId" @click="emit('export')"><I name="Download" :size="17"/>导出发布包</button>
-      <p class="hint">当前接入抖音账号窗口上传；确认清单后执行所选发布方式。其他平台尚未接入，导出不代表已发布。</p>
+      <p class="hint">当前接入抖音账号窗口上传；发布或导出前必须在下方“成片质量复核”中完整播放并保存“人工通过”。其他平台尚未接入，导出不代表已发布。</p>
       <div v-if="latestPublish" class="publish-result" role="status"><strong>{{latestPublish.message||resultLabels[latestPublish.status]}}</strong><div v-for="account in latestPublish.accounts" :key="account.id" class="publish-result-row"><b>{{account.name}} · {{resultLabels[account.status]}}</b><span>{{account.error||account.warning||account.message||''}}</span></div><p v-if="latestPublish.status==='unknown'">请到账号窗口核对本次视频或草稿。结果未确认前不会再次提交。</p><button v-if="publishing" :disabled="stopping" @click="stop">{{stopping?'正在停止…':'停止后续发布'}}</button><button v-else-if="latestPublish.status==='unknown'" @click="navigate('accounts')">去账号管理核对</button></div>
     </article>
   </div>

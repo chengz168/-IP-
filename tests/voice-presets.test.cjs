@@ -14,7 +14,11 @@ function fixture(t){
 test('八种固定预设定义可用于现有音色设计校验，男女各四种',()=>{
  assert.equal(catalog.length,8);assert.equal(new Set(catalog.map(p=>p.id)).size,8);
  for(const gender of ['女声','男声'])assert.equal(catalog.filter(p=>p.gender===gender).length,4);
- for(const p of catalog){assert.ok(p.name.length<=10);assert.deepEqual(validateJob(presetJob(p)),presetJob(p));assert.match(definitionHash(p),/^[a-f0-9]{64}$/);}
+ for(const p of catalog){
+  assert.ok(p.name.length<=10);const job=presetJob(p);assert.deepEqual(validateJob(job),job);assert.match(definitionHash(p),/^[a-f0-9]{64}$/);
+  // 锁定试听文案与统一韵律约束，避免预设回退到机械的均匀陈述句。
+  assert.match(job.text,/？/);assert.match(job.text,/却/);assert.match(job.instruct,/不要每个字等时长/);assert.match(job.instruct,/自然连读/);
+ }
 });
 test('没有实际生成记录的预设不会作为已就绪音色',async t=>{const f=fixture(t);const list=await f.service.invoke('listVoicePresets');assert.equal(list.length,8);assert.ok(list.every(p=>!p.ready&&!p.voiceId&&!p.sampleId));assert.equal(f.calls(),0);});
 test('新增预设保留原音色与当前选择，重复请求幂等',async t=>{

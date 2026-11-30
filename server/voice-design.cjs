@@ -1,5 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {runInference,hashFile}=require('./local-indextts.cjs');
+const {buildVoicePromptExpert}=require('./voice-prompt-expert.cjs');
 const manifest=require('../integrations/qwen-voice-design/manifest.json');
 const integration=name=>path.join(__dirname,'..','integrations','qwen-voice-design',name).replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep);
 
@@ -37,7 +38,8 @@ class VoiceDesign{
   const input=validateJob(job),{store,runtime,media}=this.service;store.draft(id);
   if(store.data.runs.some(run=>['running','queued','unknown'].includes(run.status)&&['voice-design','speech','speech-test','avatar'].includes(run.type)))throw Error('已有声音或视频任务正在处理，请等待或停止后再设计音色');
   const {home,python}=runtimeOptions(store.data.settings.provider);
-  return this.exclusive(()=>runtime.run('voice-design',id,{job:input,home},async ctx=>{
+  const voicePromptExpert=buildVoicePromptExpert({text:input.text,request:{protocol:'qwen-voice-design',model:manifest.repo},provider:{ttsProtocol:'qwen-voice-design'},voiceDesign:true,model:manifest.repo,engine:'Qwen3-TTS VoiceDesign',revision:manifest.revision});
+  return this.exclusive(()=>runtime.run('voice-design',id,{job:input,home,prompt:voicePromptExpert.prompt.compiled,user:voicePromptExpert.prompt.user,system:voicePromptExpert.prompt.system,negative:voicePromptExpert.prompt.negative,model:{protocol:'qwen-voice-design',name:manifest.repo,revision:manifest.revision},protocol:'qwen-voice-design',source:voicePromptExpert.sourceSnapshot,voicePromptExpert},async ctx=>{
    const root=fs.mkdtempSync(path.join(store.outputDir(),'.voice-design-run-')),directory=path.join(root,'worker'),jobFile=path.join(root,'job.json');let asset;
    fs.writeFileSync(jobFile,JSON.stringify(input));
    ctx.progress(1,'正在核对自主音色模型并生成真实试听音频');
@@ -49,7 +51,7 @@ class VoiceDesign{
     ctx.signal.throwIfAborted();
     asset=store.addAsset(receipt.output,{origin:'qwen-voice-design',name:'自主音色-'+crypto.randomUUID().slice(0,8)+'.wav',duration,
      voiceDesign:{model:receipt.model,revision:receipt.modelRevision,packageVersion:receipt.packageVersion,job:input,referenceAudio:null,outputSha256:receipt.outputSha256,receiptPath:path.join(directory,'result.json'),qualityAccepted:false}},{persist:false});
-    store.save();return {assetId:asset.id,duration,voiceDesign:asset.voiceDesign};
+    const base=ctx.parameters?.promptExpertReview,review=base?require('./prompt-expert.cjs').reviewPromptExpert(base,{modelExecuted:true,outputSha256:receipt.outputSha256,mediaChecks:[{label:'音频可解码',passed:true},{label:'音频时长有效',passed:duration>0}],manualReview:false}):null;store.save();return {assetId:asset.id,duration,voiceDesign:asset.voiceDesign,promptExpertReview:review};
    }catch(error){if(asset){store.data.assets=store.data.assets.filter(item=>item.id!==asset.id);fs.rmSync(asset.path,{force:true});}let detail;try{detail=JSON.parse(fs.readFileSync(path.join(directory,'result.json'),'utf8'));}catch{}error.evidence={kind:'qwen-voice-design',root,directory};if(detail?.error)error.message='自主音色生成失败：'+detail.error;throw error;}
   }));
  }

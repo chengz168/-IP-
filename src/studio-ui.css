@@ -25,7 +25,7 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .brand-symbol{width:30px;height:30px;border-radius:8px;background:#345bc0;border:0;box-shadow:none;color:#fff}
 .studio-app .brand-symbol svg{width:18px;height:18px}
 .studio-app .titlebar-spacer{display:none}
-.workspace-task-context{display:flex;align-items:center;gap:12px;min-width:0;flex:1;-webkit-app-region:no-drag}
+.workspace-task-context{display:flex;align-items:center;gap:12px;min-width:0;flex:1;-webkit-app-region:drag}
 .workspace-task-context>span{font-size:12px;color:var(--muted);white-space:nowrap}
 .workspace-task-context>strong{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}
 .workspace-task-context>small{font-size:12px;white-space:nowrap;color:#a7d8bd}
@@ -60,12 +60,25 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .voice-models>button.active,.studio-app .voice-preset-toolbar button.active{background:var(--studio-selected);color:#dce9ff}
 .studio-app .voice-config .pill{background:#283b5c;border-color:#526f9f;border-radius:7px}
 .studio-app .voice-preset-card.selected{border-color:#6388cb;background:var(--studio-selected)}
-.workflow-step-navigation{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;padding:0 0 16px;margin-bottom:16px;border-bottom:1px solid var(--border);flex:none}
-.workflow-step-navigation>button{min-width:0;min-height:42px;padding:7px 6px;gap:7px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px}
-.workflow-step-navigation>button:hover{background:var(--surface)}
-.workflow-step-navigation>button.active{background:var(--studio-selected);border-color:#426093;color:#e0ebff}
-.workflow-step-number{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;flex:none;border:1px solid #526078;border-radius:50%;font-size:12px}
-.workflow-step-navigation .active .workflow-step-number{background:#416ee5;color:white;border-color:#7196f6}
+.workflow-step-navigation{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:0 0 16px;margin-bottom:16px;border-bottom:1px solid var(--border);flex:none}
+.workflow-step-navigation>button{position:relative;min-width:0;min-height:62px;padding:8px 18px 8px 10px;gap:9px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;text-align:left;justify-content:flex-start;border-radius:8px;transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease,transform .18s ease}
+/* 为长箭头保留独立空间，避免遮住步骤名称和状态；图形不依赖字体。 */
+.workflow-step-navigation>button:not(:last-child){padding-right:36px}
+.workflow-step-navigation>button:not(:last-child)::after{content:'';position:absolute;right:3px;top:50%;transform:translateY(-50%);width:26px;height:12px;background:var(--muted);clip-path:polygon(0 42%,77% 42%,62% 12%,68% 0,100% 50%,68% 100%,62% 88%,77% 58%,0 58%);pointer-events:none}
+.workflow-step-navigation>button:hover{background:var(--surface);color:#dce7f8}
+.workflow-step-navigation>button.active{background:linear-gradient(180deg,color-mix(in srgb,var(--studio-selected) 88%,white 12%),var(--studio-selected));border-color:color-mix(in srgb,var(--accent) 48%,var(--border));color:#e0ebff;box-shadow:0 5px 10px #0003,inset 0 1px 0 #ffffff26,inset 0 -2px 0 color-mix(in srgb,var(--accent) 70%,#3156a0);transform:translateY(-1px)}
+.workflow-step-number{display:inline-flex;align-items:center;justify-content:center;width:31px;height:31px;flex:none;border:2px solid #526078;border-radius:50%;font-size:16px;font-weight:800;line-height:1;background:linear-gradient(145deg,#2b3547,#151c28);box-shadow:inset 0 2px 2px #ffffff12,inset 0 -3px 4px #0006,0 2px 4px #0004}
+.workflow-step-copy{display:grid;min-width:0;gap:2px;line-height:1.25}
+.workflow-step-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600}
+.workflow-step-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#8492a8;font-size:11px;line-height:1.3}
+.workflow-step-navigation>button.completed{color:#bac9dc}
+.workflow-step-navigation>button.completed .workflow-step-number{background:linear-gradient(145deg,#315c51,#1c3734);color:#7ee1bb;border-color:#65b89c;box-shadow:inset 0 2px 2px #ffffff18,inset 0 -3px 4px #071b18,0 2px 4px #0004}
+.workflow-step-navigation>button.completed .workflow-step-copy small{color:#7fc9ae}
+.workflow-step-navigation>button.active .workflow-step-number{background:linear-gradient(145deg,#6e96ff,#3159c5);color:white;border-color:#b6cbff;box-shadow:inset 0 2px 2px #ffffff40,inset 0 -3px 4px #1a367c,0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 3px 6px #0005}
+.workflow-step-navigation>button.active .workflow-step-copy strong{font-weight:800}
+.workflow-step-navigation>button.active .workflow-step-copy small{color:#b9d1ff}
+.workflow-step-navigation>button.pending .workflow-step-number{background:linear-gradient(145deg,#202a39,#121821);color:#8390a5;border-color:#46546a;box-shadow:inset 0 2px 2px #ffffff08,inset 0 -3px 4px #0008}
+@media (prefers-reduced-motion: reduce){.workflow-step-navigation>button{transition:none}.workflow-step-navigation>button.active{transform:none}}
 .studio-app .page-title{font-size:20px;line-height:28px;margin:0 0 14px;font-weight:600}
 .studio-app .stage-body{background:transparent;border:0;border-radius:0;padding:0 10px 16px 0;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
 .studio-app .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px;box-shadow:none}
@@ -214,12 +227,35 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .edit-source-actions>button:disabled{background:#252e3c;border-color:var(--border);box-shadow:none}
 .studio-app .task-title-actions>button,.studio-app .task-filterbar>.search{border-color:#526889}
 .studio-app .task-filterbar>.search{background:#171d27}
+/* 工作台主题：统一背景、面板、边框、文字和步骤导航。 */
+.studio-app[data-theme="default"]{--bg:#151922;--panel:#1c222d;--surface:#202733;--border:#384251;--muted:#abb6c7;--accent:#93b6ff;--blue:#416ee5;--purple:#7397ee;--studio-selected:#273858;--studio-hover:#2a3443;color-scheme:dark}
+.studio-app[data-theme="midnight"]{--bg:#0e1726;--panel:#142238;--surface:#192b45;--border:#385679;--muted:#9db2cc;--accent:#8fc4ff;--blue:#3978e8;--purple:#6f9cff;--studio-selected:#203e68;--studio-hover:#274d78;color-scheme:dark}
+.studio-app[data-theme="aurora"]{--bg:#111b24;--panel:#172b31;--surface:#1c353c;--border:#3d6870;--muted:#a8c3c7;--accent:#7ee6dc;--blue:#2d9fb0;--purple:#9e7cf3;--studio-selected:#234d57;--studio-hover:#2d5f68;color-scheme:dark}
+.studio-app[data-theme="graphite"]{--bg:#17191c;--panel:#222529;--surface:#2a2e33;--border:#4b535c;--muted:#b0b7bf;--accent:#d0d7df;--blue:#687f99;--purple:#9b8fae;--studio-selected:#39434e;--studio-hover:#454d56;color-scheme:dark}
+.studio-app[data-theme="light"]{--bg:#eef2f6;--panel:#ffffff;--surface:#f5f7fa;--border:#cbd5e1;--muted:#58677a;--accent:#315fc5;--blue:#356ad9;--purple:#7358c9;--studio-selected:#dce8ff;--studio-hover:#e8eef8;color-scheme:light;color:#172033}
+.studio-app[data-theme="high-contrast"]{--bg:#050607;--panel:#111417;--surface:#1b2024;--border:#77818c;--muted:#d1d9e2;--accent:#b9d6ff;--blue:#4e8cff;--purple:#d3a7ff;--studio-selected:#263e64;--studio-hover:#354b6d;color-scheme:dark}
+.studio-app[data-theme="light"] .workspace-navigation,.studio-app[data-theme="light"] .titlebar{background:var(--panel);color:#172033}
+.studio-app[data-theme="light"] .workspace-navigation{border-color:var(--border)}
+.studio-app[data-theme="light"] .workspace-nav-group>button{color:#425168}
+.studio-app[data-theme="light"] .workspace-nav-group>button.selected{color:#1f3f82;background:var(--studio-selected);border-color:#8caef0}
+.studio-app[data-theme="light"] :is(input,textarea,select){background:#fff;color:#172033;border-color:var(--border)}
+.studio-app[data-theme="light"] .card,.studio-app[data-theme="light"] :is(.studio-form-panel,.resource-card,.asset-card){background:var(--panel);border-color:var(--border)}
+.studio-app[data-theme="light"] .workflow-step-navigation>button:hover{background:var(--surface)}
+.studio-app[data-theme="light"] .workflow-step-navigation>button{color:#536277}
+.studio-app[data-theme="light"] .workflow-step-copy small{color:#65758b}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.active{color:#17356d;box-shadow:inset 0 -2px 0 #4f7fe5}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.active .workflow-step-number{color:#fff}
+.studio-app[data-theme="light"] .studio-form-body :is(input,textarea,select){background:#fff;color:#172033}
+.studio-app[data-theme="light"] .task-table .draft-task-table td:last-child{background:var(--panel)}
 @media(max-width:1230px){
  .workspace-navigation{width:154px;flex-basis:154px;padding:16px 8px 10px}
  .studio-workspace>main{padding:16px}
- .workflow-step-navigation{gap:2px}
- .workflow-step-navigation>button{font-size:12px;padding:7px 3px;gap:5px}
- .workflow-step-number{width:21px;height:21px}
+ .workflow-step-navigation>button{font-size:12px;padding:7px 13px 7px 4px;gap:5px}
+ .workflow-step-navigation>button:not(:last-child){padding-right:28px}
+ .workflow-step-navigation>button:not(:last-child)::after{width:20px;height:10px}
+ .workflow-step-number{width:27px;height:27px;font-size:14px}
+ .workflow-step-copy strong{font-size:12px}
+ .workflow-step-copy small{font-size:10px}
  .studio-app .stage-body{padding-right:6px}
  .studio-app .titlebar{gap:12px}
  .studio-app .user-button{display:none}
@@ -231,7 +267,10 @@ input[type=range]{accent-color:#88aaff}
 @media(max-width:1000px){
  .workspace-navigation{width:142px;flex-basis:142px}
  .workspace-nav-group>button{font-size:13px;padding-left:9px;gap:8px}
- .workflow-step-navigation>button{flex-direction:column;white-space:normal;gap:5px}
+ .workflow-step-navigation>button{flex-direction:column;white-space:normal;align-items:center;text-align:center;padding:6px 4px 7px}
+ .workflow-step-navigation>button:not(:last-child){padding-right:4px}
+ .workflow-step-navigation>button:not(:last-child)::after{right:-10px;top:14px;transform:none}
+ .workflow-step-copy strong,.workflow-step-copy small{max-width:100%;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
  .studio-app .main-tabs button{flex:1 1 25%}
  .studio-app .footer-actions .step-status small{display:none}
  .workspace-task-context>span{display:none}

@@ -1,6 +1,7 @@
 const fs=require('node:fs');
 const crypto=require('node:crypto');
 const {hash,uid,createStory,assetInput,shotInput}=require('./story-contract.cjs');
+const {stageRecords,digest}=require('./prompt-expert-bridge.cjs');
 const content=text=>Array.from(String(text)).filter(char=>/[\p{L}\p{N}]/u.test(char));
 const stamp=asset=>crypto.createHash('sha256').update(fs.readFileSync(asset.path)).digest('hex');
 function checkedAudio(service,draft){
@@ -56,7 +57,8 @@ async function prepareIntroduction(products,{id}){return products.locked(id,asyn
  for(const image of script.images)if(stamp(service.store.asset(image.id))!==image.sha256)throw Error('商品原素材已变化，请重新生成脚本');
  const audio=checkedAudio(service,d),audioSha256=stamp(audio),snapshot=hash([d.product,d.finalText,d.voice,audio.speech]),storySnapshot=hash(d.story||null);
  if(d.story?.productIntroduction&&currentIntroduction(service,d,d.story))return {story:d.story,unchanged:true,stale:false};
- return products.run('product-introduction',id,{scriptRunId:p.scriptRunId,audioId:audio.id},async ctx=>{
+ const promptRecords=stageRecords({stage:'shots',route:'product-introduction',model:'local-timeline',protocol:'local',prompt:'根据确认商品文案、真实配音时间轴和商品素材建立镜头与资产绑定。',user:d.finalText,source:{sourceHash:snapshot,assetIds:script.images.map(image=>image.id)},inputHash:digest({scriptRunId:p.scriptRunId,audioId:audio.id,snapshot}),compilerVersion:'product-prompt-v1'});
+ return products.run('product-introduction',id,{scriptRunId:p.scriptRunId,audioId:audio.id,...promptRecords},async ctx=>{
   ctx.progress(5,'正在校验第三步配音与商品脚本');const probe=await service.media.probe(audio.path),duration=Number(probe.format?.duration);
   if(!Number.isFinite(duration)||duration<=0||!probe.streams.some(stream=>stream.codec_type==='audio'))throw Error('第三步配音没有有效音轨');
   ctx.progress(15,'正在提取配音时间轴，建立台词与镜头关联');const recognition=await service.providers.transcribe(audio.id,ctx),{recognitionRows,recognitionOptions}=await import('./caption-recognition.mjs');
@@ -69,7 +71,7 @@ async function prepareIntroduction(products,{id}){return products.locked(id,asyn
   if(hash([now.product,now.finalText,now.voice,audio.speech])!==snapshot||hash(now.story||null)!==storySnapshot||!currentIntroduction(service,now,story))return {story,stale:true};
   if(d.story?.episodes?.length)story.productIntroductionHistory=[{savedAt:new Date().toISOString(),story:structuredClone(d.story)},...(d.story.productIntroductionHistory||[])].slice(0,3).map(entry=>{if(entry.story)delete entry.story.productIntroductionHistory;return entry;});
   ctx.progress(95,'商品原图、图标与配音已关联，请逐镜生成并检查动态效果');
-  return {story:service.stories.write(id,story),stale:false,timing:timed.map(shot=>({text:shot.text,start:shot.start,end:shot.end,timing:shot.timing})),qualityAccepted:false};
+  return {story:service.stories.write(id,story),stale:false,timing:timed.map(shot=>({text:shot.text,start:shot.start,end:shot.end,timing:shot.timing})),qualityAccepted:false,...promptRecords};
  });
 });}
 module.exports={prepareIntroduction,currentIntroduction,alignShots,introductionStory,checkedAudio};

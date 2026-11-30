@@ -44,12 +44,13 @@ function h3Fixture(){
 test('H3 形象模式按实际音频引导节点与权重预检，不再要求 MuseTalk',async()=>{
  const {input,requests}=h3Fixture(),before=structuredClone(input.store.data),report=await buyerEnvironment(input),avatar=report.items.find(row=>row.id==='avatar');
  assert.equal(avatar.status,'ready');assert.equal(avatar.inferenceVerified,false);assert.match(avatar.message,/音频引导/);assert.match(avatar.guide,/不依赖 MuseTalk/);
+ assert.equal(avatar.diagnostic.code,'H3_PRECHECK_PASSED');assert.equal(avatar.diagnostic.connected,true);assert.deepEqual(avatar.diagnostic.missingNodes,[]);
  assert.equal(requests.length,1);assert.equal(requests[0].url,'http://127.0.0.1:8188/object_info');assert.equal(requests[0].options.method,'GET');assert.equal(requests[0].options.redirect,'error');assert(requests[0].options.signal instanceof AbortSignal);assert.equal(requests[0].options.body,undefined);assert.deepEqual(input.store.data,before);
 });
 
 test('Comfy 和分镜节点可用不能掩盖缺失的声音引导节点或输入',async()=>{
  for(const mutate of [info=>delete info.MiniMaxH3AddGuide,info=>delete info.LoadAudio,info=>delete info.MiniMaxH3AddGuide.input.required.audio_vae,info=>delete info.MiniMaxH3ImageToVideo.input.required.first_frame]){
-  const {input,info}=h3Fixture();mutate(info);const report=await buyerEnvironment(input),avatar=report.items.find(row=>row.id==='avatar');assert.equal(avatar.status,'missing');assert.equal(avatar.inferenceVerified,false);assert.match(avatar.message,/音频引导工作流仍缺少/);assert.equal(report.items.find(row=>row.id==='media').status,'ready');
+  const {input,info}=h3Fixture();mutate(info);const report=await buyerEnvironment(input),avatar=report.items.find(row=>row.id==='avatar');assert.equal(avatar.status,'missing');assert.equal(avatar.inferenceVerified,false);assert.match(avatar.message,/音频引导工作流仍缺少/);assert.equal(avatar.diagnostic.code,'H3_WORKFLOW_INCOMPLETE');assert.equal(avatar.diagnostic.ready,false);assert(avatar.diagnostic.missingNodes.length||avatar.diagnostic.invalidOptions.length);assert.equal(report.items.find(row=>row.id==='media').status,'ready');
  }
 });
 
@@ -71,6 +72,18 @@ test('H3 HTTP错误、超时或无效节点响应不影响其余检查',async()=
  }
 });
 
+test('H3 失败保留具体安全诊断和可执行提示，不泄漏服务异常内容',async()=>{
+ const connection=Object.assign(new TypeError('私有异常 C:\\private\\model.bin?token=secret'),{cause:{code:'ECONNREFUSED'}});
+ const cases=[
+  {fetch:async()=>({ok:false,status:503}),code:'H3_HTTP_ERROR',connected:true,message:/HTTP 503/,httpStatus:503},
+  {fetch:async()=>{throw new DOMException('私有超时内容','TimeoutError');},code:'H3_CHECK_TIMEOUT',connected:false,message:/超时/},
+  {fetch:async()=>{throw connection;},code:'H3_CONNECTION_FAILED',connected:false,message:/连接被拒绝/,reason:'ECONNREFUSED'},
+  {fetch:async()=>({ok:true,json:async()=>{throw new SyntaxError('私有响应 token=secret');}}),code:'H3_RESPONSE_INVALID',connected:true,message:/有效 JSON/},
+  {fetch:async()=>({ok:true,json:async()=>{throw new DOMException('私有读取超时','TimeoutError');}}),code:'H3_CHECK_TIMEOUT',connected:true,message:/超时/}
+ ];
+ for(const row of cases){const {input}=h3Fixture();input.fetch=row.fetch;const avatar=(await buyerEnvironment(input)).items.find(item=>item.id==='avatar');assert.equal(avatar.status,'missing');assert.equal(avatar.inferenceVerified,false);assert.equal(avatar.diagnostic.code,row.code);assert.equal(avatar.diagnostic.connected,row.connected);assert.match(avatar.message,row.message);assert.equal(avatar.diagnostic.httpStatus,row.httpStatus);assert.equal(avatar.diagnostic.reason,row.reason);assert(!/private|secret|token=|私有/.test(JSON.stringify(avatar)));}
+});
+
 test('H3 请求超时信号可中断读取且不会重试',async()=>{
  const {input}=h3Fixture();input.h3TimeoutMs=5;let calls=0;
  input.fetch=async(url,{signal})=>{calls++;await new Promise((resolve,reject)=>{const timer=setTimeout(resolve,1000);signal.addEventListener('abort',()=>{clearTimeout(timer);reject(signal.reason);},{once:true});});throw Error('不应等到此处');};
@@ -79,7 +92,7 @@ test('H3 请求超时信号可中断读取且不会重试',async()=>{
 
 test('H3 错误地址在发出请求前拒绝，其他模式不请求 Comfy',async()=>{
  for(const address of ['https://127.0.0.1:8188','http://example.com:8188','http://user:password@127.0.0.1:8188','http://127.0.0.1:8188?token=private']){
-  const {input,requests}=h3Fixture();input.store.data.settings.provider.avatarUrl=address;assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'missing');assert.equal(requests.length,0);
+  const {input,requests}=h3Fixture();input.store.data.settings.provider.avatarUrl=address;const avatar=(await buyerEnvironment(input)).items.find(row=>row.id==='avatar');assert.equal(avatar.status,'missing');assert.equal(avatar.diagnostic.code,'H3_ADDRESS_INVALID');assert.equal(avatar.diagnostic.connected,false);assert(!/password|token=private/.test(JSON.stringify(avatar)));assert.equal(requests.length,0);
  }
  const {input,requests}=h3Fixture();input.store.data.settings.provider.avatarProtocol='musetalk-local';assert.equal((await buyerEnvironment(input)).items.find(row=>row.id==='avatar').status,'ready');assert.equal(requests.length,0);
 });

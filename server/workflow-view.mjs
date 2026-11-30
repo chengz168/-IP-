@@ -1,5 +1,5 @@
-const labels={queued:'排队中',running:'处理中',stopping:'正在停止',failed:'失败',cancelled:'已取消',unknown:'远程结果待确认',interrupted:'已中断',awaiting_publish:'成片就绪，待发布'};
-const stageIndices={speech:2,avatar:3,transcribe:4,render:4,title:5,frame:5,cover:5,metadata:6,publish:6};
+const labels={queued:'排队中',running:'处理中',stopping:'正在停止',failed:'失败',cancelled:'已取消',unknown:'远程结果待确认',interrupted:'已中断',awaiting_story_review:'已准备，待审核',awaiting_publish:'成片就绪，待发布'};
+const stageIndices={prepareStory:3,prepareProduct:3,storyReview:3,speech:2,avatar:3,transcribe:4,render:4,title:5,frame:5,cover:5,metadata:6,publish:6};
 
 // 按键排序只消除对象属性顺序差异；字幕、镜头、图层等数组顺序仍有制作含义。
 function ordered(value){if(Array.isArray(value))return value.map(ordered);if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().filter(key=>value[key]!==undefined).map(key=>[key,ordered(value[key])]));return value;}

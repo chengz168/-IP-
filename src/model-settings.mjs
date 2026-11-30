@@ -2,7 +2,7 @@
 export const modelGroups={
  text:{protocol:'textProtocol',model:'model',fields:['model','baseUrl','textMaxTokens','textContextTokens']},
  vision:{protocol:'visionProtocol',model:'visionModel',fields:['visionModel','visionBaseUrl']},
- tts:{protocol:'ttsProtocol',model:'ttsModel',fields:['ttsModel','ttsBaseUrl','voice','indexttsHome','systemVoice','ttsClassicModel','ttsFastModel']},
+ tts:{protocol:'ttsProtocol',model:'ttsModel',fields:['ttsModel','ttsBaseUrl','voice','indexttsHome','voiceStudioBaseUrl','voiceStudioModel','voiceStudioVoice','voiceStudioResponseFormat','voiceStudioTimeoutSeconds','systemVoice','ttsClassicModel','ttsFastModel']},
  asr:{protocol:'asrProtocol',model:'asrModel',fields:['asrModel','asrBaseUrl','asrModelPath','asrPythonPath','asrLanguage']}
 };
 export function createProtocolDrafts(){

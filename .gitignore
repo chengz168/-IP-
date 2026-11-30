@@ -42,6 +42,7 @@ server/avatar-templates/
 server/assets/
 
 # 本机过程记录保留在工作区，仓库交付状态统一维护在docs。
+/.planning/
 /task_plan.md
 /findings.md
 /progress.md

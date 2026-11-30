@@ -8,6 +8,21 @@ function actionFixture(){
  return {d,draft,ctx,messages,started};
 }
 
+// 执行真实工作流的 setup 和下一步入口；仅替换宿主与接口，不连接正式 IPC 或模型。
+async function workflowFixture(t,{mode='manual',videoMode='single'}={}){
+ const f=actionFixture(),vue=require('vue'),sfc=require('@vue/compiler-sfc');
+ Object.assign(f.d,{mode,step:1});f.d.video.mode=videoMode;
+ const draft=vue.ref(f.d);f.draft=draft;f.ctx.draft=draft;
+ const studio={draft,state:vue.ref({assets:[],runs:[],publishRecords:[]}),busy:vue.ref(''),activeRecognition:vue.ref(null),workflowLocked:vue.ref(false),stepNames:['提取文案','改写文案','声音生成','视频生成','网感剪辑','标题封面','一键发布'],save:(...args)=>f.ctx.save(...args),act:(...args)=>f.ctx.act(...args),notify:(...args)=>f.ctx.notify(...args),startWorkflow:(...args)=>f.ctx.startWorkflow(...args)};
+ const filename=path.resolve(__dirname,'../src/views/Workflow.vue'),parsed=sfc.parse(fs.readFileSync(filename,'utf8'),{filename});assert.deepEqual(parsed.errors,[]);
+ const compiled=sfc.compileScript(parsed.descriptor,{id:'copy-confirmation-workflow'}),code=compiled.content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
+ const overrides={inject:()=>studio,call:(...args)=>f.ctx.call(...args),confirmCopyAction:(await import('../src/copy-confirmation-action.mjs')).confirmCopyAction,moveWorkflowStep:(await import('../src/workflow-navigation.mjs')).moveWorkflowStep};
+ const names=Object.keys(compiled.imports),values=names.map(name=>overrides[name]??vue[name]??{}),scope=vue.effectScope();
+ t.after(()=>scope.stop());
+ const component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({view:'new'},{expose(){}}));
+ return {...f,studio,vm};
+}
+
 test('空白改写回退原稿，非空改写保持空白及正文原写法',async()=>{
  const {copyCandidate}=await load();assert.equal(copyCandidate({sourceText:' 原稿。 ',rewrite:' \n '}),' 原稿。 ');assert.equal(copyCandidate({sourceText:'原稿',rewrite:' 改写。 '}),' 改写。 ');
 });
@@ -47,6 +62,62 @@ test('后端确认期间改字或换任务，较早返回不覆盖当前编辑�
 
 test('正常确认只在成功后启动捕获任务，连续点击只提交一次',async()=>{
  const f=actionFixture(),{confirmCopyAction}=await import('../src/copy-confirmation-action.mjs');f.d.mode='background';let release,calls=0;f.ctx.call=async(action,{input})=>{calls++;await new Promise(r=>release=r);return {...f.draft.value,finalText:input.rewrite,confirmed:true};};const pending=confirmCopyAction(f.ctx);for(let i=0;i<10&&!release;i++)await new Promise(r=>setImmediate(r));assert(release);assert.equal(f.d.confirmed,false);assert.equal(await confirmCopyAction(f.ctx),false);release();assert.equal(await pending,true);assert.equal(calls,1);assert.equal(f.draft.value.confirmed,true);assert.deepEqual(f.started,[['background',f.d.id]]);
+});
+
+test('底部下一步确认分镜文案时保留当前步骤，交给顺序导航进入声音生成',async()=>{
+ const f=actionFixture(),{confirmCopyAction}=await import('../src/copy-confirmation-action.mjs');
+ f.d.mode='manual';f.d.step=1;
+ f.ctx.call=async()=>({...f.draft.value,finalText:f.draft.value.rewrite,confirmed:true,video:{...f.draft.value.video,mode:'story'}});
+ assert.equal(await confirmCopyAction({...f.ctx,keepCurrentStep:true}),true);
+ assert.equal(f.draft.value.step,1);
+ assert.equal(f.started.length,0);
+ assert(f.messages.some(message=>message[0]==='已确认为最终文案'));
+});
+
+for(const videoMode of ['single','story','product'])test('真实底部下一步：手动'+videoMode+'确认后按顺序进入声音生成',async t=>{
+ const f=await workflowFixture(t,{videoMode});
+ await f.vm.next();
+ assert.equal(f.draft.value.confirmed,true);assert.equal(f.draft.value.step,2);assert.deepEqual(f.started,[]);
+});
+
+for(const mode of ['auto','background'])test('真实底部下一步：'+mode+'确认后启动原工作流一次且不重复导航',async t=>{
+ const f=await workflowFixture(t,{mode});let saves=0,calls=0;
+ f.ctx.save=async()=>saves++;f.ctx.call=async(action,{input})=>{calls++;assert.equal(action,'confirmCopy');return {...f.draft.value,finalText:input.rewrite,confirmed:true};};
+ const id=f.draft.value.id;await f.vm.next();
+ assert.equal(f.draft.value.confirmed,true);assert.deepEqual(f.started,[[mode,id]]);assert.equal(calls,1);assert.equal(saves,1);assert.equal(f.draft.value.step,1);
+});
+
+for(const mode of ['auto','background'])test('真实底部下一步：'+mode+'确认等待期间重复点击只确认和启动一次',async t=>{
+ const f=await workflowFixture(t,{mode});let release,calls=0;
+ f.ctx.call=async(action,{input})=>{calls++;await new Promise(resolve=>release=resolve);return {...f.draft.value,finalText:input.rewrite,confirmed:true};};
+ const pending=f.vm.next();for(let i=0;i<10&&!release;i++)await new Promise(resolve=>setImmediate(resolve));assert(release);
+ await f.vm.next();assert.equal(calls,1);assert.deepEqual(f.started,[]);
+ release();await pending;assert.deepEqual(f.started,[[mode,f.draft.value.id]]);assert.equal(f.draft.value.step,1);
+});
+
+for(const mode of ['auto','background'])for(const videoMode of ['story','product'])test('真实底部下一步：'+mode+'的'+videoMode+'未成片时进入制作工作台且不启动工作流',async t=>{
+ const f=await workflowFixture(t,{mode,videoMode});
+ f.draft.value.video.assetId='';f.draft.value.edit.sourceId='';await f.vm.next();
+ assert.equal(f.draft.value.confirmed,true);assert.equal(f.draft.value.step,3);assert.deepEqual(f.started,[]);
+ assert(f.messages.some(message=>message[0].includes(videoMode==='story'?'已进入分镜创作':'已进入商品宣传')));
+});
+
+for(const change of ['任务','改写','最终稿'])test('真实底部下一步：确认等待期间变化'+change+'不启动或导航其他稿件',async t=>{
+ for(const mode of ['auto','background']){
+  const f=await workflowFixture(t,{mode}),before=JSON.parse(JSON.stringify(f.draft.value));
+  f.ctx.call=async()=>{if(change==='任务')f.draft.value=createDraft();if(change==='改写')f.draft.value.rewrite='用户新改写';if(change==='最终稿')f.draft.value.finalText='用户新最终稿';return {...before,finalText:before.rewrite,confirmed:true};};
+  await f.vm.next();assert.deepEqual(f.started,[]);
+  if(change==='任务'){assert.notEqual(f.draft.value.id,before.id);assert.equal(f.draft.value.step,0);}
+  else{assert.equal(f.draft.value.step,1);assert.equal(f.draft.value[change==='改写'?'rewrite':'finalText'],change==='改写'?'用户新改写':'用户新最终稿');}
+ }
+});
+
+test('真实底部下一步：自动和后台保存失败均不确认、不启动、不导航',async t=>{
+ for(const mode of ['auto','background']){
+  const f=await workflowFixture(t,{mode});let calls=0;
+  f.ctx.save=async()=>{throw Error('受控保存失败');};f.ctx.call=async()=>calls++;
+  await f.vm.next();assert.equal(calls,0);assert.deepEqual(f.started,[]);assert.equal(f.draft.value.confirmed,false);assert.equal(f.draft.value.step,1);
+ }
 });
 
 test('旁支编辑不被确认返回的整份草稿覆盖，也不启动后续流程',async()=>{

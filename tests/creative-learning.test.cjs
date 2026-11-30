@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createService}=require('./support/licensed-service.cjs');
 const {learningPrompt,selectLearning}=require('../server/creative-learning.mjs');
-const {runScope}=require('../server/creative-feedback.cjs');
+const {runScope,feedbackSource}=require('../server/creative-feedback.cjs');
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'creative-learning-')),before=new Set(process.listeners('exit')),s=createService(root);
  const listeners=process.listeners('exit').filter(fn=>!before.has(fn));t.after(()=>{for(const fn of listeners)process.removeListener('exit',fn);fs.rmSync(root,{recursive:true,force:true});});
@@ -59,6 +59,28 @@ test('失败、过期、确定性拆集和被拒绝输出不能作为本入口�
  const s=fixture(t),run=await source(s);for(const patch of [{status:'failed'},{output:{text:'过期',stale:true}},{output:{text:'本地范围',modelExecuted:false}},{output:{text:'拒绝',quality:{status:'rejected'}}}]){
   const before=structuredClone(run);Object.assign(run,patch);await assert.rejects(add(s,run),/仅支持/);Object.assign(run,before);
  }assert.equal(s.store.data.creativeLearning,undefined);
+});
+
+test('成功状态不能绕过正文、参考事实与候选的拒绝或过期标记',()=>{
+ const base={id:'source-contract',draftId:'draft-contract',type:'reference-script',status:'succeeded',snapshot:{},output:{text:'只核对反馈准入契约，不将运行成功当作用户认可。',creativePreset:{id:'story',name:'剧情',stage:'script',enabled:true,contentProfile:{type:'story-drama',name:'故事短剧'}}}};
+ for(const patch of [{scriptQuality:{status:'rejected'}},{evidence:{scriptQuality:{status:'rejected'}}},{candidate:{status:'rejected'}},{candidate:{status:'stale'}}]){
+  const run={...base,output:{...base.output,...patch}},before=structuredClone(run);
+  assert.throws(()=>feedbackSource(run),/仅支持/,JSON.stringify(patch));assert.deepEqual(run,before);
+ }
+ const checked={...base,output:{...base.output,scriptQuality:{status:'checked'},evidence:{scriptQuality:{status:'checked'}},candidate:{status:'ready'},qualityAccepted:false}};
+ assert.equal(feedbackSource(checked).source.runId,base.id);assert.equal(checked.output.qualityAccepted,false);
+});
+
+test('反馈列表和保存入口一致拒绝已标记不合格的成功任务且不改变经验库',async t=>{
+ const s=fixture(t),run={id:'rejected-feedback-source',draftId:s.store.draft().id,type:'reference-script',status:'succeeded',createdAt:new Date().toISOString(),snapshot:structuredClone(s.store.draft()),output:{text:'角色围绕桌面收纳展开对话，只用于隔离测试反馈准入。',creativePreset:{id:'story',name:'剧情',stage:'script',enabled:true,contentProfile:{type:'story-drama',name:'故事短剧'}}}};
+ s.store.data.runs.unshift(run);s.store.save();const original=structuredClone(run.output),draftBefore=structuredClone(s.store.draft());
+ for(const patch of [{scriptQuality:{status:'rejected'}},{evidence:{scriptQuality:{status:'rejected'}}},{candidate:{status:'rejected'}},{candidate:{status:'stale'}}]){
+  run.output={...original,...patch};const diskBefore=fs.readFileSync(s.store.file,'utf8');
+  const state=await s.invoke('creativeLearningState',{id:run.draftId,stage:'script'});assert.equal(state.runs.some(row=>row.id===run.id),false);
+  await assert.rejects(s.invoke('saveCreativeFeedback',{runId:run.id,rule:'保留角色之间清楚自然的轮次，避免整段改成旁白。',rating:'keep',revision:state.revision}),/仅支持/);
+  assert.equal(s.store.data.creativeLearning,undefined);assert.equal(fs.readFileSync(s.store.file,'utf8'),diskBefore);assert.deepEqual(s.store.draft(),draftBefore);
+ }
+ assert.equal(s.requests.length,0);
 });
 test('反馈不自动转成评价，结果成功本身不新增长期经验',async t=>{
  const s=fixture(t);await source(s);await source(s);assert.equal(s.store.data.creativeLearning,undefined);

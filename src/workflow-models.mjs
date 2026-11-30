@@ -3,12 +3,13 @@ import {resolvePrompt} from '../server/prompt-catalog.mjs';
 export const modelStepNames=['学习对标','改写文案','声音生成','视频生成','网感剪辑','标题封面','一键发布'];
 const name=value=>typeof value==='string'?value.trim():'';
 const basename=value=>name(value).split(/[\\/]/u).filter(Boolean).at(-1)||'';
+function modelVersion(model){const value=name(model);if(!value)return '';const match=value.match(/(?:^|[^0-9])(?:v)?(\d+(?:\.\d+){1,2})(?:[^0-9]|$)/i);return match?match[1]:'';}
 function location(protocol,url){
- if(['local-whisper','indextts-local','musetalk-local','windows'].includes(protocol))return '本地';
+ if(['local-whisper','indextts-local','voicestudio-local','musetalk-local','windows'].includes(protocol))return '本地';
  try{const host=new URL(url).hostname;if(['localhost','127.0.0.1','[::1]'].includes(host))return '本地服务';return '远程服务（云端 / 自建）';}catch{return '服务位置待确认';}
 }
-const row=(purpose,model,protocol,url,note='')=>({purpose,model:name(model)||'尚未配置模型',source:location(protocol,url),note});
-const tool=(purpose,model,note='')=>({purpose,model,source:'本地处理 · 不调用生成模型',note});
+const row=(purpose,model,protocol,url,note='')=>({purpose,model:name(model)||'尚未配置模型',version:modelVersion(model),source:location(protocol,url),protocol:name(protocol)||'协议待确认',note});
+const tool=(purpose,model,note='')=>({purpose,model,version:modelVersion(model),source:'本地处理 · 不调用生成模型',protocol:'本地处理',note});
 function textRow(data,draft,purpose,kind){
  const p=data.settings?.provider||{};let selected;
  try{selected=kind?resolvePrompt(kind,data,draft.template):null;}catch{}
@@ -25,12 +26,13 @@ export function configuredStepModels(data,draft,step){
   if(tab==='product')return [tool('商品资料采集','页面 / 图片解析'),visionRow(p),textRow(data,draft,'商品脚本')];
   if(tab==='brain')return [asrRow(p),visionRow(p),textRow(data,draft,'风格分析 / 选题 / 文案')];
   if(tab==='ref-analysis')return [asrRow(p),visionRow(p),textRow(data,draft,'结构拆解 / 脚本创作')];
-  return [(p.extractProtocol||(p.extractUrl?'bridge':'local'))==='bridge'?{purpose:'链接提取',model:'外部提取服务（内部模型未提供）',source:'外部服务',note:'服务未返回模型时不推测'}:tool('链接提取','浏览器解析 / yt-dlp','解析链接本身不使用创作模型'),asrRow(p)];
+  return [(p.extractProtocol||(p.extractUrl?'bridge':'local'))==='bridge'?{purpose:'链接提取',model:'外部提取服务（内部模型未提供）',version:'',source:'外部服务',protocol:'外部服务',note:'服务未返回模型时不推测'}:tool('链接提取','浏览器解析 / yt-dlp','解析链接本身不使用创作模型'),asrRow(p)];
  }
  if(step===1)return [textRow(data,draft,'文案改写','rewrite'),textRow(data,draft,'AI法务 / 翻译','legal')];
  if(step===2){
   const v=draft.voice||{};
   if(p.ttsProtocol==='windows')return [row('配音','Windows 系统语音 · '+(v.systemVoice||p.systemVoice||'系统默认音色'),'windows','')];
+  if(p.ttsProtocol==='voicestudio-local')return [row('配音','VoiceStudio · '+(p.voiceStudioModel||'未配置模型'),p.ttsProtocol,p.voiceStudioBaseUrl,(p.voiceStudioVoice||p.voice)?'音色：'+(p.voiceStudioVoice||p.voice):'尚未配置音色')];
   return [row('配音',p.ttsProtocol==='indextts-local'?'IndexTTS-2.5':v.model==='classic'?(p.ttsClassicModel||p.ttsModel):(p.ttsFastModel||p.ttsModel),p.ttsProtocol,p.ttsBaseUrl||p.baseUrl,(data.voices||[]).find(item=>item.id===v.profile)?.name?'音色：'+data.voices.find(item=>item.id===v.profile).name:'尚未选择音色')];
  }
  if(step===3){
@@ -54,17 +56,17 @@ const typeNames={extract:'链接文案提取','reference-analysis':'参考视频
 const modelKey=(model,protocol)=>JSON.stringify([name(model),name(protocol)||'协议未记录']);
 function modelEvidence(output){
  const items=[],seen=new Set();
- const add=(model,protocol,source)=>{if(!name(model))return;const key=JSON.stringify([modelKey(model,protocol),source]);if(seen.has(key))return;seen.add(key);items.push({model:name(model),protocol:name(protocol)||'协议未记录',evidence:source});};
+ const add=(model,protocol,source,version='')=>{if(!name(model))return;const key=JSON.stringify([modelKey(model,protocol),source]);if(seen.has(key))return;seen.add(key);items.push({model:name(model),protocol:name(protocol)||'协议未记录',...(name(version)?{version:name(version)}:{}),evidence:source});};
  const visited=new Set();
  function read(value,depth=0){
   if(!value||typeof value!=='object'||visited.has(value)||depth>6)return;visited.add(value);
   if(Array.isArray(value)){for(const part of value.slice(0,30))read(part,depth+1);return;}
-  if(value.request?.model)add(value.request.model,value.request.protocol,'模型请求记录');
-  if(value.model&&value.protocol)add(value.model,value.protocol,'响应元数据');
-  if(value.speech)add(value.speech.model||(value.speech.engine==='windows'?'Windows 系统语音 · '+(value.speech.systemVoice||'系统默认音色'):''),value.speech.engine,'音频产物记录');
-  if(value.lipSync)add(value.lipSync.model,value.lipSync.engine,'口型产物记录');
-  if(value.h3)add(value.h3.model,'comfy-h3','视频产物记录');
-  if(value.storyGeneration)add(value.storyGeneration.model,value.storyGeneration.protocol,'分镜产物记录');
+  if(value.request?.model)add(value.request.model,value.request.protocol,'模型请求记录',value.request.version||value.request.modelVersion);
+  if(value.model&&value.protocol)add(value.model,value.protocol,'响应元数据',value.version||value.modelVersion);
+  if(value.speech)add(value.speech.model||(value.speech.engine==='windows'?'Windows 系统语音 · '+(value.speech.systemVoice||'系统默认音色'):''),value.speech.engine,'音频产物记录',value.speech.version||value.speech.modelVersion);
+  if(value.lipSync)add(value.lipSync.model,value.lipSync.engine,'口型产物记录',value.lipSync.version||value.lipSync.modelVersion);
+  if(value.h3)add(value.h3.model,'comfy-h3','视频产物记录',value.h3.version||value.h3.modelVersion);
+  if(value.storyGeneration)add(value.storyGeneration.model,value.storyGeneration.protocol,'分镜产物记录',value.storyGeneration.version||value.storyGeneration.modelVersion);
   // 只读取可审计元数据，跳过剧本全文、提示词、服务地址和密钥。
   for(const key of ['material','asset','evidence','generation','attempts','batches','result','results','response','transcription','visual','analysis','topics','candidates','promptCompilation'])read(value[key],depth+1);
  }
@@ -76,7 +78,7 @@ export function stepModelHistory(data,draft,step){
   const calls=(Array.isArray(run.checkpoint?.modelCalls)?run.checkpoint.modelCalls:[]).flatMap((call,index)=>{
    if(!name(call?.model))return [];
    const phase=name(call.phase)||'unknown',label=({requesting:'正在请求',returned:'已收到响应',failed:'请求失败',cancelled:'请求已停止'})[phase]||'请求阶段未知';
-   return [{model:name(call.model),protocol:name(call.protocol)||'协议未记录',phase,requestIndex:index+1,evidence:'第 '+(index+1)+' 次请求 · '+label,...(name(call.returnedModel)?{returnedModel:name(call.returnedModel)}:{})}];
+   return [{model:name(call.model),protocol:name(call.protocol)||'协议未记录',phase,requestIndex:index+1,evidence:'第 '+(index+1)+' 次请求 · '+label,...(name(call.version||call.modelVersion)?{version:name(call.version||call.modelVersion)}:{}),...(name(call.returnedModel)?{returnedModel:name(call.returnedModel)}:{})}];
   });
   const called=new Set(calls.map(item=>modelKey(item.model,item.protocol))),frozen=run.parameters?.input;
   // 请求、响应元数据可由逐次调用凭据替代，真实产物凭据仍单独保留。
@@ -85,6 +87,6 @@ export function stepModelHistory(data,draft,step){
   if(remoteModel&&!items.some(item=>modelKey(item.model,item.protocol)===modelKey(remoteModel,remoteProtocol)))items.push({model:remoteModel,protocol:remoteProtocol,evidence:'生成服务提交记录（不代表生成成功）'});
   const configured=frozen?.generation||frozen?.config||frozen;
   const submitted=configured?.model?{model:configured.model,protocol:configured.protocol||'协议未记录',evidence:'本次提交配置（不等于已完成调用）'}:null;
-  return {id:run.id,type:typeNames[run.type]||run.type,status:statusNames[run.status]||run.status,createdAt:run.createdAt,items,submitted};
+  return {id:run.id,type:typeNames[run.type]||run.type,status:statusNames[run.status]||run.status,createdAt:run.createdAt,error:name(run.error||run.failureOutput?.error||''),items,submitted};
  });
 }

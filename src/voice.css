@@ -36,8 +36,21 @@
 .voice-presets-modal>footer{flex-wrap:wrap;align-items:center}
 .voice-preset-status{display:flex;align-items:center;gap:8px;line-height:1.6;color:#d4c6fa;flex:1;min-width:200px;overflow-wrap:anywhere}
 .voice-preset-footer-note{margin-right:auto;color:#aeb5c7;font-size:var(--app-font-size-caption);line-height:1.5;flex:1;min-width:180px}
-@media(max-width:760px){.voice-preset-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.voice-preset-grid{grid-template-columns:minmax(0,1fr)}.voice-engine-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.voice-engine-summary-grid>span:last-child{grid-column:1/-1}}
 .voice-choice-row{display:grid;grid-template-columns:minmax(0,1fr) 42px;gap:10px;align-items:start}
+.voice-engine-summary{display:grid;gap:8px;margin:0 0 12px;padding:11px 12px;border:1px solid #ffffff12;border-radius:10px;background:#ffffff04}
+.voice-engine-summary-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.voice-engine-summary-head>div{display:grid;gap:3px;min-width:0}
+.voice-engine-summary-head strong{font-size:var(--app-font-size-body);overflow-wrap:anywhere}
+.voice-engine-summary-head span{font-size:var(--app-font-size-micro);color:#a3adbf}
+.voice-engine-status{flex:none;padding:3px 8px;border-radius:999px;color:#c6d7ff;background:#354878;font-size:var(--app-font-size-micro)!important;white-space:nowrap}
+.voice-engine-summary[data-status=ready]{border-color:#3b8d70;background:#194b3c22}.voice-engine-summary[data-status=ready] .voice-engine-status{color:#baf0d9;background:#1b6b50}
+.voice-engine-summary[data-status=unavailable]{border-color:#a04d57;background:#5e263222}.voice-engine-summary[data-status=unavailable] .voice-engine-status{color:#ffd0d4;background:#823b49}
+.voice-engine-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;color:#d7dbea;font-size:var(--app-font-size-micro);line-height:1.4}
+.voice-engine-summary-grid>span{min-width:0;overflow-wrap:anywhere}.voice-engine-summary-grid small{display:block;color:#8792a8;margin-bottom:2px}
+.voice-engine-reason{margin:0;color:#ffbbc4;font-size:var(--app-font-size-micro);line-height:1.45}
+.voice-settings-link{justify-self:start;padding:0;min-height:22px}
+.voice-preview-stale{margin:8px 0 0;color:#e7c886;font-size:var(--app-font-size-micro);line-height:1.45}
 .voice-choice-row .studio-select-trigger{height:42px;padding:7px 11px;background:#ffffff06;border-color:#ffffff07;border-radius:4px}
 .voice-audition{height:42px;min-height:42px;width:42px;padding:0;border:0;border-radius:13px;background:linear-gradient(115deg,#4555ff,#ce65f7)}
 .voice-model-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;min-height:32px}

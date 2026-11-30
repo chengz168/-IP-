@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http=require('node:http'),{spawnSync}=require('node:child_process');
-const {shareLink,extractionMode,LocalLinkExtractor,runWorker}=require('../server/local-link-extractor.cjs');
+const {shareLink,extractionMode,LocalLinkExtractor,runWorker,LINK_ERROR_CODES,classifyLinkError}=require('../server/local-link-extractor.cjs');
 const {Store}=require('../server/store.cjs');
 const {Media}=require('../server/media.cjs');
 const {createService}=require('./support/licensed-service.cjs');
@@ -15,6 +15,17 @@ test('从分享文本提取唯一URL，空值、多链接、凭据与错误协�
  for(const value of ['',null,'file:///C:/secret.mp4','https://a.test/x https://b.test/y','https://user:pass@example.com/x'])assert.throws(()=>shareLink(value));
  assert.equal(extractionMode({extractUrl:'https://bridge.test'}),'bridge');assert.equal(extractionMode({extractProtocol:'browser-session'}),'browser-session');assert.equal(extractionMode({}),'local');assert.throws(()=>extractionMode({extractProtocol:'unknown'}));
 });
+test('链接错误分类区分输入、平台限制、认证、媒体和桥接未知状态',()=>{
+ const cases=[
+  ['没有识别到HTTP或HTTPS视频链接',LINK_ERROR_CODES.INVALID_INPUT,false,false],
+  ['只支持非直播音视频',LINK_ERROR_CODES.PLATFORM_UNSUPPORTED,false,false],
+  ['页面要求登录或验证码',LINK_ERROR_CODES.AUTH_REQUIRED,false,false],
+  ['链接对应媒体没有音轨，无法提取口播文案',LINK_ERROR_CODES.MEDIA_INVALID,false,false],
+  ['模型服务请求超时',LINK_ERROR_CODES.NETWORK_TIMEOUT,true,false],
+  ['模型服务请求超时',LINK_ERROR_CODES.NETWORK_TIMEOUT,false,true]
+ ];
+ for(const [message,code,retryable,bridge] of cases){const result=classifyLinkError(Error(message),bridge?{protocol:'bridge'}:{});assert.equal(result.code,code,message);assert.equal(result.retryable,retryable,message);assert.equal(result.remoteUnknown,bridge,message);if(bridge)assert.equal(result.recoveryAction,'confirm-remote-status');}
+});
 test('本地解析配置在启动前检查完整路径，不把目录当解释器',t=>{const {store,media}=fixture(t);const parser=new LocalLinkExtractor(store,media,{});store.data.settings.provider.extractPythonPath='python';assert.throws(()=>parser.options(),/完整路径/);store.data.settings.provider.extractPythonPath=store.root;assert.throws(()=>parser.options(),/完整路径/);});
 
 test('浏览器下载的MP4依据真实流登记类型，缺音轨时在登记和识别前拒绝',async t=>{
@@ -22,7 +33,7 @@ test('浏览器下载的MP4依据真实流登记类型，缺音轨时在登记�
   const {root,store,media}=fixture(t),file=path.join(root,'downloaded.mp4');fs.writeFileSync(file,'探针边界夹具');media.probe=async()=>({format:{duration:1},streams});let transcribed=0;
   const parser=new LocalLinkExtractor(store,media,{transcribe:async id=>{transcribed++;assert.equal(store.asset(id).type,expected);return {text:'识别边界夹具'};}});
   if(expected){const result=await parser.extractDownloaded(file,'https://video.test/item');assert.equal(store.asset(result.sourceAssetId).type,expected);assert.equal(transcribed,1);assert.equal(new Store(root).asset(result.sourceAssetId).type,expected);}
-  else{await assert.rejects(parser.extractDownloaded(file,'https://video.test/item'),/没有音轨/);assert.equal(transcribed,0);assert.equal(store.data.assets.length,0);assert.equal(fs.readdirSync(store.assetDir).length,0);}
+  else{await assert.rejects(parser.extractDownloaded(file,'https://video.test/item'),error=>error.linkErrorCode===LINK_ERROR_CODES.MEDIA_INVALID&&error.linkErrorPhase==='extract'&&/没有音轨/.test(error.message));assert.equal(transcribed,0);assert.equal(store.data.assets.length,0);assert.equal(fs.readdirSync(store.assetDir).length,0);}
   assert(!fs.existsSync(file));
  }
 });
@@ -50,6 +61,6 @@ test('已有外部桥保持原路径，但传入归一化链接；非法分享�
 });
 test('真实Python超时和取消等待退出；解释器缺失不会挂起',{skip:!fs.existsSync(python)},async t=>{
  const {root}=fixture(t),worker=path.join(root,'wait.py'),readyFile=path.join(root,'ready');fs.writeFileSync(worker,'import time,sys\nfrom pathlib import Path\nPath(sys.argv[1]).write_text("ready")\ntime.sleep(20)\n');
- const controller=new AbortController(),pending=runWorker(python,worker,[readyFile],{signal:controller.signal}),rejected=assert.rejects(pending,/已取消/);for(let i=0;i<100&&!fs.existsSync(readyFile);i++)await new Promise(resolve=>setTimeout(resolve,20));assert(fs.existsSync(readyFile));controller.abort();await rejected;
- await assert.rejects(runWorker(python,worker,[readyFile],{},120),/超过允许时限/);await assert.rejects(runWorker(path.join(root,'missing.exe'),worker,[]),/未找到/);
+ const controller=new AbortController(),pending=runWorker(python,worker,[readyFile],{signal:controller.signal}),rejected=assert.rejects(pending,error=>error.linkErrorCode===LINK_ERROR_CODES.CANCELLED&&/已取消/.test(error.message));for(let i=0;i<100&&!fs.existsSync(readyFile);i++)await new Promise(resolve=>setTimeout(resolve,20));assert(fs.existsSync(readyFile));controller.abort();await rejected;
+ await assert.rejects(runWorker(python,worker,[readyFile],{},120),error=>error.linkErrorCode===LINK_ERROR_CODES.NETWORK_TIMEOUT&&error.linkErrorRetryable===true&&/超过允许时限/.test(error.message));await assert.rejects(runWorker(path.join(root,'missing.exe'),worker,[]),error=>error.linkErrorCode===LINK_ERROR_CODES.DEPENDENCY_MISSING&&/未找到/.test(error.message));
 });

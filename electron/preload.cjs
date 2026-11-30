@@ -1,6 +1,6 @@
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
 // 动态缩略图与字幕辅助文本同样经过主进程动作白名单。
-const actions=new Set(['state','saveDraft','saveAppearance','listSubtitleFonts','subtitleSourceSize','previewSubtitle','generateEditTitle','saveSubtitleStyle','newDraft','selectDraft','deleteDraft','saveSettings','testConnection','checkLocalAsr','checkLocalSpeech','checkMedia','importFile','assetText','updateAsset','deleteAsset','saveResource','deleteResource','addCategory','text','extract','speech','testSpeech','trainVoice','avatar','render','transcribe','frame','imageData','coverVideo','importCaptions','exportCaptions','saveCover','exportPackage','publish','cancelRun','backup','restoreBackup','systemVoices','analyzeSilence']);
+const actions=new Set(['state','saveDraft','saveAppearance','listSubtitleFonts','subtitleSourceSize','previewSubtitle','generateEditTitle','saveSubtitleStyle','newDraft','selectDraft','deleteDraft','saveSettings','testConnection','checkLocalAsr','checkLocalSpeech','checkVoiceStudio','checkMedia','importFile','assetText','updateAsset','deleteAsset','saveResource','deleteResource','addCategory','text','extract','speech','testSpeech','trainVoice','avatar','render','transcribe','frame','imageData','coverVideo','importCaptions','exportCaptions','saveCover','exportPackage','publish','cancelRun','backup','restoreBackup','systemVoices','analyzeSilence']);
 for(const action of ['startExtractBatch','extractBatchStatus','cancelExtractBatch','useExtractBatchItem','reconcileExtractBatch','confirmExtractBatchTerminated'])actions.add(action);
 actions.add('materialDetail');actions.add('analyzeMaterial');actions.add('applyMaterialAnalysis');
 for(const action of ['analyzeReferenceVideo','createReferenceScript','useReferenceScript','confirmReferenceVisualFacts','detachReferenceSource'])actions.add(action);
@@ -28,6 +28,7 @@ actions.add('importRecording');
 actions.add('previewEditFrame');
 actions.add('subtitlePreviewSource');
 actions.add('activatePrompt');
+actions.add('promptExpertDecision');
 actions.add('previewSubtitleTemplate');actions.add('subtitleAuxiliary');
 actions.add('proofreadSubtitles');actions.add('applySubtitleProofread');
 actions.add('restoreCaptionHistory');
@@ -37,6 +38,7 @@ actions.add('coverSourceSize');
 for(const action of ['saveStory','splitStoryEpisodes','splitStoryShots','extractStoryAssets','generateStoryImage','generateStoryAssetImages','selectStoryImage','generateStoryVideo','selectStoryVideo','composeStoryEpisode','useStoryEpisode','saveStoryModels','checkStoryModels'])actions.add(action);
 actions.add('queryStoryResult');
 actions.add('alignStoryNarration');
+actions.add('previewStoryProductBinding');actions.add('confirmStoryProductBinding');actions.add('clearStoryProductBinding');
 actions.add('getProductionReview');actions.add('saveProductionReview');
 actions.add('confirmStoryLost');
 for(const action of ['creativeLearningState','saveCreativeFeedback','updateCreativeFeedback','deleteCreativeFeedback'])actions.add(action);

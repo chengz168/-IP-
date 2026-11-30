@@ -14,6 +14,17 @@ test('声音参数严格校验，任务音色优先，只有不同真实模型�
  assert.throws(()=>speechInput({...draft,voice:{speed:1,model:'made-up'}},config),/模型选项/);
 });
 
+test('声音引擎摘要展示真实来源、模型版本与阻塞原因',async()=>{
+ const {speechEngineSummary}=await logic;
+ const base={id:'voice-summary',finalText:'真实文案',language:'中文',voice:{model:'classic',speed:1,profile:'local'}};
+ const local=speechEngineSummary(base,{ttsProtocol:'indextts-local',indexttsHome:'D:/AI-Runtimes/super-ip/indextts-2.5'},[{id:'local',sampleId:'sample'}],[]);
+ assert.equal(local.name,'IndexTTS');assert.equal(local.model,'IndexTTS-2.5');assert.equal(local.version,'2.5');assert.equal(local.status,'pending');assert.match(local.statusLabel,/待实际生成验证/);assert.equal(local.reason,'');
+ const remote=speechEngineSummary({...base,voice:{model:'classic'}},{ttsProtocol:'compatible',baseUrl:'http://127.0.0.1:11434',ttsBaseUrl:'http://127.0.0.1:9000',ttsClassicModel:'qwen-tts',ttsFastModel:'qwen-tts',voice:'cn-female'},[],[]);
+ assert.equal(remote.name,'兼容语音服务');assert.equal(remote.model,'qwen-tts');assert.equal(remote.status,'pending');assert.equal(remote.statusLabel,'配置完整，待实际生成验证');assert.equal(remote.canGenerate,true);
+ const windows=speechEngineSummary({...base,voice:{model:'classic',systemVoice:'女声'}},{ttsProtocol:'windows',systemVoice:'女声'},[],[{name:'女声',culture:'zh-CN'}]);
+ assert.equal(windows.name,'Windows 系统音色');assert.equal(windows.model,'女声');assert.equal(windows.status,'pending');
+});
+
 test('兼容语音请求确实选择对应模型和语速，无音轨响应不入库',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-tts-route-'));try{
   const config={baseUrl:'http://127.0.0.1:1/v1',ttsModel:'fallback',ttsClassicModel:'real-classic',ttsFastModel:'real-fast',voice:'remote-voice'},requests=[],assets=[];

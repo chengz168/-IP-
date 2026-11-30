@@ -140,7 +140,7 @@
 .accounts-page>.management-title{margin-bottom:30px}
 .accounts-page .management-title h1{font-size:var(--app-font-size-page-title);line-height:36px;font-weight:500}
 .accounts-page .management-title p{font-size:var(--app-font-size-body);margin-top:2px}
-.accounts-page .account-main-toolbar{padding:16px;margin-bottom:0}
+.accounts-page .account-main-toolbar{padding:16px;margin-bottom:16px}
 .accounts-page .account-main-toolbar>.primary{min-height:34px;font-size:var(--app-font-size-body);background:linear-gradient(100deg,#3d54ff,#d46af3)}
 .accounts-page>.resource-library{padding:0;background:none;box-shadow:none;border-radius:0;min-height:0}
 .accounts-page>.resource-library>.empty-state{min-height:280px;gap:10px}
