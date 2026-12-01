@@ -6,7 +6,7 @@ const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)??'n
 const fileHash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const fail=message=>{throw Object.assign(Error('单镜画外音：'+message),{code:'SHOT_SPEECH_INVALID'});};
 const identifier=(value,label)=>{if(typeof value!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(value))fail(label+'必须是有效ID，不能传入路径');return value;};
-const EXTERNAL_VOICEOVER_COMPILER_VERSION=2;
+const EXTERNAL_VOICEOVER_COMPILER_VERSION=3;
 const externalVideoSound='本次只生成画面，不生成对白、人声、旁白、音乐或音效。单镜配音会在后期加入并替换本镜全部原音轨，不要求口型，不新增发声人物。';
 const audioClause=/(?:对白|台词|旁白|画外音|画外声|声音|语音|人声|声线|音色|声源|发声|朗读|读出|说出|说话|播报|音乐|配乐|环境声|音效|BGM|SFX|\b(?:audio|dialogue|speech|voices?|voiceover|narrat\w*|speak\w*|says?|spoken|music|soundtrack|soundscape|sounds?)\b)/iu;
 const visualInAudioClause=/(?:走进|走向|转身|拿起|放下|抬手|点头|摇头|摆动|颤动|倾斜|变形|机位|构图|出镜|入画|口型|嘴|画面|背景|人物|物体|情节|运镜|道具|镜头运动|camera|composition|walks?|turns?|moves?|mouth|lip[- ]?sync)/iu;

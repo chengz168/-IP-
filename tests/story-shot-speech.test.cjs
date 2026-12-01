@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
-const {createStory,validateStory,hash}=require('../server/story-contract.cjs');
+const {createStory,validateStory,hash,videoInput}=require('../server/story-contract.cjs');
 const {StoryStudio}=require('../server/story-studio.cjs');
 const {Runtime}=require('../server/runtime.cjs');
 const {StoryAudioReferenceRuntime}=require('../server/story-audio-reference-runtime.cjs');
@@ -53,6 +53,30 @@ test('真实generateVideo调用编译投影，原sound和videoPrompt保持原稿
  f.generator.video=async input=>{f.state.videoInput=input;return f.add('generated-video','video',5);};
  const out=await f.studio.generateVideo({id:'draft',episodeId:'episode',shotId:'shot'});assert.equal(out.stale,false);assert.equal(f.shot().sound,prior.sound);assert.equal(f.shot().videoPrompt,prior.videoPrompt);
  assert.equal(f.state.videoInput.promptCompilation.audioPolicy,'external-voiceover-replace-all');assert.doesNotMatch(require('../server/story-generator.cjs').h3Prompt(f.state.videoInput),/<d>|0\.40|4\.40|女性画外声|这是猫玩具/);
+});
+
+test('外部画外音编译版本3使旧视频过期，已选用的配音和冻结凭据保持',async t=>{
+ const f=fixture(t),speech=await f.studio.generateShotSpeech(f.payload());await f.studio.selectShotSpeech({...f.payload(),speechId:speech.material.id});
+ f.video();const s=f.story(),sh=f.shot(),facts=await f.studio.prepareAudio(s,{id:'draft',shot:sh}),input=videoInput(s,sh);
+ input.nativeDialogue=f.studio.videoDialogue(s,sh,'draft','',false);assert.equal(input.soundtrack.compilerVersion,3);
+ assert.equal(hash(input),f.studio.videoHash(s,sh,'draft','',facts));
+ input.soundtrack.compilerVersion=2;sh.videos[0].inputHash=hash(input);
+ const savedSpeech={id:sh.selectedSpeechId,candidates:structuredClone(sh.speechCandidates),proof:structuredClone(speech.material.shotSpeech)};
+ await assert.rejects(f.studio.selectVideo({id:'draft',episodeId:'episode',shotId:'shot',videoId:sh.selectedVideoId}),/过期/);
+ assert.throws(()=>f.studio.composition(s,'episode','draft',facts),/过期/);
+ await f.studio.save({id:'draft',story:structuredClone(s),revision:s.revision});
+ assert.equal(f.shot().selectedVideoId,'');assert.equal(f.shot().videos[0].status,'stale');assert.equal(f.shot().selectedImageId,'frame');
+ assert.equal(f.shot().selectedSpeechId,savedSpeech.id);assert.deepEqual(f.shot().speechCandidates,savedSpeech.candidates);assert.deepEqual(speech.material.shotSpeech,savedSpeech.proof);
+ const native=structuredClone(f.shot());delete native.soundtrack;assert.equal(Object.hasOwn(videoInput(f.story(),native),'soundtrack'),false);
+});
+
+test('正式运行时保存外部画外音翻译失败证据且不提交画面生成',async t=>{
+ const f=fixture(t),response={text:JSON.stringify({prompt:'The narrator says hello.'}),model:'isolated-test'};
+ f.providers.text=async()=>response;let generations=0;f.generator.video=async()=>{generations++;throw Error('不应提交画面生成');};
+ await assert.rejects(f.studio.generateVideo({id:'draft',episodeId:'episode',shotId:'shot'}),/画面译文仍含原生发声或声音要求/);
+ const run=f.store.data.runs[0];assert.equal(run.status,'failed');assert.equal(run.remoteId,'');assert.equal(generations,0);
+ assert.equal(run.failureOutput.motionPromptCompilation.stage,'translation-validation');assert.deepEqual(run.failureOutput.motionPromptCompilation.response,response);
+ assert.equal(Object.hasOwn(run.failureOutput.motionPromptCompilation.translationSource,'sound'),false);
 });
 
 test('超长新配音被拒绝并保留失败候选，不能截字或自动选用',async t=>{

@@ -11,9 +11,50 @@ test('外部画外音编译移出sound和跨字段声音子句，视觉要求保
  const approved=source(),before=structuredClone(approved),input={prompt:'旧原生语音指令',duration:5,aspect:'9:16',storyInstructions:approved.storyInstructions,instruction:approved.instruction,style:approved.style,approvedStoryDesign:approved,nativeDialogue:contract},calls=[];
  const compiled=await compileProductMotion({text:async(system,user)=>{calls.push({system,source:JSON.parse(user)});return {text:JSON.stringify({prompt:'The feather tip sways once and settles. The rod, connector and bottle stay fixed. Static camera. No speech or music.'})};}},input,ctx());
  assert.deepEqual(approved,before);assert.equal(compiled.promptCompilation.source.sound,before.sound);assert.equal(compiled.promptCompilation.source.supplementaryPrompt,before.supplementaryPrompt);
- assert.equal(compiled.promptCompilation.audioPolicy,'external-voiceover-replace-all');assert.equal(compiled.promptCompilation.externalVoiceover.version,2);assert(compiled.promptCompilation.externalVoiceover.changes.length>=4);
+ assert.equal(compiled.promptCompilation.audioPolicy,'external-voiceover-replace-all');assert.equal(compiled.promptCompilation.externalVoiceover.version,3);assert(compiled.promptCompilation.externalVoiceover.changes.length>=4);
  const executing=JSON.stringify(calls[0].source);assert.doesNotMatch(executing,/0\.40|4\.40|成年女性|女性画外声|角色原台词|冻结对白合同/);assert.match(executing,/羽毛末梢完成一次小幅颤动后落稳/);assert.match(executing,/不新增情节、人物、物体、运镜/);assert.match(executing,/画面、动作、机位字段/);
+ assert.equal(Object.hasOwn(calls[0].source,'sound'),false);assert.doesNotMatch(executing,/单镜配音|替换本镜全部原音轨/);assert.doesNotMatch(calls[0].system,/把[^。]*声音[^。]*译成英文/);
+ assert.equal(Object.hasOwn(compiled.promptCompilation.retainedSource,'sound'),false);
  const final=h3Prompt(compiled);assert.doesNotMatch(final,/<d>|这是猫玩具|0\.40|4\.40|女性画外声|旧原生语音指令/);assert.match(final,/杆和瓶保持固定/);assert.match(final,/禁止新增商品效果承诺/);assert.match(final,/Do not generate any character speech/);assert.doesNotMatch(compiled.executionStoryInstructions,/原台词|音乐关闭|环境声/);
+});
+
+test('真实失败回包中的后期配音说明不交给视觉翻译器，正向声音守卫仍严格拦截',async()=>{
+ const audioPolicyTranslation='This shot generates only visuals; no dialogue, human voice, narration, music, or sound effects are generated. Single-shot dubbing will be added later to replace the entire original audio track of this shot; lip-sync is not required, and no new speaking characters are added.';
+ assert.throws(()=>assertExternalVoiceoverTranslation(audioPolicyTranslation,contract),/画面译文仍含原生发声或声音要求/);
+ let calls=0;
+ const compiled=await compileProductMotion({text:async(_system,user)=>{
+  calls++;const input=JSON.parse(user);
+  return {text:JSON.stringify({prompt:'The feather tip bends once and settles. The rod and bottle stay fixed. Static camera.'+(input.sound?' '+audioPolicyTranslation:'')})};
+ }},{prompt:'old',duration:5,aspect:'9:16',approvedStoryDesign:source(),nativeDialogue:contract},ctx());
+ assert.equal(calls,1);assert.match(h3Prompt(compiled),/Do not generate any character speech/);assert.doesNotMatch(compiled.prompt,/Single-shot dubbing|单镜配音/);
+});
+
+test('画面编译失败保留实际视觉翻译输入和原始回包，草稿及声音守卫保持',async()=>{
+ const input={approvedStoryDesign:source(),nativeDialogue:contract},before=structuredClone(input);
+ const response={text:JSON.stringify({prompt:'The narrator says hello.'}),model:'isolated-test',usage:{total_tokens:17}};
+ await assert.rejects(compileProductMotion({text:async()=>response},input,ctx()),error=>{
+  assert.match(error.message,/画面译文仍含原生发声或声音要求/);
+  const evidence=error.evidence.motionPromptCompilation;
+  assert.equal(evidence.stage,'translation-validation');assert.equal(evidence.source.sound,before.approvedStoryDesign.sound);
+  assert.equal(Object.hasOwn(evidence.translationSource,'sound'),false);assert.deepEqual(evidence.response,response);
+  assert.equal(evidence.audioPolicy,'external-voiceover-replace-all');assert.equal(evidence.qualityAccepted,false);
+  return true;
+ });
+ assert.deepEqual(input,before);
+});
+
+test('翻译格式错误和供应商失败均留存编译阶段，同时保留供应商原有错误证据',async()=>{
+ const input={approvedStoryDesign:source(),nativeDialogue:contract};
+ for(const kind of ['parse','provider']){
+  const response={text:'not-json'},providerError=Object.assign(Error('测试供应商拒绝'),{evidence:{requestId:'isolated-test-request',finishReason:'length'}});
+  await assert.rejects(compileProductMotion({text:async()=>{if(kind==='provider')throw providerError;return response;}},input,ctx()),error=>{
+   const evidence=error.evidence.motionPromptCompilation;
+   assert.equal(evidence.stage,kind==='parse'?'translation-parse':'translation-request');
+   assert.deepEqual(evidence.response,kind==='parse'?response:null);assert.equal(Object.hasOwn(evidence.translationSource,'sound'),false);
+   if(kind==='provider'){assert.equal(error,providerError);assert.equal(error.evidence.requestId,'isolated-test-request');assert.equal(error.evidence.finishReason,'length');}
+   return true;
+  });
+ }
 });
 
 test('声画无法安全分离时指出字段并阻断，不暗删动作或让模型猜',async()=>{
