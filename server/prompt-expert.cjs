@@ -1,4 +1,5 @@
 const crypto=require('node:crypto');
+const {audioReferenceProjection,audioReferenceHash}=require('./story-audio-reference.cjs');
 
 // 提示词专家只负责编译与审计元数据，不调用模型，也不改变系统角色或工作区数据。
 const PROMPT_EXPERT_VERSION='prompt-expert-v1';
@@ -58,6 +59,14 @@ function sourceSnapshot(source={}){
  if(creativePresetId)value.creativePresetId=creativePresetId;
  if(creativePresetVersion)value.creativePresetVersion=creativePresetVersion;
  if(contentType)value.contentType=contentType;
+ // 声音计划沿用视频执行器的规范投影；这里只保存来源，不补写上传或试听结论。
+ const audio=audioReferenceProjection(source.audioReferencePlan);
+ if(audio){
+  const audioHash=audioReferenceHash(audio);
+  if(source.audioReferenceHash!==undefined&&source.audioReferenceHash!==audioHash)throw Error('提示词声音计划摘要与来源不符');
+  value.audioReferencePlan=audio;
+  value.audioReferenceHash=audioHash;
+ }
  return value;
 }
 function systemSnapshot(systemPreset={}){

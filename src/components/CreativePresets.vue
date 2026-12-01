@@ -30,6 +30,7 @@ const contentProfile=computed(()=>route.value?.contentProfile||route.value?.prof
 const pipelineNames={...stageNames,avatar:'人物口型',subtitle:'字幕',edit:'剪辑','product-script':'商品脚本','product-video':'商品视频'};
 const contentPipeline=computed(()=>Array.isArray(contentProfile.value?.pipeline)?contentProfile.value.pipeline.map(step=>pipelineNames[step]||'制作步骤'):[]);
 const contentRequires=computed(()=>Array.isArray(contentProfile.value?.requires)?contentProfile.value.requires:[]);
+const contentNegativeConstraints=computed(()=>Array.isArray(contentProfile.value?.negativeConstraints)?contentProfile.value.negativeConstraints:[]);
 const contentCandidates=computed(()=>Array.isArray(contentProfile.value?.candidates)?contentProfile.value.candidates:[]);
 const contentConfidenceLabel=computed(()=>({high:'高',medium:'中',low:'低'}[contentProfile.value?.confidence]||'待确认'));
 const contentNeedsConfirmation=computed(()=>contentProfile.value?.needsUserConfirmation===true||['low','medium'].includes(contentProfile.value?.confidence));
@@ -92,6 +93,7 @@ onBeforeUnmount(()=>{clearTimeout(refreshTimer);requestToken++;saveToken++;});
     <p v-if="contentProfile.reason" class="creative-content-profile-reason">{{contentProfile.reason}}</p>
     <p v-if="contentPipeline.length" class="creative-content-profile-line"><strong>推荐制作链路：</strong><span v-for="(step,index) in contentPipeline" :key="step+index">{{step}}{{index<contentPipeline.length-1?' → ':''}}</span></p>
     <p v-if="contentRequires.length" class="creative-content-profile-line"><strong>所需资料：</strong>{{contentRequires.join('、')}}</p>
+     <p v-if="contentNegativeConstraints.length" class="creative-content-profile-line"><strong>负面约束：</strong>{{contentNegativeConstraints.join('；')}}</p>
     <div v-if="contentCandidates.length>1" class="creative-content-profile-candidates"><span>候选类型：</span><span v-for="candidate in contentCandidates" :key="candidate.id||candidate.name" class="creative-content-profile-candidate">{{candidate.name||candidate.id}}<small v-if="candidate.score!==undefined">{{candidate.score}}</small></span></div>
     <p v-if="route?.mode==='manual'&&route?.contentProfileApplied===false" class="creative-content-profile-warning">当前已按手动选择的“{{routeTitle}}”执行；上方自动识别仅供参考，其类型规则没有加入本次生成。</p>
     <p v-else-if="contentNeedsConfirmation" class="creative-content-profile-warning" role="status">当前识别依据不足，建议核对后保存适用的创作预设。生成使用已保存设置；自动识别不会新增素材事实。</p>

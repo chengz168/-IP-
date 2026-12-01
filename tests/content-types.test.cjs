@@ -41,6 +41,25 @@ test('参考视频的音乐视觉分析路由到非口播，不能把歌词当�
  assert.match(contentTypePrompt(profile),/只用于路由建议/);
 });
 
+test('商品、剧情、知识和非口播四类均返回中文负面约束，并写入阶段提示词',async()=>{
+ const {detectContentProfile,contentTypePrompt}=await import('../server/content-types.mjs');
+ const cases=[
+  [{sourceKind:'product-page',title:'商品详情页',description:'规格与卖点介绍'},'product-promo'],
+  [{sourceKind:'text',text:'故事剧情中的角色对白'},'story-drama'],
+  [{sourceKind:'text',text:'科普光的原理和适用范围'},'knowledge'],
+  [{sourceKind:'reference-video',analysis:{contentType:'music-visual',summary:'画面承担主体叙事'}},'non-verbal-visual']
+ ];
+ for(const [input,type] of cases){
+  const profile=detectContentProfile(input);
+  assert.equal(profile.type,type);
+  assert.ok(Array.isArray(profile.negativeConstraints)&&profile.negativeConstraints.length>=3,type);
+  assert.ok(profile.negativeConstraints.every(item=>/[\u4e00-\u9fff]/.test(item)),type);
+  const prompt=contentTypePrompt(profile);
+  assert.match(prompt,/负面约束（本阶段不得出现）/);
+  for(const item of profile.negativeConstraints)assert.match(prompt,new RegExp(item.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+ }
+});
+
 test('没有明确依据时保持低置信度并要求用户确认',async()=>{
  const {detectContentProfile}=await import('../server/content-types.mjs');
  const profile=detectContentProfile({sourceKind:'text',text:'今天记录一些事情'});

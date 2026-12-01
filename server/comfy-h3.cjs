@@ -67,7 +67,7 @@ class ComfyH3{
    if(typeof result.prompt_id!=='string'||!result.prompt_id.trim())throw Error('ComfyUI 未返回本次任务 ID，提交结果仍待确认');
    return result.prompt_id;
   }catch(error){
-   if(error.httpStatus>=400&&error.httpStatus<500){error.remoteConfirmed=true;throw error;}
+   if(error.httpStatus>=400&&error.httpStatus<500&&error.httpStatus!==408){error.remoteConfirmed=true;error.submissionRejected=true;throw error;}
    error.unknown=true;error.evidence={clientId:tag,baseUrl:base,graphSha256:graphSignature(graph)};throw error;
   }
  }

@@ -13,7 +13,8 @@ async function unknownBatch(t){
  const story=createStory(draft);story.instructions='保持商品完整，只有画外旁白。';
  story.assets=['a','b'].map(id=>({id,kind:'prop',name:'道具'+id,description:'独立金属道具',prompt:'金属道具静物',images:[],selectedImageId:''}));
  draft.story=story;
- const store={data:{runs:[],settings:{provider:{storyImageProtocol:'compatible'}}},draft:()=>draft,outputDir:()=>root,save(){}};
+ // 测试服务同样提供模型身份与地址，让真实计划和提示词门禁完整运行；网络出口仍由下方替身隔离。
+ const store={data:{runs:[],settings:{provider:{storyImageProtocol:'compatible',storyImageModel:'fixture-image-v1',storyImageBaseUrl:'https://images.example.invalid/v1'}}},draft:()=>draft,outputDir:()=>root,save(){}};
  const generator=new StoryGenerator(store,{},{}),runtime=new Runtime(store);
  const studio=new StoryStudio({store,generator,runtime});
  // 隔离正式工作区与上下游校验，批量执行、冻结、未知态和恢复仍走真实实现。

@@ -2,6 +2,46 @@ import {resolveCreativePreset} from '../server/creative-presets.mjs';
 import {storyCandidateIssue} from '../server/story-candidate-validity.mjs';
 const copy=value=>JSON.parse(JSON.stringify(value));
 
+// 只复用既有模型设置字段，能力检查与实际生成必须比较同一份已保存配置。
+const storyModelDefaults={storyImageProtocol:'comfy',storyImageBaseUrl:'http://127.0.0.1:8188',storyImageModel:'sd_xl_base_1.0.safetensors',storyImageArchitecture:'sdxl',storyImageReferenceFit:'contain',storyImageDenoise:.68,storyImagePromptLanguage:'original',storyImageZUnet:'z_image_turbo_bf16.safetensors',storyImageZClip:'qwen_3_4b.safetensors',storyImageZVae:'ae.safetensors',storyVideoProtocol:'comfy-h3',storyVideoBaseUrl:'http://127.0.0.1:8188',storyVideoModel:'minimax_h3_fl2va_pruned_int8_convrot.safetensors',storyReferenceVideoModel:'minimax_h3_ref2va_pruned_int8_convrot.safetensors',storyWanModel:'wan2.2_ti2v_5B_fp16.safetensors',storyWanClip:'umt5_xxl_fp8_e4m3fn_scaled.safetensors',storyWanVae:'wan2.2_vae.safetensors'};
+export function storyModelSettingsValue(provider={}){return Object.fromEntries(Object.entries(storyModelDefaults).map(([key,value])=>[key,provider?.[key]??value]));}
+
+// 与现有 dialogueRows 保持相同的标签边界；这里只提供候选，不替代服务端对白合同。
+const excludedSpeakerLabel=/^(?:场景|地点|时间|内景|外景|镜头|旁白|画外音|配音|标题|正文|品牌|价格|材质|规格|尺寸|厚度|参数|颜色|卖点|步骤|注意|文案|画面|动作|音效|字幕|产品|商品|型号|建议|原因|优点|缺点|提示|总结|结论|操作|第一|第二|第三)/;
+export function storySpeakerLabelCandidates(text){
+ const result=[];
+ for(const match of String(text||'').matchAll(/(?:^|\n)([\t ]*)([\u3400-\u9fffA-Za-z0-9_]{1,12})(?:[（(][^\n）)]{1,20}[）)])?[\t ]*[：:][\t ]*([^\n\r]+)/gu)){
+  const label=match[2];if(!excludedSpeakerLabel.test(label)&&match[3].trim()&&!result.includes(label))result.push(label);
+ }
+ return result;
+}
+
+// 图片参考 ready 与声音能力无关；未保存输入及过期检查均不能用于当前角色。
+export function storyAudioCapability(checked,currentSignature){
+ const audio=checked?.inspection?.video?.reference?.audio;
+ if(checked?.saved!==true||checked.providerSignature!==currentSignature||typeof audio?.supported!=='boolean')return undefined;
+ return copy(audio);
+}
+
+// 清除时真正移除字段，且不修改角色的图片、名称或其他共享设定。
+export function storyEditVoiceReference(asset,value){
+ if(!asset)throw Error('当前角色资产已不存在，请重新选择。');
+ const result=copy(asset);
+ if(value===null){delete result.voiceReference;return result;}
+ if(asset.kind!=='character')throw Error('只有人物资产可设置角色声音，请先检查资产类型。');
+ if(!value||typeof value!=='object'||Array.isArray(value)||value.version!==1||value.usage!=='timbre-reference')throw Error('声音引用配置不完整，请重新确认样本。');
+ result.voiceReference=copy(value);return result;
+}
+
+// 只展示原任务或产物的提交凭据，不能拿当前设置反填历史生成模型。
+export function storyVideoSubmission({run,material}={}){
+ const generated=material?.type==='video'?material.storyGeneration:null;
+ if(generated&&typeof generated.model==='string'&&generated.model.trim()&&(generated.promptId||generated.requestId))return {model:generated.model,protocol:generated.protocol||'',source:'产物提交记录',audioReferencePlan:generated.audioReferencePlan||null};
+ const remote=run?.type==='story-video'?run.remote:null;
+ if(!remote||!['story-comfy-video-v1','story-video-bridge-v1'].includes(remote.kind)||!run.remoteId||!['accepted','completed'].includes(remote.submissionState)||typeof remote.model!=='string'||!remote.model.trim())return null;
+ return {model:remote.model,protocol:remote.videoProtocol||(remote.kind==='story-video-bridge-v1'?'bridge':'comfy-h3'),source:'原任务提交记录',audioReferencePlan:remote.input?.audioReferencePlan||null};
+}
+
 export function storyCandidatePresets(draft,story){
  const current={...draft,story};
  return {image:resolveCreativePreset(current,'image'),video:resolveCreativePreset(current,'video'),productIntroduction:!!story?.productIntroduction};

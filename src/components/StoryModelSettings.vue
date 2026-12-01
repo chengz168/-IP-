@@ -1,42 +1,51 @@
 <script setup>
 import {computed,inject,ref,watch} from 'vue';
 import {call} from '../api';
+import {storyModelSettingsValue} from '../story-ui.mjs';
+const props=defineProps({disabled:Boolean,disabledReason:{type:String,default:''}});
+const emit=defineEmits(['inspection','working']);
 const {state,busy,workflowLocked,notify,refresh}=inject('studio');
 const expanded=ref(false),working=ref(false),result=ref(''),inspection=ref(null),checkedAt=ref('');
-const config=ref({}),baseline=ref('');
-const defaults={storyImageProtocol:'comfy',storyImageBaseUrl:'http://127.0.0.1:8188',storyImageModel:'sd_xl_base_1.0.safetensors',storyImageArchitecture:'sdxl',storyImageReferenceFit:'contain',storyImageDenoise:.68,storyImagePromptLanguage:'original',storyImageZUnet:'z_image_turbo_bf16.safetensors',storyImageZClip:'qwen_3_4b.safetensors',storyImageZVae:'ae.safetensors',storyVideoProtocol:'comfy-h3',storyVideoBaseUrl:'http://127.0.0.1:8188',storyVideoModel:'minimax_h3_fl2va_pruned_int8_convrot.safetensors',storyReferenceVideoModel:'minimax_h3_ref2va_pruned_int8_convrot.safetensors',storyWanModel:'wan2.2_ti2v_5B_fp16.safetensors',storyWanClip:'umt5_xxl_fp8_e4m3fn_scaled.safetensors',storyWanVae:'wan2.2_vae.safetensors'};
-const keys=Object.keys(defaults);
-function savedConfig(){const p=state.value.settings.provider;return Object.fromEntries(keys.map(key=>[key,p[key]??defaults[key]]));}
+const config=ref({}),baseline=ref(''),inspectionSignature=ref('');
+watch(working,value=>emit('working',value),{immediate:true,flush:'sync'});
+function savedConfig(){return storyModelSettingsValue(state.value?.settings?.provider);}
 function read(){config.value=savedConfig();baseline.value=JSON.stringify(config.value);}
 read();
 const dirty=computed(()=>JSON.stringify(config.value)!==baseline.value);
 const savedSignature=computed(()=>JSON.stringify(savedConfig()));
+const currentConfigSaved=computed(()=>JSON.stringify(config.value)===savedSignature.value);
+const inspectionSaved=computed(()=>!!inspection.value&&inspectionSignature.value===savedSignature.value);
 // 只跟踪本组件字段；轮询与其他设置更新都不能覆盖尚未保存的输入。
-watch(savedSignature,()=>{inspection.value=null;checkedAt.value='';if(!working.value&&!dirty.value)read();});
-watch(()=>JSON.stringify(config.value),()=>{inspection.value=null;checkedAt.value='';});
-const serverChanged=computed(()=>dirty.value&&savedSignature.value!==baseline.value);
+function invalidateInspection(){inspection.value=null;inspectionSignature.value='';checkedAt.value='';result.value='';emit('inspection',null);}
+watch(savedSignature,()=>{invalidateInspection();if(!working.value&&!dirty.value)read();},{flush:'sync'});
+watch(()=>JSON.stringify(config.value),invalidateInspection,{flush:'sync'});
+const serverChanged=computed(()=>savedSignature.value!==baseline.value);
 const activeTask=computed(()=>state.value.runs.some(run=>['running','queued'].includes(run.status))||(state.value.workflowJobs||[]).some(job=>['running','queued','stopping'].includes(job.status)));
-const lockReason=computed(()=>working.value?'正在保存或检查模型设置':busy.value?'当前操作尚未结束，请完成后修改模型设置':workflowLocked.value||activeTask.value?'当前有任务正在执行，请结束后修改非口播模型设置':'');
+const lockReason=computed(()=>working.value?'正在保存或检查模型设置':props.disabled?(props.disabledReason||'当前角色声音正在处理，请完成后再检查或修改模型设置'):busy.value?'当前操作尚未结束，请完成后修改模型设置':workflowLocked.value||activeTask.value?'当前有任务正在执行，请结束后修改非口播模型设置':'');
 const locked=computed(()=>!!lockReason.value);
 const localImage=computed(()=>config.value.storyImageProtocol==='comfy');
 const textOnly=computed(()=>config.value.storyImageArchitecture==='z-image-turbo');
 const available=computed(()=>inspection.value?.image?.available||{});
-function showInspection(checked){inspection.value=checked;checkedAt.value=new Date().toLocaleTimeString('zh-CN');result.value=typeof checked==='string'?checked:JSON.stringify(checked,null,2);}
+function showInspection(checked,providerSignature){
+ if(providerSignature!==JSON.stringify(config.value)){invalidateInspection();notify('检查期间模型输入已变化，请按当前配置重新检查。');return null;}
+ inspection.value=checked;inspectionSignature.value=providerSignature;checkedAt.value=new Date().toLocaleTimeString('zh-CN');result.value=typeof checked==='string'?checked:JSON.stringify(checked,null,2);
+ const value={inspection:checked,providerSignature,saved:providerSignature===savedSignature.value,checkedAt:checkedAt.value};emit('inspection',value);return value;
+}
 function inspectionText(kind){const item=inspection.value?.[kind];if(!item)return '尚未检查';if(!['comfy','comfy-h3','comfy-wan22'].includes(item.protocol))return '云端配置 · 需实际生成验证';if(!item.connected)return item.error||'本地服务未连接，请启动 ComfyUI 后重新检查';if(item.ready)return '连接正常，所需节点与权重齐备';return '连接正常，缺少：'+[...(item.missingNodes||[]),...(item.missingModels||[]),...(item.invalidOptions||[])].join('、');}
 function open(){expanded.value=true;}
 defineExpose({open,check:discover});
-async function discover(){if(locked.value)return;working.value=true;result.value='';try{showInspection(await call('checkStoryModels',{provider:{...config.value}}));}catch(error){notify(error.message,'error');}finally{working.value=false;}}
-async function save(check=false){if(locked.value)return;working.value=true;result.value='';try{await call('saveStoryModels',{provider:{...config.value}});await refresh();read();if(check)showInspection(await call('checkStoryModels'));else notify('非口播模型设置已保存','success');}catch(error){notify(error.message,'error');}finally{working.value=false;}}
+async function discover(){if(locked.value)return;const provider={...config.value},signature=JSON.stringify(provider);working.value=true;invalidateInspection();try{return showInspection(await call('checkStoryModels',{provider}),signature);}catch(error){notify(error.message,'error');return null;}finally{working.value=false;}}
+async function save(check=false){if(locked.value)return;working.value=true;invalidateInspection();try{await call('saveStoryModels',{provider:{...config.value}});await refresh();read();if(check){const signature=JSON.stringify(config.value);return showInspection(await call('checkStoryModels'),signature);}else notify('非口播模型设置已保存','success');}catch(error){notify(error.message,'error');return null;}finally{working.value=false;}}
 </script>
 <template>
   <section class="story-model-settings">
     <div class="story-model-heading"><button class="text-button" :aria-expanded="expanded" @click="expanded=!expanded">{{expanded?'收起':'展开'}}非口播模型设置 · 图片 / 动态视频</button><button :disabled="locked" @click="discover">{{working?'正在检查…':'检查图片与视频服务'}}</button></div>
     <div v-if="expanded||inspection" class="story-service-summary" aria-live="polite"><p v-for="item in [['image','图片'],['video','视频']]" :key="item[0]" :class="{unready:inspection?.[item[0]]&&!inspection[item[0]].ready}"><strong>{{item[1]}}服务</strong><span>{{inspectionText(item[0])}}</span></p></div>
-    <p class="hint">{{checkedAt?'检查于 '+checkedAt+'，仅代表当时连接及模型状态，生成结果仍需预览确认。':'生成前可先检查连接与模型；检查不会提交生成任务。'}}{{dirty?' 当前检查使用未保存输入，生成使用已保存配置。':''}}</p>
+    <p class="hint">{{checkedAt?'检查于 '+checkedAt+'，仅代表当时连接及模型状态，生成结果仍需预览确认。':'生成前可先检查连接与模型；检查不会提交生成任务。'}}{{!currentConfigSaved?' 当前面板输入与已保存配置不同，生成使用已保存配置。':''}}</p>
     <div v-if="expanded" class="story-model-form">
       <p class="hint">拆集与分镜使用设置中的文本模型。图片、动态视频可各自选择本地或云端；云端使用对应能力的独立密钥，未配置时沿用全局密钥。</p>
       <p v-if="lockReason" class="hint" role="status">{{lockReason}}</p>
-      <p v-if="dirty" class="hint" role="status">{{serverChanged?'服务配置已在其他位置更新，当前输入已保留；保存将使用当前输入。':'有未保存的模型设置，后台刷新会保留当前输入。'}}</p>
+      <p v-if="dirty||serverChanged" class="hint" role="status">{{serverChanged?'服务配置已在其他位置更新，当前输入已保留；保存将使用当前输入。':'有未保存的模型设置，后台刷新会保留当前输入。'}}</p>
       <div class="story-model-grid">
         <label>图片服务<select v-model="config.storyImageProtocol" :disabled="locked"><option value="comfy">本地 ComfyUI</option><option value="compatible">云端兼容图片接口</option></select></label>
         <label>图片服务地址<input v-model="config.storyImageBaseUrl" :disabled="locked" aria-label="非口播图片服务地址" placeholder="http://127.0.0.1:8188"/></label>
@@ -71,6 +80,8 @@ async function save(check=false){if(locked.value)return;working.value=true;resul
       <p v-if="config.storyVideoProtocol==='comfy-wan22'" class="hint story-reference-warning" role="status">Wan2.2 5B 使用一张已确认首帧生成静音视频，支持横屏、竖屏及固定种子，不支持尾帧、多资产参考或声音生成。旁白由第三步配音后期合成。4～15秒仅为接入范围，长镜头的显存、耗时和实际效果仍须验证；检查成功不表示内容质量通过。</p>
       <p v-if="inspection?.image" class="hint" role="status">图片检查：{{inspection.image.ready?'所需节点与权重齐备，尚未验证生成':'当前配置未就绪'}}；参考方式：{{inspection.image.referenceMode||'未确认'}}。模型列表读取不会执行生成或更改设置。</p>
       <p v-if="inspection?.video?.reference" class="hint" role="status">资产参考工作流：{{inspection.video.reference.ready?'节点与权重齐备，仍需实际生成验证':'尚未就绪：'+[...(inspection.video.reference.missingNodes||[]),...(inspection.video.reference.missingModels||[]),...(inspection.video.reference.invalidOptions||[])].join('、')}}。资产参考不固定首尾帧，需逐镜检查商品结构与人物外观。</p>
+      <p v-if="inspection?.video?.reference?.audio" class="hint" :class="{'story-reference-warning':!inspection.video.reference.audio.supported}" role="status">角色声音参考：{{inspection.video.reference.audio.supported?'当前节点与参数支持，尚需真实生成和试听':inspection.video.reference.audio.reason||'当前配置不支持，请核对声音节点与音频 VAE'}}。{{inspectionSaved?'仅对应这次已保存配置的检查；修改模型后需重新检查。':'本次检查与当前已保存配置不同，尚未应用到角色设置。'}}图片参考就绪不代表声音可用。</p>
+      <p v-else-if="inspection?.video" class="hint" role="status">角色声音参考：此次服务检查没有返回声音能力，当前状态为未确认。</p>
       <div class="story-model-actions"><button :disabled="locked" @click="discover">{{working?'正在检查…':'读取本地模型与能力（不保存）'}}</button><button :disabled="locked" @click="save(false)">保存模型设置</button><button :disabled="locked" @click="save(true)">保存并检查本地能力</button></div>
       <details v-if="result"><summary>查看完整检查信息</summary><pre class="story-model-result">{{result}}</pre></details>
     </div>

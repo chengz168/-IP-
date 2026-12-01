@@ -95,7 +95,7 @@ export function resolveCreativePreset(draft,stage,context={}){
   ?productionPlan.contentType.id
   :presentationContentType[productionPlan?.presentation];
  const plannedType=productionPlan?.status==='inferred'?contentTypeById(plannedTypeId):null;
- if(plannedType){const confidence=productionPlan.confidence||'low';contentProfile={...contentProfile,type:plannedType.id,name:plannedType.name,presetId:plannedType.presetId,outputMode:plannedType.outputMode,requires:plannedType.requires,pipeline:plannedType.pipeline,rules:plannedType.rules,confidence,reason:'采用当前制作方案的语义题材建议。',candidates:[],needsUserConfirmation:confidence!=='high'};}
+ if(plannedType){const confidence=productionPlan.confidence||'low';contentProfile={...contentProfile,type:plannedType.id,name:plannedType.name,presetId:plannedType.presetId,outputMode:plannedType.outputMode,requires:plannedType.requires,pipeline:plannedType.pipeline,rules:plannedType.rules,negativeConstraints:plannedType.negativeConstraints||[],confidence,reason:'采用当前制作方案的语义题材建议。',candidates:[],needsUserConfirmation:confidence!=='high'};}
  let id='general',reason='未识别到明确题材，采用通用表达。';
  if(selection.mode==='manual'){id=selection.presetId;reason='由你手动选择。';}
  else if(kind==='product'||(['episodes','shots','assets','image','video'].includes(stage)&&draft.story?.productIntroduction)){id='product';reason='当前是商品宣传流程，采用商品证据与演示规则。';}

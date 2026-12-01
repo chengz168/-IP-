@@ -76,7 +76,7 @@ test('自动制作方式在题材未知时仍选择匹配的系统预设',async(
  const base={creativePreset:{mode:'auto'},story:{sourceMode:'upstream',sourceText:'小林在玄关找钥匙。'},video:{routing:{policy:'auto',productionPlan:{version:'production-plan-v1',status:'inferred',presentation:'drama',contentType:{id:'unknown',name:'类型待核对'},confidence:'high',narrationMode:'none',steps:[],requirements:[]}}}};
  const drama=resolveCreativePreset(base,'shots');assert.equal(drama.id,'story');assert.equal(drama.contentProfile.type,'story-drama');assert.equal(drama.contentProfile.presetId,'story');
  for(const [presentation,preset,type] of [['product-demo','product','product-promo'],['screen-demo','tutorial','tutorial'],['motion-graphics','data','data-explainer'],['visual-story','general','non-verbal-visual']]){
-  const d=structuredClone(base);d.video.routing.productionPlan.presentation=presentation;const route=resolveCreativePreset(d,'shots');assert.equal(route.id,preset,presentation);assert.equal(route.contentProfile.type,type,presentation);
+   const d=structuredClone(base);d.video.routing.productionPlan.presentation=presentation;const route=resolveCreativePreset(d,'shots');assert.equal(route.id,preset,presentation);assert.equal(route.contentProfile.type,type,presentation);assert.ok(Array.isArray(route.contentProfile.negativeConstraints),presentation);
  }
 });
 

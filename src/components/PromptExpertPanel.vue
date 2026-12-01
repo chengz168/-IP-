@@ -2,7 +2,7 @@
 import {computed,ref} from 'vue';
 import {promptExpertQualityLabel,promptExpertStageNames,promptExpertStatusLabel} from '../prompt-expert-ui.mjs';
 
-const props=defineProps({records:{type:Array,default:()=>[]},stage:{type:Number,default:null},decisionBusy:{type:String,default:''}});
+const props=defineProps({records:{type:Array,default:()=>[]},stage:{type:Number,default:null},decisionBusy:{type:String,default:''},preflight:{type:Object,default:null}});
 const emit=defineEmits(['decision']);
 const expanded=ref(false);
 const active=ref('');
@@ -17,6 +17,10 @@ function sourceItems(record){const source=record?.source||{};const items=[source
 function voiceStatusLabel(value){return ({'not-configured':'未配置',configured:'已配置',submitted:'已提交','needs-review':'待人工试听',pending:'待试听',verified:'已验证',stale:'已失效',invalidated:'已失效','未配置':'未配置','已配置':'已配置','已失效':'已失效','待试听复核':'待试听复核','已人工试听验证':'已人工试听验证','已提交，待试听':'已提交，待试听'}[value]||'待试听');}
 function voiceSourceLabel(value){return ({local:'本机音色','local-sample':'本机授权音频样本',system:'系统音色','windows-system-voice':'本机系统音色',cloud:'云端音色',remote:'云端音色','remote-voice-id':'已配置服务音色',voiceDesign:'文字设计音色','voice-description':'文字描述设计音色'}[value]||value||'音色来源未记录');}
 function voicePauseLabel(plan){const segments=plan?.segments||[];const pauses=segments.map(item=>Number(item.pauseMs)||0).filter(value=>value>0);return pauses.length?`共 ${pauses.length} 处停顿，最长 ${Math.max(...pauses)} 毫秒`:'暂无停顿计划';}
+function audioPhaseLabel(value){return ({compiled:'编译时声音计划',parameters:'生成前冻结计划',remote:'提交时声音计划',artifact:'产物保存的声音计划'}[value]||'声音计划记录');}
+function audioSeconds(value){return Number.isFinite(value)?Number(value.toFixed(3))+' 秒':'未记录';}
+function audioRangeLabel(item){return audioSeconds(item.sourceRange.startMs/1000)+' → '+audioSeconds(item.sourceRange.endMs/1000);}
+function audioHashLabel(value){return value?value.slice(0,16)+'…':'未记录';}
 function createdLabel(value){if(!value)return '时间未记录';const date=new Date(value);return Number.isNaN(date.getTime())?'时间未记录':date.toLocaleString('zh-CN');}
 </script>
 
@@ -26,6 +30,21 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
    <div><h4>提示词专家</h4><p>根据本次真实运行记录审查提示词、模型与质量门禁；没有记录时不补造历史。</p></div>
    <span class="prompt-expert-badge">{{stageLabel}}</span>
   </header>
+  <section v-if="props.preflight" class="prompt-expert-preflight" aria-label="生成前提示词专家检查">
+   <div class="prompt-expert-preflight-heading"><div><h5>生成前检查</h5><p>提示词专家会先检查结构、模型与输入来源；这里的“可提交”不代表真实成片质量已通过。</p></div><span class="prompt-expert-preflight-state" :data-state="props.preflight.blocking.length?'blocked':'ready'">{{props.preflight.blocking.length?'已阻断':'可提交结构预检'}}</span></div>
+   <dl class="prompt-expert-preflight-facts">
+    <div><dt>当前阶段</dt><dd>{{props.preflight.stageLabel}}</dd></div>
+    <div><dt>实际模型 / 协议</dt><dd>{{props.preflight.models}}</dd></div>
+    <div><dt>输入来源</dt><dd>{{props.preflight.source}}</dd></div>
+    <div><dt>来源状态</dt><dd>{{props.preflight.sourceReady?'已检测到输入来源':'未准备好'}}</dd></div>
+   </dl>
+   <div class="prompt-expert-preflight-columns">
+    <div><strong>本阶段要求</strong><ul><li v-for="item in props.preflight.requirements" :key="item">{{item}}</li></ul></div>
+    <div><strong>负面约束</strong><ul><li v-for="item in props.preflight.negative" :key="item">{{item}}</li></ul></div>
+   </div>
+   <p v-if="props.preflight.blocking.length" class="prompt-expert-preflight-blocked" role="alert"><strong>阻断项：</strong>{{props.preflight.blocking.join('；')}}</p>
+   <p v-if="props.preflight.pending.length" class="prompt-expert-preflight-pending" role="status"><strong>提交后仍需：</strong>{{props.preflight.pending.join('；')}}</p>
+  </section>
   <p v-if="!records.length" class="prompt-expert-empty">本步骤暂无提示词专家审计记录。生成后会显示实际使用的模型、提示词版本和质量检查结果。</p>
   <template v-else>
    <article v-for="record in visible" :key="record.id" class="prompt-expert-record" :class="{active:active===record.id}">
@@ -62,6 +81,41 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
       <span v-else>未记录辅助模型调用。</span>
      </div>
      <p>服务状态和返回的模型名称来自本次运行记录，不代表已核验服务端实际使用的物理权重。</p>
+    </section>
+    <section v-if="record.audioReferenceEvidence" class="prompt-expert-audio" aria-label="角色声音参考来源">
+     <div class="prompt-expert-audio-heading"><h5>角色声音参考来源</h5><span class="prompt-expert-audio-pending">{{record.audioReferenceEvidence.qualityLabel}}</span></div>
+     <p v-if="record.audioReferenceEvidence.conflicts.length" class="prompt-expert-audio-conflict" role="alert">{{record.audioReferenceEvidence.conflicts.join('；')}}</p>
+     <dl class="prompt-expert-audio-summary">
+      <div><dt>声音上传</dt><dd>{{record.audioReferenceEvidence.uploads.length?'已记录 '+record.audioReferenceEvidence.uploads.length+' 项':'未记录实际上传'}}</dd></div>
+      <div><dt>视频提交</dt><dd>{{record.audioReferenceEvidence.submission.stateLabel}}</dd></div>
+      <div><dt>原图摘要</dt><dd :title="record.audioReferenceEvidence.submission.graphSha256">{{audioHashLabel(record.audioReferenceEvidence.submission.graphSha256)}}</dd></div>
+      <div v-if="record.audioReferenceEvidence.submission.promptId"><dt>本次任务ID</dt><dd>{{record.audioReferenceEvidence.submission.promptId}}</dd></div>
+     </dl>
+     <details v-for="(snapshot,index) in record.audioReferenceEvidence.plans" :key="snapshot.phase+'-'+snapshot.hash+'-'+index" class="prompt-expert-audio-plan" :open="index===0||record.audioReferenceEvidence.conflicts.length>0">
+      <summary>{{audioPhaseLabel(snapshot.phase)}} · {{snapshot.plan.items.length}} 个角色 · {{audioSeconds(snapshot.plan.totalDuration)}}</summary>
+      <p class="prompt-expert-audio-meta">记录来源：{{snapshot.sources.join('、')}}；编译版本 {{snapshot.plan.audioReferenceCompilerVersion}}；计划摘要 <span :title="snapshot.hash">{{audioHashLabel(snapshot.hash)}}</span></p>
+      <ol class="prompt-expert-audio-roles">
+       <li v-for="item in snapshot.plan.items" :key="item.roleAssetId+'-'+item.audioIndex">
+        <strong>{{item.speakerLabel}} · {{item.speakerId}} · Audio {{item.audioIndex}} · {{item.subjectIndex===undefined?'未绑定图片Subject':'Subject '+item.subjectIndex}}</strong>
+        <dl>
+         <div><dt>角色资产</dt><dd>{{item.roleAssetId}}</dd></div><div><dt>声音资源</dt><dd>{{item.voiceId}}</dd></div>
+         <div><dt>源样本</dt><dd>{{item.sourceSampleId}}<small :title="item.sourceSha256">SHA256 {{audioHashLabel(item.sourceSha256)}}</small></dd></div>
+         <div><dt>执行样本</dt><dd>{{item.referenceSampleId}}<small :title="item.referenceSha256">SHA256 {{audioHashLabel(item.referenceSha256)}}</small></dd></div>
+         <div><dt>源音频区间</dt><dd>{{audioRangeLabel(item)}}</dd></div><div><dt>记录的实际时长</dt><dd>{{audioSeconds(item.duration)}}</dd></div>
+        </dl>
+       </li>
+      </ol>
+     </details>
+     <details v-if="record.audioReferenceEvidence.uploads.length" class="prompt-expert-audio-plan">
+      <summary>查看原提交的音频上传记录</summary>
+      <ul class="prompt-expert-audio-evidence"><li v-for="(item,index) in record.audioReferenceEvidence.uploads" :key="item.audioIndex+'-'+item.referenceSampleId+'-'+index"><strong>{{item.speakerId}} · Audio {{item.audioIndex}} · {{item.referenceSampleId}}</strong><span :title="item.uploadSha256">上传摘要 {{audioHashLabel(item.uploadSha256)}}</span><span>{{item.matchesPlan?'上传元数据与原提交计划一致':'上传元数据与原提交计划存在冲突'}}</span></li></ul>
+     </details>
+     <details v-if="record.audioReferenceEvidence.imageReferences.length" class="prompt-expert-audio-plan">
+      <summary>查看原提交的图片来源</summary>
+      <ul class="prompt-expert-audio-evidence"><li v-for="item in record.audioReferenceEvidence.imageReferences" :key="item.subjectIndex"><strong>Subject {{item.subjectIndex}} · {{item.assetId}}</strong><span v-if="item.roleAssetId">角色资产 {{item.roleAssetId}}</span><span :title="item.sha256">图片摘要 {{audioHashLabel(item.sha256)}}</span></li></ul>
+     </details>
+     <ul v-if="record.audioReferenceEvidence.notes.length" class="prompt-expert-audio-notes"><li v-for="note in record.audioReferenceEvidence.notes" :key="note">{{note}}</li></ul>
+     <p class="prompt-expert-audio-meta">这些信息来自本次运行保存的记录，展示时未重新读取样本文件或核验任务图。音色相似度、自然度和口型仍需检查实际成片并试听。</p>
     </section>
     <p v-if="record.prompt.summary" class="prompt-expert-summary"><strong>提示词摘要：</strong>{{record.prompt.summary}}</p>
     <p v-else class="prompt-expert-summary"><strong>提示词摘要：</strong>本次只记录了编译结果元数据，未提供可展示摘要。</p>
@@ -103,6 +157,8 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
 
 <style scoped>
 .prompt-expert-panel{border-top:1px solid var(--border,#354055);margin-top:12px;padding-top:14px;min-width:0}.prompt-expert-heading,.prompt-expert-record-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}.prompt-expert-heading>div,.prompt-expert-record-head>div{min-width:0;flex:1}.prompt-expert-heading h4{font-size:14px;margin:0}.prompt-expert-heading p,.prompt-expert-empty,.prompt-expert-summary,.prompt-expert-note{margin:5px 0 0;font-size:12px;line-height:1.65;color:var(--muted,#b9c6df);overflow-wrap:anywhere}.prompt-expert-badge,.prompt-expert-quality{display:inline-flex;align-items:center;min-height:26px;padding:3px 8px;border:1px solid var(--border,#354055);border-radius:6px;font-size:12px;line-height:1.4;max-width:100%;overflow-wrap:anywhere}.prompt-expert-quality[data-passed=yes]{color:var(--success,#a8efc0)}.prompt-expert-quality[data-passed=no],.prompt-expert-blocked{color:var(--danger,#ffc2b8)}.prompt-expert-quality[data-passed=pending],.prompt-expert-pending{color:var(--warning,#e7c886)}.prompt-expert-empty{padding:10px 0}.prompt-expert-record{padding:12px;margin-top:10px;border:1px solid var(--border,#354055);border-radius:8px;min-width:0}.prompt-expert-record-head strong{font-size:13px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-record-head>div>span{display:block;font-size:12px;line-height:1.6;color:var(--muted,#b9c6df)}.prompt-expert-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px;margin:10px 0}.prompt-expert-facts>div{min-width:0}.prompt-expert-facts dt{font-size:12px;color:var(--muted,#b9c6df);margin-bottom:3px}.prompt-expert-facts dd{margin:0;font-size:12px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-blocked,.prompt-expert-pending{font-size:12px;line-height:1.65;margin:8px 0;overflow-wrap:anywhere}.prompt-expert-sources{display:flex;flex-wrap:wrap;gap:6px 10px;margin:10px 0}.prompt-expert-sources span{font-size:12px;line-height:1.5;color:var(--muted,#b9c6df);max-width:100%;overflow-wrap:anywhere}.prompt-expert-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}.prompt-expert-actions button,.prompt-expert-more{min-height:36px;padding:7px 10px;font-size:12px}.prompt-expert-actions button:focus-visible,.prompt-expert-more:focus-visible{outline:2px solid var(--primary,#8aaeff);outline-offset:2px}.prompt-expert-detail{border-top:1px solid var(--border,#354055);margin-top:12px;padding-top:4px}.prompt-expert-detail section{margin-top:10px}.prompt-expert-detail h5{margin:0 0 5px;font-size:12px}.prompt-expert-detail ul{margin:0;padding-left:20px;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.prompt-expert-detail p,.prompt-expert-detail summary{font-size:12px;line-height:1.65}.prompt-expert-detail details{margin-top:12px}.prompt-expert-detail summary{cursor:pointer;padding:4px 0}.prompt-expert-code{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;padding:10px;background:var(--panel-alt,#171d2a);border-radius:6px}.prompt-expert-more{margin-top:10px}.prompt-expert-voice{border-top:1px solid var(--border,#354055);padding-top:10px;margin-top:10px}.prompt-expert-voice-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}.prompt-expert-voice-grid strong{font-size:12px!important}.prompt-expert-voice-grid span{font-size:12px!important}.prompt-expert-voice-line,.prompt-expert-voice-needs,.prompt-expert-voice-ok{font-size:12px!important}@media(max-width:1000px){.prompt-expert-facts{grid-template-columns:1fr}.prompt-expert-record-head>div{flex-basis:100%}}@media(max-width:600px){.prompt-expert-actions button{flex:1 1 calc(50% - 8px)}.prompt-expert-record{padding:10px}}
+.prompt-expert-preflight{display:grid;gap:9px;margin-top:12px;padding:11px;border:1px solid var(--border,#354055);border-radius:8px;background:color-mix(in srgb,var(--panel-alt,#171d2a) 55%,transparent)}.prompt-expert-preflight-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}.prompt-expert-preflight-heading h5{margin:0;font-size:12px}.prompt-expert-preflight-heading p{margin:4px 0 0;font-size:11px;line-height:1.55;color:var(--muted,#b9c6df)}.prompt-expert-preflight-state{padding:3px 8px;border-radius:6px;border:1px solid var(--border,#354055);font-size:11px;color:var(--warning,#e7c886);white-space:nowrap}.prompt-expert-preflight-state[data-state=blocked]{color:var(--danger,#ffc2b8);border-color:color-mix(in srgb,var(--danger,#ffc2b8) 45%,var(--border,#354055))}.prompt-expert-preflight-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 12px;margin:0}.prompt-expert-preflight-facts>div{min-width:0}.prompt-expert-preflight-facts dt{font-size:11px;color:var(--muted,#b9c6df)}.prompt-expert-preflight-facts dd{margin:2px 0 0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.prompt-expert-preflight-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.prompt-expert-preflight-columns>div{min-width:0}.prompt-expert-preflight-columns strong{font-size:11px}.prompt-expert-preflight-columns ul{margin:4px 0 0;padding-left:17px;font-size:11px;line-height:1.55;color:var(--muted,#b9c6df)}.prompt-expert-preflight-blocked,.prompt-expert-preflight-pending{margin:0;font-size:11px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-preflight-blocked{color:var(--danger,#ffc2b8)}.prompt-expert-preflight-pending{color:var(--warning,#e7c886)}@media(max-width:900px){.prompt-expert-preflight-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.prompt-expert-preflight-facts,.prompt-expert-preflight-columns{grid-template-columns:1fr}}
 .prompt-expert-voice-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:8px 0}.prompt-expert-voice-grid>div{min-width:0;padding:7px;border:1px solid var(--border,#354055);border-radius:6px}.prompt-expert-voice-grid span{display:block;color:var(--muted,#b9c6df);font-size:10px}.prompt-expert-voice-grid strong{display:block;margin-top:3px;font-size:11px;line-height:1.45;overflow-wrap:anywhere}.prompt-expert-voice-status{padding:3px 7px;border-radius:999px;background:rgba(138,174,255,.18)}.prompt-expert-voice-status[data-status=verified]{color:#a8efc0;background:rgba(45,170,93,.18)}.prompt-expert-voice-status[data-status=stale],.prompt-expert-voice-status[data-status=invalidated]{color:#ffc2b8;background:rgba(200,68,57,.18)}.prompt-expert-voice-line,.prompt-expert-voice-needs,.prompt-expert-voice-ok{margin:3px 0!important;font-size:11px!important;line-height:1.6!important}.prompt-expert-voice-needs{color:#e7c886!important}.prompt-expert-voice-ok{color:#a8efc0!important}@media(max-width:900px){.prompt-expert-voice-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .prompt-expert-model-evidence{display:grid;gap:8px;margin-top:10px;padding:10px;border:1px solid var(--border,#354055);border-radius:8px;min-width:0}.prompt-expert-model-evidence h5{margin:0;font-size:12px}.prompt-expert-model-submission,.prompt-expert-model-calls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:6px 12px;min-width:0}.prompt-expert-model-submission strong,.prompt-expert-model-calls>strong{grid-column:1/-1;font-size:12px}.prompt-expert-model-evidence span,.prompt-expert-model-evidence li{min-width:0;font-size:12px;line-height:1.6;color:var(--muted,#b9c6df);overflow-wrap:anywhere}.prompt-expert-model-calls ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin:0;padding:0;list-style:none}.prompt-expert-model-calls li{display:grid;gap:3px;min-width:0;padding:8px;border:1px solid var(--border,#354055);border-radius:6px}.prompt-expert-model-evidence p{margin:0;font-size:11px;line-height:1.55;color:var(--muted,#b9c6df);overflow-wrap:anywhere}
+.prompt-expert-audio{display:grid;gap:10px;min-width:0;margin-top:10px;padding:12px;border:1px solid var(--border,#354055);border-radius:8px;font-size:12px;line-height:1.65}.prompt-expert-audio-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.prompt-expert-audio-heading h5{margin:0;font-size:13px}.prompt-expert-audio-pending{padding:3px 8px;border-radius:6px;color:var(--warning,#e7c886);background:rgba(200,160,50,.12)}.prompt-expert-audio-summary,.prompt-expert-audio-roles dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px 14px;margin:0}.prompt-expert-audio-summary>div,.prompt-expert-audio-roles dl>div{min-width:0}.prompt-expert-audio dt{color:var(--muted,#b9c6df)}.prompt-expert-audio dd{margin:2px 0 0;overflow-wrap:anywhere}.prompt-expert-audio small{display:block;color:var(--muted,#b9c6df);overflow-wrap:anywhere}.prompt-expert-audio-plan{min-width:0;padding-top:9px;border-top:1px solid var(--border,#354055)}.prompt-expert-audio-plan summary{cursor:pointer;overflow-wrap:anywhere}.prompt-expert-audio-plan summary:focus-visible{outline:2px solid var(--primary,#8aaeff);outline-offset:3px}.prompt-expert-audio-meta{margin:6px 0 0;color:var(--muted,#b9c6df);overflow-wrap:anywhere}.prompt-expert-audio-roles{display:grid;gap:8px;list-style:none;padding:0;margin:8px 0 0}.prompt-expert-audio-roles>li{min-width:0;padding:10px;border:1px solid var(--border,#354055);border-radius:6px}.prompt-expert-audio-roles strong{display:block;margin-bottom:7px;overflow-wrap:anywhere}.prompt-expert-audio-evidence{display:grid;gap:8px;list-style:none;margin:8px 0 0;padding:0}.prompt-expert-audio-evidence li{display:grid;gap:2px;overflow-wrap:anywhere}.prompt-expert-audio-evidence span{color:var(--muted,#b9c6df)}.prompt-expert-audio-conflict{margin:0;color:var(--danger,#ffc2b8);overflow-wrap:anywhere}.prompt-expert-audio-notes{margin:0;padding-left:18px;color:var(--warning,#e7c886);overflow-wrap:anywhere}@media(max-width:600px){.prompt-expert-audio{padding:10px}.prompt-expert-audio-summary,.prompt-expert-audio-roles dl{grid-template-columns:1fr}}
 </style>

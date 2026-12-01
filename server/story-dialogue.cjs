@@ -1,4 +1,5 @@
 const {hash}=require('./story-contract.cjs');
+const {audioReferenceProjection}=require('./story-audio-reference.cjs');
 const {dramaStructure,dramaInstruction}=require('./video-production-plan.cjs');
 const excludedLabel=/^(?:场景|地点|时间|内景|外景|镜头|旁白|画外音|配音|标题|正文|品牌|价格|材质|规格|尺寸|厚度|参数|颜色|卖点|步骤|注意|文案|画面|动作|音效|字幕|产品|商品|型号|建议|原因|优点|缺点|提示|总结|结论|操作|第一|第二|第三)/;
 function dialogueRows(text){
@@ -57,16 +58,23 @@ function nativeShotDialogue({draft={},story,episode,shot,instruction='',validate
  const previousDialogueText=(Array.isArray(previousShots)?previousShots:[]).flatMap(prior=>dialogueRows(prior?.text||'')).map(row=>row.speaker+'：'+row.text).join('\n');
  return {version:1,strategy:'native-h3',sourceSha256:hash(String(shot.text||'')),storySourceSha256:hash(source),previousDialogueSha256:hash(previousDialogueText),speakers,speechPolicy:silent?'silent':'exact-dialogue',lines:silent?[]:rows,qualityAccepted:false,voiceIdentity:'model-native-unverified'};
 }
-function dialoguePrompt(contract){
- if(!contract)return '';
+function dialoguePrompt(contract,audioReferencePlan){
+ const audio=audioReferenceProjection(audioReferencePlan);
+ if(!contract){if(audio)throw Error('角色声音计划缺少本镜原对白合同');return '';}
  if(contract.version!==1||contract.strategy!=='native-h3'||!['silent','exact-dialogue'].includes(contract.speechPolicy)||!Array.isArray(contract.lines))throw Error('角色对白冻结合同无效，未提交视频生成');
- if(contract.speechPolicy==='silent')return '\nFrozen dialogue policy: Explicit silence / no spoken dialogue takes precedence. Do not generate any character speech or voiceover. Keep only explicitly permitted non-speech ambience.\n';
+ if(contract.speechPolicy==='silent'){if(audio)throw Error('静默镜头不能消费角色声音计划');return '\nFrozen dialogue policy: Explicit silence / no spoken dialogue takes precedence. Do not generate any character speech or voiceover. Keep only explicitly permitted non-speech ambience.\n';}
  if(!contract.lines.length||contract.lines.some(row=>typeof row.speaker!=='string'||typeof row.text!=='string'||!row.text))throw Error('角色对白冻结台词无效，未提交视频生成');
  const speakers=Array.isArray(contract.speakers)?contract.speakers:[];
  if(contract.lines.some(row=>!speakers.includes(row.speaker)))throw Error('角色对白冻结说话人无效，未提交视频生成');
+ if(audio?.items.some(item=>item.speakerId!=='S'+(speakers.indexOf(item.speakerLabel)+1)||!contract.lines.some(row=>row.speaker===item.speakerLabel)))throw Error('角色声音计划与本镜原对白编号不一致');
  // 全集原角色顺序确定稳定编号；对白只在此处编入，不交由画面翻译模型改写。
- const spoken=contract.lines.map(row=>'Original character '+JSON.stringify(row.speaker)+' (S'+(speakers.indexOf(row.speaker)+1)+') says: <d>['+(/[\u3400-\u9fff]/u.test(row.text)?'Chinese':'Original language')+'] '+row.text+'</d>').join('\n');
- return '\nFrozen original-language character dialogue (authoritative over translated sound fields and generic ambience-only defaults):\n'+spoken+'\nSpeak every listed line exactly once in its original language, in the listed order, using its assigned original character label. Do not translate, paraphrase, omit or add speech. Character labels are identities and must not be spoken aloud. Preserve distinct assigned characters and their stable speaker IDs across shots; do not swap speakers. No added narrator, subtitles or written captions. Native model voices are unverified, not an external cloned or fixed voice.\n';
+ const spoken=contract.lines.map(row=>{
+  const item=audio?.items.find(item=>item.speakerLabel===row.speaker),speakerId='S'+(speakers.indexOf(row.speaker)+1);
+  const identity=item?(item.subjectIndex?'<Subject '+item.subjectIndex+'> ('+speakerId+'), original character '+JSON.stringify(row.speaker):'Off-screen original character '+JSON.stringify(row.speaker)+' ('+speakerId+')'):'Original character '+JSON.stringify(row.speaker)+' ('+speakerId+')';
+  return identity+' says'+(item?', referencing only the voice timbre and delivery of <Audio '+item.audioIndex+'>':'')+': <d>['+(/[\u3400-\u9fff]/u.test(row.text)?'Chinese':'Original language')+'] '+row.text+'</d>';
+ }).join('\n');
+ const identityPolicy=audio?'Configured reference timbres are unverified and require listening review; do not copy the reference recordings or their source words. Unconfigured speakers keep unverified native model voices. Off-screen speakers remain off-screen; an audio reference does not add a visible person.':'Native model voices are unverified, not an external cloned or fixed voice.';
+ return '\nFrozen original-language character dialogue (authoritative over translated sound fields and generic ambience-only defaults):\n'+spoken+'\nSpeak every listed line exactly once in its original language, in the listed order, using its assigned original character label. Do not translate, paraphrase, omit or add speech. Character labels are identities and must not be spoken aloud. Preserve distinct assigned characters and their stable speaker IDs across shots; do not swap speakers. No added narrator, subtitles or written captions. '+identityPolicy+'\n';
 }
 function assertDialogueProtocol(contract,protocol){if(contract?.speechPolicy==='exact-dialogue'&&protocol!=='comfy-h3')throw Error('当前角色对白仅接入本地H3原生音画路径；所选视频协议未验证对白能力，未提交生成');}
 module.exports={dialogueRows,explicitlySilent,nativeShotDialogue,dialoguePrompt,assertDialogueProtocol};

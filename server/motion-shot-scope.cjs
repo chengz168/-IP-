@@ -1,3 +1,4 @@
+const crypto=require('node:crypto');
 const shotNumberToken='(?:\\d+|[一二三四五六七八九十两]+)';
 const numberedShotHeader=new RegExp('^\\s*第\\s*('+shotNumberToken+'(?:\\s*[、，,和与及]\\s*(?:第\\s*)?'+shotNumberToken+')*)\\s*镜(?:头)?','u');
 const additionalShotNumber=new RegExp('(?:第\\s*)?'+shotNumberToken+'\\s*镜(?:头)?','u');
@@ -62,4 +63,40 @@ function scopeMotionSource(source,options={}){
  }
  return {effective,omitted};
 }
-module.exports={scopeMotionSource};
+
+function textSha256(value){return crypto.createHash('sha256').update(String(value),'utf8').digest('hex');}
+function scopeError(message){throw Error('视频作用域记录'+message);}
+
+// 显式作用域只允许引用冻结原文中的完整区间，避免按关键词猜测某条要求属于哪一个镜头。
+function normalizeVideoExecutionScope(value,{sourceInstructions='',shotId='',shotIds=[]}={}){
+ if(value===undefined||value===null)return undefined;
+ if(!value||typeof value!=='object'||Array.isArray(value))scopeError('必须是对象');
+ if(value.version!==1)scopeError('版本无效');
+ if(typeof sourceInstructions!=='string')scopeError('缺少原始补充要求');
+ if(typeof value.sourceInstructionsSha256!=='string'||!/^[a-f0-9]{64}$/iu.test(value.sourceInstructionsSha256)||value.sourceInstructionsSha256.toLowerCase()!==textSha256(sourceInstructions))scopeError('原始补充要求摘要不一致');
+ if(typeof value.shotId!=='string'||!value.shotId.trim()||shotId&&value.shotId!==shotId)scopeError('镜头ID不一致');
+ if(!Array.isArray(value.clauses)||value.clauses.length>500)scopeError('条款列表无效');
+ const known=new Set(Array.isArray(shotIds)?shotIds.filter(id=>typeof id==='string'&&id):[]),ranges=[],clauses=value.clauses.map((item,index)=>{
+  if(!item||typeof item!=='object'||Array.isArray(item))scopeError('第'+(index+1)+'条不是对象');
+  const {start,end}=item;
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>sourceInstructions.length)scopeError('第'+(index+1)+'条原句范围无效');
+  const text=sourceInstructions.slice(start,end);
+  if(typeof item.text!=='string'||item.text!==text)scopeError('第'+(index+1)+'条原句与范围不一致');
+  if(typeof item.textSha256!=='string'||!/^[a-f0-9]{64}$/iu.test(item.textSha256)||item.textSha256.toLowerCase()!==textSha256(text))scopeError('第'+(index+1)+'条原句摘要不一致');
+  if(!Array.isArray(item.appliesToShotIds)||!item.appliesToShotIds.length||item.appliesToShotIds.some(id=>typeof id!=='string'||!id.trim()||known.size&&!known.has(id)))scopeError('第'+(index+1)+'条镜头归属无效');
+  if(typeof item.reason!=='string'||!item.reason.trim()||item.reason.length>1000)scopeError('第'+(index+1)+'条省略或保留原因无效');
+  ranges.push({start,end});
+  return {start,end,text,textSha256:textSha256(text),appliesToShotIds:[...item.appliesToShotIds],reason:item.reason.trim()};
+ });
+ ranges.sort((a,b)=>a.start-b.start);for(let index=1;index<ranges.length;index++)if(ranges[index].start<ranges[index-1].end)scopeError('条款原句范围重叠');
+ return {version:1,sourceInstructionsSha256:textSha256(sourceInstructions),shotId:value.shotId,clauses};
+}
+
+function projectVideoExecutionScope(value,{sourceInstructions='',shotId='',shotIds=[]}={}){
+ const scope=normalizeVideoExecutionScope(value,{sourceInstructions,shotId,shotIds});if(!scope)return undefined;
+ let effective=sourceInstructions;const omitted=scope.clauses.filter(item=>!item.appliesToShotIds.includes(shotId));
+ for(const item of [...omitted].sort((a,b)=>b.start-a.start))effective=effective.slice(0,item.start)+effective.slice(item.end);
+ return {scope,sourceInstructions,effectiveInstructions:effective,omitted:omitted.map(item=>({...item,scope:'explicit'}))};
+}
+
+module.exports={scopeMotionSource,textSha256,normalizeVideoExecutionScope,projectVideoExecutionScope};

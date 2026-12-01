@@ -55,3 +55,24 @@ test('缺失或异常checkpoint仍用旧记录，不从当前配置补造调用'
  s.runs=[{id:'legacy',draftId:d.id,type:'rewrite',status:'succeeded',output:{request:{model:'legacy',protocol:'ollama'}},checkpoint:{modelCalls:{model:'broken'}}},{id:'none',draftId:d.id,type:'rewrite',status:'succeeded',output:{text:'只有旧正文'},checkpoint:{modelCalls:[null,{}, {model:123}]}}];
  const rows=stepModelHistory(s,d,1);assert.equal(rows[0].items[0].evidence,'模型请求记录');assert.equal(rows[0].items[0].model,'legacy');assert.equal(rows[1].items.length,0);assert.equal(rows[1].submitted,null);
 });
+
+test('商品脚本模型历史归属第一步且不在第二步重复显示',async()=>{
+ const {stepModelHistory}=await import('../src/workflow-models.mjs');
+ const s=fixture(),d=draft();
+ s.runs=[{id:'product-script',draftId:d.id,type:'product-script',status:'succeeded',output:{request:{model:'product-text',protocol:'text'}}}];
+ assert.equal(stepModelHistory(s,d,0).length,1);
+ assert.equal(stepModelHistory(s,d,0)[0].items[0].model,'product-text');
+ assert.equal(stepModelHistory(s,d,1).length,0);
+});
+
+test('当前集合成模型历史只归属第四步，网感剪辑记录仍归属第五步',async()=>{
+ const {stepModelHistory}=await import('../src/workflow-models.mjs');
+ const s=fixture(),d=draft();
+ s.runs=[{id:'compose-run',draftId:d.id,type:'story-compose',status:'succeeded',output:{material:{storyGeneration:{model:'FFmpeg',protocol:'local-ffmpeg-concat'}}}},{id:'render-run',draftId:d.id,type:'render',status:'succeeded',output:{request:{model:'FFmpeg',protocol:'local'}}},{id:'unknown-type',draftId:d.id,type:'unknown-run',status:'succeeded',output:{request:{model:'unknown',protocol:'local'}}}];
+ const composed=stepModelHistory(s,d,3);
+ assert.deepEqual(composed.map(row=>row.id),['compose-run']);
+ assert.equal(composed[0].items[0].model,'FFmpeg');
+ assert.equal(composed[0].items[0].protocol,'local-ffmpeg-concat');
+ assert.deepEqual(stepModelHistory(s,d,4).map(row=>row.id),['render-run']);
+ for(const step of [0,1,2,5,6])assert.deepEqual(stepModelHistory(s,d,step),[]);
+});

@@ -1,10 +1,25 @@
 const crypto=require('node:crypto');
+const {audioReferenceProjection,audioReferenceHash}=require('./story-audio-reference.cjs');
 
 // 提示词专家的后端适配层。正式专家模块存在时优先使用它，旧版本或测试环境则保留可追溯的本地记录。
 const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value===undefined?null:value)).digest('hex');
 const safeText=(value,max=20000)=>typeof value==='string'?value.slice(0,max):'';
 const localExpert=()=>{
  try{return require('./prompt-expert.cjs');}catch{return null;}
+};
+const audioSourceSnapshot=(input={})=>{
+ let selected;
+ // 生产视频把冻结计划放在 input.input，重审则可能直接携带 sourceSnapshot。
+ for(const source of [input.sourceSnapshot,input.source,input.input,input]){
+  if(!source||typeof source!=='object'||Array.isArray(source))continue;
+  const plan=audioReferenceProjection(source.audioReferencePlan);
+  if(!plan)continue;
+  const hash=audioReferenceHash(plan);
+  if(source.audioReferenceHash!==undefined&&source.audioReferenceHash!==hash)throw Error('提示词声音计划摘要与来源不符');
+  if(selected&&selected.audioReferenceHash!==hash)throw Error('提示词声音计划来源冲突，需核对后重新编译');
+  selected={audioReferencePlan:plan,audioReferenceHash:hash};
+ }
+ return selected||{};
 };
 const formalInput=(input={},stage,prompt,system,negative)=>{
  const model=typeof input.model==='object'&&input.model&&!Array.isArray(input.model)?{...input.model}:{};
@@ -23,6 +38,7 @@ const formalInput=(input={},stage,prompt,system,negative)=>{
  if(input.referenceVideoHash!==undefined)sourceSnapshot.referenceVideoHash=input.referenceVideoHash;
  if(input.productHash!==undefined)sourceSnapshot.productHash=input.productHash;
  if(Array.isArray(input.assetIds)&&!sourceSnapshot.assetIds)sourceSnapshot.assetIds=input.assetIds;
+ Object.assign(sourceSnapshot,audioSourceSnapshot(input));
  const mediaStage=['image','video','voice','edit','cover'].includes(stage);
  return {...input,stage,route:input.route||input.contentType||'general',model,sourceSnapshot,voicePromptExpert:input.voicePromptExpert||null,systemPreset:input.systemPreset||{id:'prompt-expert-bridge-default',rules:[],negative:mediaStage?['字幕','水印','重影','主体漂移']:[]},projectOverride:input.projectOverride||{},prompt:{system, user:safeText(input.user||input.prompt||''),negative:negative||'',compiled:safeText(prompt||'')},promptCompilerVersion:input.compilerVersion===undefined?null:input.compilerVersion};
 };
@@ -46,10 +62,12 @@ const stageModel=(stage,input={})=>input.model||input.generation?.model||input.v
  }[stage]||'unknown');
 const createPromptCompilation=(input={})=>{
  const stage=input.stage||'unknown',prompt=safeText(input.prompt||input.userPrompt||input.compiledPrompt),system=safeText(input.system||input.systemPrompt),negative=safeText(input.negative||input.negativePrompt);
+ // 正式专家不可用时也保留同一摘要；无配置时不添加空字段，维持旧记录指纹。
+ const audioSource=audioSourceSnapshot(input);
  const formal=formalRecords(input,stage);if(formal)return formal.promptCompilation;
  const external=callExternal('createPromptCompilation',{...input,stage,prompt,system,negative});
  if(external&&typeof external==='object')return external;
- return {version:'prompt-compiler-bridge-v1',stage,route:input.route||input.contentType||input.creativePreset?.id||'',model:{protocol:input.protocol||'',name:stageModel(stage,input),revision:input.modelRevision||''},sourceSnapshot:{sourceHash:input.sourceHash||digest(input.source||input.input||{}),referenceVideoHash:input.referenceVideoHash||'',productHash:input.productHash||'',assetIds:Array.isArray(input.assetIds)?[...input.assetIds]:[]},prompt:{system, user:safeText(input.user||input.prompt||''),negative,compiled:prompt,compilerVersion:input.compilerVersion||''},inputHash:input.inputHash||digest(input.input||input),promptHash:digest({system,user:safeText(input.user||input.prompt||''),negative,compiled:prompt}),outputHash:input.outputHash||'',createdAt:new Date().toISOString()};
+ return {version:'prompt-compiler-bridge-v1',stage,route:input.route||input.contentType||input.creativePreset?.id||'',model:{protocol:input.protocol||'',name:stageModel(stage,input),revision:input.modelRevision||''},sourceSnapshot:{sourceHash:input.sourceHash||digest(input.source||input.input||{}),referenceVideoHash:input.referenceVideoHash||'',productHash:input.productHash||'',assetIds:Array.isArray(input.assetIds)?[...input.assetIds]:[],...audioSource},prompt:{system, user:safeText(input.user||input.prompt||''),negative,compiled:prompt,compilerVersion:input.compilerVersion||''},inputHash:input.inputHash||digest(input.input||input),promptHash:digest({system,user:safeText(input.user||input.prompt||''),negative,compiled:prompt}),outputHash:input.outputHash||'',createdAt:new Date().toISOString()};
 };
 const createPromptExpertReview=(input={})=>{
  const stage=input.stage||'unknown',compilation=input.promptCompilation||createPromptCompilation(input),external=callExternal('createPromptExpertReview',{...input,stage,promptCompilation:compilation});

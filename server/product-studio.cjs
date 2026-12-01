@@ -31,7 +31,8 @@ class ProductStudio{
  constructor(service,{pageReader}={}){this.service=service;this.store=service.store;this.providers=service.providers;this.media=service.media;this.pageReader=pageReader;this.locks=new Set();this.workflowJobId='';}
  ready(id){this.store.draft(id);const workflow=require('./workflow-state.cjs').workflowActive(this.store.data,id),internal=workflow&&this.workflowJobId&&workflow.id===this.workflowJobId;if(this.locks.has(id)||this.store.data.runs.some(r=>r.draftId===id&&active.includes(r.status))||workflow&&!internal)throw Error('当前任务正在处理或结果待确认，请等待、停止或确认原任务后再操作商品创作');}
  async locked(id,work){this.ready(id);this.locks.add(id);try{return await work();}finally{this.locks.delete(id);}}
- async run(type,id,parameters,work){const output=await this.service.runtime.run(type,id,parameters,work),record=this.store.data.runs.find(r=>r.output===output);return {...output,runId:record.id};}
+ // 商品采集、脚本、产品介绍和视频生成都必须经过提示词专家的结构门禁。
+ async run(type,id,parameters,work){const output=await this.service.runtime.run(type,id,{...parameters,promptExpertPolicy:parameters?.promptExpertPolicy||'strict'},work),record=this.store.data.runs.find(r=>r.output===output);return {...output,runId:record.id};}
  report(id,runId,type){const record=this.store.data.runs.find(r=>r.id===runId&&r.draftId===id&&r.type===type&&r.status==='succeeded');if(!record?.output||record.output.stale)throw Error('商品任务记录不存在或已失效，请重新生成');return record;}
  async collect({id,url}){url=clean(url,'商品链接',3000);const promptRecords=stageRecords({stage:'parse',route:'product',model:'local-product-reader',protocol:'local',prompt:'读取公开商品详情页，登记商品事实、规格、图片来源与缺失字段。',user:url,source:{sourceHash:digest(url),productHash:digest(url)},inputHash:digest({url}),compilerVersion:'product-prompt-v1'});return this.locked(id,()=>this.run('product-collect',id,{url,...promptRecords},async ctx=>{
   const inputSignature=signature(this.store.draft(id));let product;

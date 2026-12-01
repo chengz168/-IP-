@@ -5,17 +5,19 @@ export const promptExpertStageNames={
 };
 
 const stepStageKeys={
- 0:new Set(['parse']),
+ // 第一步包含解析、参考脚本、选题和商品脚本等入口；其中部分服务端沿用 rewrite 阶段契约。
+ 0:new Set(['parse','rewrite']),
  1:new Set(['rewrite']),
  2:new Set(['voice']),
- 3:new Set(['episodes','shots','assets','image','video']),
+ // 视频生成中的当前集合成使用 edit 审计；具体运行类型仍由下方步骤目录单独限制。
+ 3:new Set(['episodes','shots','assets','image','video','edit']),
  4:new Set(['edit']),
  5:new Set(['cover']),
  6:new Set(['metadata'])
 };
 const runTypesByStep={
- 0:new Set(['extract','reference-analysis','reference-script','brain-study','brain-review','brain-topics','brain-copies','copy-topics','marketing','topic','product-collect']),
- 1:new Set(['rewrite','legal','translate','copy-topic-candidates','copy-marketing-candidates','copy-copy-candidates','product-script']),
+ 0:new Set(['extract','reference-analysis','reference-script','brain-study','brain-review','brain-topics','brain-copies','copy-topics','copy-topic-candidates','copy-marketing-candidates','copy-copy-candidates','marketing','topic','product-collect','product-script']),
+ 1:new Set(['rewrite','legal','translate']),
  2:new Set(['speech','speech-test','voice-training','voice-design','voice-preview','voice-trim','voice-import','voice-recording','story-align-narration']),
  3:new Set(['avatar','avatar-optimize','avatar-background','video-plan','story-split-episodes','story-split-shots','story-extract-assets','story-image','story-video','story-compose','story-translation','product-shot-design','product-introduction','product-video','material-analysis']),
  4:new Set(['transcribe','subtitle-proofread','subtitle-auxiliary','render','silence-analysis']),
@@ -84,6 +86,98 @@ function promptExpertModelEvidence(stage,run){
   };
 }
 
+const audioId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]+$/.test(value)?value:'';
+const audioSha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)?value:'';
+function audioItemSnapshot(value){
+ const item=asObject(value),range=asObject(item?.sourceRange);
+ if(!item||!range)return null;
+ const speakerLabel=text(item.speakerLabel);
+ if(!speakerLabel||speakerLabel!==item.speakerLabel||/[\u0000-\u001f\u007f]/u.test(speakerLabel)||!/^S[1-9][0-9]*$/.test(item.speakerId)||!Number.isSafeInteger(Number(item.speakerId.slice(1))))return null;
+ if(!['roleAssetId','voiceId','sourceSampleId','referenceSampleId'].every(key=>audioId(item[key]))||!['sourceSha256','referenceSha256'].every(key=>audioSha(item[key])))return null;
+ if(!Number.isSafeInteger(item.audioIndex)||item.audioIndex<1||item.audioIndex>3||item.subjectIndex!==undefined&&(!Number.isSafeInteger(item.subjectIndex)||item.subjectIndex<1||item.subjectIndex>9))return null;
+ if(!Number.isSafeInteger(range.startMs)||!Number.isSafeInteger(range.endMs)||range.startMs<0||range.endMs<=range.startMs||!Number.isFinite(item.duration)||item.duration<2||item.duration>15)return null;
+ const requested=(range.endMs-range.startMs)/1000;
+ if(requested<2||requested>15||Math.abs(item.duration-requested)>.05+Number.EPSILON*Math.max(item.duration,requested))return null;
+ return {roleAssetId:item.roleAssetId,speakerLabel,speakerId:item.speakerId,audioIndex:item.audioIndex,...(item.subjectIndex!==undefined?{subjectIndex:item.subjectIndex}:{}),voiceId:item.voiceId,sourceSampleId:item.sourceSampleId,sourceSha256:item.sourceSha256,referenceSampleId:item.referenceSampleId,referenceSha256:item.referenceSha256,sourceRange:{startMs:range.startMs,endMs:range.endMs},duration:item.duration};
+}
+function audioPlanSnapshot(value){
+ const plan=asObject(value);
+ if(!plan||plan.version!==1||plan.audioReferenceCompilerVersion!==1||!Array.isArray(plan.items)||!plan.items.length||plan.items.length>3)return null;
+ const items=plan.items.map(audioItemSnapshot);
+ if(items.some((item,index)=>!item||item.audioIndex!==index+1))return null;
+ for(const key of ['roleAssetId','speakerLabel','speakerId','referenceSampleId','referenceSha256'])if(new Set(items.map(item=>item[key])).size!==items.length)return null;
+ const subjects=items.filter(item=>item.subjectIndex!==undefined).map(item=>item.subjectIndex);
+ if(new Set(subjects).size!==subjects.length)return null;
+ const totalDuration=items.reduce((sum,item)=>sum+item.duration,0);
+ if(totalDuration>15||plan.totalDuration!==totalDuration)return null;
+ // 此处只裁剪已保存记录；不读取样本文件、不重新计算字节摘要，也不代替后端校验。
+ return {version:1,audioReferenceCompilerVersion:1,items,totalDuration};
+}
+function promptExpertAudioEvidence(stage,input,compilation,run,assets){
+ if(stage!=='video')return null;
+ const plans=[],notes=[],conflicts=[];
+ let hasEvidence=false;
+ function add(phase,label,holder){
+  const value=asObject(holder);
+  if(!value||value.audioReferencePlan==null&&value.audioReferenceHash==null)return;
+  hasEvidence=true;
+  const plan=audioPlanSnapshot(value.audioReferencePlan),hash=audioSha(value.audioReferenceHash);
+  if(!plan){notes.push(label+'缺少可展示的有效声音计划。');return;}
+  if(!hash)notes.push(label+'未保存有效的声音计划摘要。');
+  const existing=plans.find(row=>row.phase===phase&&row.hash===hash&&JSON.stringify(row.plan)===JSON.stringify(plan));
+  if(existing){if(!existing.sources.includes(label))existing.sources.push(label);return;}
+  plans.push({phase,sources:[label],hash,plan});
+ }
+ add('compiled','本条审查快照',input.sourceSnapshot);
+ add('compiled','本条编译快照',compilation.sourceSnapshot);
+ add('compiled','原参数编译快照',run?.parameters?.promptCompilation?.sourceSnapshot);
+ add('compiled','原参数审查快照',run?.parameters?.promptExpertReview?.sourceSnapshot);
+ add('compiled','原输入编译快照',run?.parameters?.input?.promptCompilation?.sourceSnapshot);
+ add('compiled','原输入审查快照',run?.parameters?.input?.promptExpertReview?.sourceSnapshot);
+ add('parameters','生成前冻结参数',run?.parameters?.input);
+ const remote=asObject(run?.remote);
+ add('remote','原提交输入',remote?.input);
+ add('remote','原提交记录',remote);
+ // 只接受该次输出明确指向的素材，不能按当前角色或相似摘要猜选其他任务的产物。
+ const outputMaterial=asObject(run?.output?.material),materialId=audioId(outputMaterial?.id);
+ const matches=materialId&&Array.isArray(assets)?assets.filter(asset=>asset?.id===materialId):[];
+ const material=asObject(outputMaterial?.storyGeneration)?outputMaterial:matches.length===1?matches[0]:null;
+ add('artifact','本次产物保存的计划',material?.storyGeneration);
+ const uploaded=Array.isArray(remote?.audioReferences)?remote.audioReferences:[];
+ if(uploaded.length)hasEvidence=true;
+ if(!hasEvidence)return null;
+ const planSignatures=new Set(plans.map(row=>JSON.stringify(row.plan))),hashes=new Set(plans.map(row=>row.hash).filter(Boolean));
+ if(planSignatures.size>1||hashes.size>1)conflicts.push('编译、冻结参数、提交或产物中的角色声音计划不一致，需核对来源。');
+ const remotePlans=plans.filter(row=>row.phase==='remote');
+ const uploads=uploaded.slice(0,3).flatMap(raw=>{
+  const item=audioItemSnapshot(raw),uploadSha256=audioSha(raw?.uploadSha256);
+  if(!item||!uploadSha256||raw?.type!=='input'||!text(raw?.name)||typeof raw?.subfolder!=='string'||!text(raw?.uploadedPath)){
+   notes.push('原提交记录存在不完整的音频上传条目，未将其标为已上传。');return [];
+  }
+  const matchesPlan=remotePlans.length>0&&remotePlans.every(row=>JSON.stringify(row.plan.items[item.audioIndex-1])===JSON.stringify(item));
+  if(!matchesPlan||uploadSha256!==item.referenceSha256)conflicts.push('Audio '+item.audioIndex+' 的上传记录与原提交声音计划或样本摘要不一致。');
+  return [{...item,uploadSha256,matchesPlan:matchesPlan&&uploadSha256===item.referenceSha256}];
+ });
+ if(new Set(uploads.map(item=>item.audioIndex)).size!==uploads.length||new Set(uploads.map(item=>item.referenceSampleId)).size!==uploads.length)conflicts.push('原提交音频上传记录存在重复编号或重复执行样本。');
+ if(uploaded.length>3)conflicts.push('原提交音频上传记录超过三项，需核对原任务。');
+ if(remotePlans.length&&uploads.length!==remotePlans[0].plan.items.length)notes.push('原提交的音频上传记录不完整。');
+ const imageReferences=(Array.isArray(remote?.references)?remote.references:[]).slice(0,9).flatMap((row,index)=>{
+  const assetId=audioId(row?.assetId),storyAssetId=audioId(row?.storyAssetId),sha256=audioSha(row?.sha256);
+  return assetId&&sha256?[{subjectIndex:index+1,assetId,...(storyAssetId?{roleAssetId:storyAssetId}:{}),sha256}]:[];
+ });
+ for(const row of remotePlans)for(const item of row.plan.items)if(item.subjectIndex!==undefined){
+  const image=imageReferences.find(image=>image.subjectIndex===item.subjectIndex);
+  if(!image)notes.push(item.speakerId+' 的原提交图片来源记录不完整。');
+  else if(image.roleAssetId!==item.roleAssetId)conflicts.push(item.speakerId+' 的 Subject 图片与声音角色资产不一致。');
+ }
+ const state=['submitting','accepted','completed','not-submitted'].includes(remote?.submissionState)?remote.submissionState:'',promptId=audioId(run?.remoteId),accepted=remote?.kind==='story-comfy-video-v1'&&['accepted','completed'].includes(state)&&Boolean(promptId);
+ const stateLabel=accepted?(state==='completed'?'服务已返回，待试听':'服务已接受，待试听'):state==='not-submitted'?'未提交':state==='submitting'?'提交结果待确认':['accepted','completed'].includes(state)?'提交凭据不完整，待核对':'未记录视频提交凭据';
+ const graphSha256=asObject(remote?.graph)?audioSha(remote?.graphSha256):'';
+ if(remotePlans.length&&!graphSha256)notes.push('原提交缺少任务图或图摘要记录。');
+ if(!plans.some(row=>row.phase==='compiled'))notes.push('编译时未记录声音计划；后续执行记录不回填编译历史。');
+ return {plans,uploads,imageReferences,submission:{state,stateLabel,accepted,promptId,graphSha256},conflicts:[...new Set(conflicts)],notes:[...new Set(notes)],qualityAccepted:false,qualityLabel:'参考音色待本片试听复核'};
+}
+
 function voicePlanSnapshot(value){
  const plan=asObject(value);if(!plan)return null;
  const model=asObject(plan.model)||{},voice=asObject(plan.voice)||{};
@@ -101,7 +195,7 @@ function voiceExpertSnapshot(value,run){
 }
 
 /** 将服务端审计记录裁成可安全渲染的前端快照。 */
-export function normalizePromptExpertReview(value,{run=null,step=null}={}){
+export function normalizePromptExpertReview(value,{run=null,step=null,assets=[]}={}){
   const input=asObject(value)||{};
   const compilation=asObject(first(input.promptCompilation,run?.parameters?.promptCompilation,run?.output?.promptCompilation))||{};
   const model=asObject(first(input.model,compilation.model))||{};
@@ -122,6 +216,7 @@ export function normalizePromptExpertReview(value,{run=null,step=null}={}){
     route:text(first(input.route,input.contentType,input.contentProfile?.type)),
     model:{name:text(first(model.name,model.model,input.modelName,compilation.model?.name)),protocol:text(first(model.protocol,input.protocol,compilation.model?.protocol)),revision:text(first(model.revision,model.version,compilation.model?.revision))},
     modelEvidence:promptExpertModelEvidence(stage||promptExpertStageKeys[step]||'',run),
+    audioReferenceEvidence:promptExpertAudioEvidence(stage||promptExpertStageKeys[step]||'',input,compilation,run,assets),
     prompt,
     source,
     voicePromptExpert,
@@ -149,7 +244,7 @@ function reviewCandidates(run){
 /** 返回某一步的提示词专家历史，按真实运行记录过滤并保留最新八条。 */
 export function promptExpertHistory(data,draft,step){
   const wanted=stepStageKeys[step]||new Set();
-  return (data?.runs||[]).filter(run=>run?.draftId===draft?.id&&runTypesByStep[step]?.has(run.type)).flatMap(run=>reviewCandidates(run).map(item=>normalizePromptExpertReview(item,{run,step}))).filter(item=>!item.stage||wanted.has(item.stage)).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,8);
+  return (data?.runs||[]).filter(run=>run?.draftId===draft?.id&&runTypesByStep[step]?.has(run.type)).flatMap(run=>reviewCandidates(run).map(item=>normalizePromptExpertReview(item,{run,step,assets:data?.assets||[]}))).filter(item=>!item.stage||wanted.has(item.stage)).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,8);
 }
 
 export function promptExpertStatusLabel(status){return ({proposed:'待复核',ready:'编译完成，待复核','needs-review':'待复核',submitted:'已提交',accepted:'已采用',rejected:'已拒绝',stale:'已失效'}[status]||'待确认');}

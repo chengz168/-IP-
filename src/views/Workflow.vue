@@ -56,6 +56,20 @@ const captionSession=ref(null);
 function showCaptionEditor(){captionSession.value=openCaptionSession(captionSession.value,d.value);subtitleModal.value=true;}
 const tabs=[['extract','提取文案'],['ref-analysis','视频拆解'],['product','商品宣传'],['brain','IP大脑'],['topic','爆款选题'],['marketing','营销文案']];
 const activeStep=computed(()=>d.value.step||0);
+// 故事/商品流程的“进入网感剪辑”必须绑定当前分集的真实合成结果。
+// 不能仅凭视频资产 ID 放行，否则可能把旧版本或未完成的镜头带入后续剪辑。
+const activeStoryEpisode=computed(()=>{
+ const story=d.value.story||{},episodes=Array.isArray(story.episodes)?story.episodes:[];
+ return episodes.find(item=>item.id&&item.id===story.activeEpisodeId)||episodes[0]||null;
+});
+const storyHandoffMode=computed(()=>activeStep.value===3&&['story','product'].includes(d.value.video?.mode));
+const storyHandoffReady=computed(()=>!storyHandoffMode.value||!!activeStoryEpisode.value?.resultId);
+const nextBlockedReason=computed(()=>{
+ if(!storyHandoffMode.value||storyHandoffReady.value)return '';
+ if(!activeStoryEpisode.value)return '请先完成当前集分镜并合成当前集，再进入网感剪辑。';
+ return '请先完成当前集所有镜头并合成当前集，再进入网感剪辑。';
+});
+const nextDisabled=computed(()=>activeStep.value===6||workflowLocked.value||!!busy.value||stepNavigating.value||!!nextBlockedReason.value);
 const nextActionLabel=computed(()=>{
  const target=stepNames[activeStep.value+1];
  if(!target)return '已到最后一步';
@@ -65,7 +79,7 @@ const nextActionLabel=computed(()=>{
  return `下一步：${target}`;
 });
 const nextActionTitle=computed(()=>{
- if(activeStep.value===3&&['story','product'].includes(d.value.video?.mode))return '先检查当前集交接条件，通过后进入网感剪辑。';
+ if(nextBlockedReason.value)return nextBlockedReason.value;
  if(activeStep.value===1)return '确认最终文案后进入声音生成。';
  if(activeStep.value===4)return '进入标题封面后自动生成标题。';
  if(activeStep.value===5&&!d.value.cover.assetId)return '先生成封面，成功后进入一键发布。';
@@ -117,7 +131,7 @@ async function transcribe(){
 }
 async function openSubtitleEditor(){if(busy.value||workflowLocked.value)return;try{await save();}catch(error){notify(error.message,'error');return;}if(!sourceVideo.value){notify('请先选择视频');return;}showCaptionEditor();}
 async function exportPack(){const r=await act('导出发布包',()=>call('exportPackage',{id:d.value.id}));if(r){d.value.publish.recordId=r.id;showDialog('发布包已导出',r.directory+'\n已包含真实视频和发布信息，尚未上传到平台。');}}
-async function next(){if(busy.value||workflowLocked.value||stepNavigating.value)return;if(activeStep.value===1){if(!await confirmCopy({keepCurrentStep:true}))return;if(activeStep.value!==1||['auto','background'].includes(d.value.mode))return;}if(activeStep.value===5&&!d.value.cover.assetId){const generated=await coverEditor.value?.generate();if(!generated)return;}const generateCoverTitle=activeStep.value===4;if(activeStep.value<6&&!await goStep(activeStep.value+1))return;if(generateCoverTitle){await nextTick();await coverEditor.value?.generateTitle();}}
+async function next(){if(nextDisabled.value)return;if(activeStep.value===1){if(!await confirmCopy({keepCurrentStep:true}))return;if(activeStep.value!==1||['auto','background'].includes(d.value.mode))return;}if(activeStep.value===5&&!d.value.cover.assetId){const generated=await coverEditor.value?.generate();if(!generated)return;}const generateCoverTitle=activeStep.value===4;if(activeStep.value<6&&!await goStep(activeStep.value+1))return;if(generateCoverTitle){await nextTick();await coverEditor.value?.generateTitle();}}
 function formatTime(n){return Number(n||0).toFixed(2);}
 </script>
 <template>
@@ -141,7 +155,7 @@ function formatTime(n){return Number(n||0).toFixed(2);}
       <CoverEditor ref="coverEditor" v-else-if="activeStep===5" @choose="(kind,assign,title)=>choose(kind,assign,title)"/>
       <template v-else><PublishPanel @choose="(kind,assign,title)=>choose(kind,assign,title)" @export="exportPack"/><ProductionReview :key="d.id"/></template>
     </section>
-    <WorkflowStatus/><footer class="workflow-footer"><div class="progress-track"><div :style="{width:((activeStep+1)/7*100)+'%'}"></div></div><div class="footer-actions"><button class="previous" :disabled="activeStep===0||stepNavigating" @click="goStep(activeStep-1)">上一步</button><OperationStatus v-if="(busy||activeRecognition)&&!extractionOwnsStatus" inline/><div v-else class="step-status" :class="{ready:isWorkflowStatusReady(status)}"><span></span>{{status}}<small v-if="activeStep<2">{{(d.rewrite||d.sourceText).slice(0,40)}}</small></div><button class="primary next" :disabled="activeStep===6||workflowLocked||!!busy||stepNavigating" :title="nextActionTitle" @click="next">{{nextActionLabel}}</button></div></footer>
+    <WorkflowStatus/><footer class="workflow-footer"><div class="progress-track"><div :style="{width:((activeStep+1)/7*100)+'%'}"></div></div><div class="footer-actions"><button class="previous" :disabled="activeStep===0||stepNavigating" @click="goStep(activeStep-1)">上一步</button><OperationStatus v-if="(busy||activeRecognition)&&!extractionOwnsStatus" inline/><div v-else class="step-status" :class="{ready:isWorkflowStatusReady(status)}"><span></span>{{status}}<small v-if="activeStep<2">{{(d.rewrite||d.sourceText).slice(0,40)}}</small><small v-if="nextBlockedReason" class="next-blocked-reason">{{nextBlockedReason}}</small></div><button class="primary next" :disabled="nextDisabled" :title="nextActionTitle" :aria-label="nextBlockedReason?nextActionLabel+'：'+nextBlockedReason:nextActionLabel" @click="next">{{nextActionLabel}}</button></div></footer>
   </section>
   <AssetPicker v-if="picker" :kind="picker.kind" :title="picker.title" @close="picker=null" @select="selected"/>
   <PipEditor v-if="pipModal" :key="d.id+sourceVideo" :captions="d.edit.captions" :saving="pipSaving" @close="pipModal=false" @confirm="confirmPip"/>
@@ -149,3 +163,9 @@ function formatTime(n){return Number(n||0).toFixed(2);}
   <CaptionEditor v-if="subtitleModal" :session="captionSession" proofread-tools @close="subtitleModal=false" @import="choose('text',importCaption,'导入SRT字幕')"/>
 </div>
 </template>
+<style scoped>
+.step-status{flex-wrap:wrap;align-content:center;white-space:normal;line-height:1.35;min-height:38px;height:auto;text-align:center}
+.step-status>span{flex:0 0 auto}
+.next-blocked-reason{flex-basis:100%;color:#ffc2b8;line-height:1.25;text-align:center}
+.next:disabled{filter:saturate(.55)}
+</style>

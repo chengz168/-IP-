@@ -2,7 +2,9 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {setTimeout:sleep}=require('node:timers/promises');
 const {runProcess}=require('./media.cjs');
 const {validateVideoControls}=require('./story-contract.cjs');
-const {dialoguePrompt,assertDialogueProtocol}=require('./story-dialogue.cjs');
+const {dialoguePrompt,assertDialogueProtocol,nativeShotDialogue}=require('./story-dialogue.cjs');
+const {projectVoiceReference,buildAudioReferencePlan,audioReferenceProjection,audioReferenceHash}=require('./story-audio-reference.cjs');
+const {StoryAudioReferenceRuntime,sourceError}=require('./story-audio-reference-runtime.cjs');
 const {ComfyH3,localBase,graphSignature}=require('./comfy-h3.cjs');
 const node=(class_type,inputs)=>({class_type,inputs});
 const DEFAULT_CHECKPOINT='sd_xl_base_1.0.safetensors';
@@ -45,7 +47,22 @@ function referenceImageFilter(sourceWidth,sourceHeight,width,height,fit='contain
  if(fit==='blur')return `split[background][foreground];[background]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},gblur=sigma=32[blurred];[foreground]scale=${width}:${height}:force_original_aspect_ratio=decrease[fitted];[blurred][fitted]overlay=(W-w)/2:(H-h)/2,setsar=1`;
  return `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
 }
-function validPrompt(input){if(typeof input?.prompt!=='string'||!input.prompt.trim())throw Error('请填写画面或视频提示词');if(input.storyInstructions!==undefined&&(typeof input.storyInstructions!=='string'||input.storyInstructions.length>5000))throw Error('全局补充要求格式无效或过长');if(input.prompt.length>32000||String(input.instruction||'').length>16000)throw Error('生成要求过长，请缩短后重试');canvas(input.aspect);return [input.prompt.trim(),require('./product-prompt.cjs').productMotionTiming(input),input.style?`Visual style: ${input.style}`:'',input.storyInstructions?`Global story requirements: ${input.storyInstructions}`:'',input.instruction?`Additional requirements: ${input.instruction}`:'',dialoguePrompt(input.nativeDialogue)].filter(Boolean).join('\n');}
+// 单镜执行时只消费已解析的镜头要求；没有作用域的旧输入继续回退到全局要求。
+function executionStoryInstructions(input={}){
+ const candidates=[
+  input.executionStoryInstructions,
+  input.videoExecutionScope?.effectiveInstructions,
+  input.shotScope?.effectiveInstructions,
+  input.promptCompilation?.effectiveSource?.storyInstructions
+ ];
+ for(const value of candidates){
+  if(value===undefined)continue;
+  if(typeof value!=='string'||value.length>5000)throw Error('镜头执行补充要求格式无效或过长');
+  return value;
+ }
+ return input.storyInstructions;
+}
+function validPrompt(input){const storyInstructions=executionStoryInstructions(input);if(typeof input?.prompt!=='string'||!input.prompt.trim())throw Error('请填写画面或视频提示词');if(input.storyInstructions!==undefined&&(typeof input.storyInstructions!=='string'||input.storyInstructions.length>5000))throw Error('全局补充要求格式无效或过长');if(input.prompt.length>32000||String(input.instruction||'').length>16000)throw Error('生成要求过长，请缩短后重试');canvas(input.aspect);return [input.prompt.trim(),require('./product-prompt.cjs').productMotionTiming(input),input.style?`Visual style: ${input.style}`:'',storyInstructions?`Global story requirements: ${storyInstructions}`:'',input.instruction?`Additional requirements: ${input.instruction}`:'',dialoguePrompt(input.nativeDialogue,input.audioReferencePlan)].filter(Boolean).join('\n');}
 function validDuration(value){if(!Number.isFinite(value)||value<4||value>15)throw Error('当前非口播H3单镜头支持4至15秒，请调整镜头时长');return value;}
 function videoDuration(input){if(!input?.productIntroduction)return {planned:validDuration(input.duration),generated:input.duration};const duration=input.duration;if(!Number.isFinite(duration)||duration<=0||duration>15)throw Error('产品介绍单镜头须大于0且不超过15秒，请拆分较长镜头');return {planned:duration,generated:Math.max(4,duration)};}
 function imageGraph({prompt,negativePrompt='',checkpoint=DEFAULT_CHECKPOINT,image,aspect='9:16',seed=42,prefix='superip-story',denoise=0.68}){const [width,height]=canvas(aspect);if(!Number.isFinite(denoise)||denoise<0.1||denoise>1)throw Error('SDXL重绘强度需为0.1至1');if(typeof negativePrompt!=='string')throw Error('图片局部负向提示词需为字符串');const graph={
@@ -102,7 +119,8 @@ function videoGraph({input,image,lastImage,model=DEFAULT_H3,seed=42,prefix='supe
  '15':node('CreateVideo',{images:['13',0],audio:['14',0],fps:24,bit_depth:8}),
  '16':node('SaveVideo',{video:['15',0],filename_prefix:prefix,format:'auto','format.codec':'auto'}),'17':node('LoadImage',{image}),...(lastImage?{'18':node('LoadImage',{image:lastImage})}:{})};}
 function referenceVideoPrompt(input,references){
- const description=validPrompt(input),duration=videoDuration(input).generated;
+ const audio=audioReferenceProjection(input.audioReferencePlan),description=validPrompt(input),duration=videoDuration(input).generated;
+ if(audio?.items.some(item=>item.subjectIndex!==undefined&&references[item.subjectIndex-1]?.storyAssetId!==item.roleAssetId))throw Error('声音计划的Subject与实际图片参考顺序不一致');
  // Subject 指向绑定的内容单元而非整张照片；保真只作用于该角色，不推断图片已经过人物检测。
  const roles={
   character:{definition:'designated character appearance',scope:'Preserve only the designated character\'s identity and explicitly assigned appearance, clothing and features; other people in the source image are not part of this character binding.'},
@@ -113,17 +131,20 @@ function referenceVideoPrompt(input,references){
  };
  const roleOf=ref=>roles[ref.kind]||{definition:'designated asset content',scope:'Preserve only the named asset and its explicitly supplied description; unspecified visible content in the source image is not an additional asset binding.'};
  const subjects=references.map((ref,index)=>`<Subject ${index+1}> is the ${roleOf(ref).definition} from <Picture ${index+1}>. Asset identity: ${ref.name||ref.storyAssetId||ref.assetId||index+1}. ${roleOf(ref).scope} ${referenceRequirements(ref)}`),labels=references.map((_,index)=>`<Subject ${index+1}>`).join(', ');
+ if(audio)for(const item of audio.items)subjects.push(`<Audio ${item.audioIndex}> is the voice-timbre reference for ${item.subjectIndex?`<Subject ${item.subjectIndex}> (${item.speakerId})`:`off-screen original character ${JSON.stringify(item.speakerLabel)} (${item.speakerId})`}. Use only its timbre and delivery; do not copy its signal or source words, and do not add a visible person for an off-screen voice.`);
  // 官方 fully_preserved 以已定义角色为界；风格仅作弱参考，不要求复现源图中的全部对象。
- const retention=references.map((ref,index)=>`<Subject ${index+1}> (appears in [Shot 1]): ${ref.kind==='style'?'weak_reference':'fully_preserved'} - ${roleOf(ref).scope} Apply this relationship only to the defined role throughout the requested action. This is the desired fidelity, subject to output review.`).join('\n');
+ const retention=[...references.map((ref,index)=>`<Subject ${index+1}> (appears in [Shot 1]): ${ref.kind==='style'?'weak_reference':'fully_preserved'} - ${roleOf(ref).scope} Apply this relationship only to the defined role throughout the requested action. This is the desired fidelity, subject to output review.`),...(audio?.items||[]).map(item=>`<Audio ${item.audioIndex}>: reference - reference its vocal timbre and delivery only, without copying the original signal or source words. This relationship is subject to listening review.`)].join('\n');
  // 商品旁白由后期配音统一合成；普通剧情遵循显式声音要求，不能统一禁掉对白。
  const soundscape=input.nativeDialogue?'Follow the frozen dialogue policy in detailed_description. Environmental and physical sounds must not replace, alter or add to the frozen speech; translated ambience-only defaults cannot override it.':input.productIntroduction?'Use only the natural physical sounds requested above; no speech or voiceover. The approved narration is added separately during composition.':'Follow the explicit speech, silence and physical sound requirements specified above. Preserve any explicitly required dialogue or voiceover in its original language and at the requested time; do not invent additional spoken content. Explicit silence or sound-only requirements take precedence over the fallback. If neither speech, silence nor specific sound requirements are provided, use only low natural ambience without dialogue or voiceover.';
  // 参考模式沿用官方六段结构；资产标签始终对应实际上传顺序，原始创作要求不擅自改写。
- return `subject_definitions:\n${subjects.join('\n')}\n\nsummary: [reference generation] Generate a new continuous scene lasting ${duration.toFixed(2)} seconds using ${labels}. Reference images are visual assets, not fixed first or last frames.\n\nretention_analysis:\n${retention}\n\ndetailed_description: Follow the requested visual style, environment and lighting. [Shot 1] At the opening, establish ${labels} in the requested composition. Keep their assigned roles and distinct identities throughout the action. Develop the specified action and camera movement continuously, completing the important action within ${duration.toFixed(2)} seconds. Use all assigned references without making a collage. Do not automatically inherit unbound people, photographers, human reflections, application interfaces, overlays or subtitles merely because they appear in a reference image. Include a person or visible text when explicitly bound to the corresponding role or explicitly required by the saved scene requirements; preserve explicitly bound characters. Do not invent dialogue, product capabilities, labels, logos, subtitles or extra accessories. Specific scene and motion requirements:\n${description}\n\noverall_soundscape: ${soundscape}\n\nnon_diegetic_music: N/A`;
+ return `subject_definitions:\n${subjects.join('\n')}\n\nsummary: [reference generation${audio?' + audio reference':''}] Generate a new continuous scene lasting ${duration.toFixed(2)} seconds using ${labels}. Reference images are visual assets, not fixed first or last frames.${audio?' '+audio.items.map(item=>`<Audio ${item.audioIndex}> guides only its assigned speaker\'s voice timbre and delivery.`).join(' '):''}\n\nretention_analysis:\n${retention}\n\ndetailed_description: Follow the requested visual style, environment and lighting. [Shot 1] At the opening, establish ${labels} in the requested composition. Keep their assigned roles and distinct identities throughout the action. Develop the specified action and camera movement continuously, completing the important action within ${duration.toFixed(2)} seconds. Use all assigned references without making a collage. Do not automatically inherit unbound people, photographers, human reflections, application interfaces, overlays or subtitles merely because they appear in a reference image. Include a person or visible text when explicitly bound to the corresponding role or explicitly required by the saved scene requirements; preserve explicitly bound characters. Do not invent dialogue, product capabilities, labels, logos, subtitles or extra accessories. Specific scene and motion requirements:\n${description}\n\noverall_soundscape: ${soundscape}${audio?' Voice-timbre references '+audio.items.map(item=>`<Audio ${item.audioIndex}>`).join(', ')+' apply only to the assigned frozen dialogue; do not import their background sounds, music or source words.':''}\n\nnon_diegetic_music: N/A`;
 }
-function referenceVideoGraph({input,images,references=input.references||[],model=DEFAULT_REFERENCE_H3,seed=42,prefix='superip-story'}){
+function referenceVideoGraph({input,images,audios=[],references=input.references||[],model=DEFAULT_REFERENCE_H3,seed=42,prefix='superip-story'}){
  if(input.lastFrame)throw Error('资产参考模式不支持尾帧，请切换首尾帧模式；未提交任务');
  if(!Array.isArray(images)||images.length<1||images.length>9||images.some(image=>typeof image!=='string'||!image.trim()))throw Error('H3资产参考模式需要1至9张有效参考图片');
  if(references.length!==images.length)throw Error('参考图片与资产绑定数量不一致，未提交任务');
+ const audio=audioReferenceProjection(input.audioReferencePlan);
+ if(!Array.isArray(audios)||audios.length!==(audio?.items.length||0)||audios.some(value=>typeof value!=='string'||!value.trim())||images.length+audios.length>12)throw Error('实际上传声音与冻结计划或混合参考数量不一致，未提交任务');
  if(model!==DEFAULT_REFERENCE_H3)throw Error('资产参考模式仅支持MiniMax H3 REF2VA，不能替换为其他UNET');
  const [width,height]=canvas(input.aspect,true),graph=videoGraph({input:{...input,lastFrame:undefined},image:images[0],seed,prefix});
  graph['1'].inputs.unet_name=model;
@@ -131,7 +152,17 @@ function referenceVideoGraph({input,images,references=input.references||[],model
  graph['6']=node('MiniMaxH3ReferenceToVideo',{clip:['2',0],vae:['3',0],audio_vae:['4',0],prompt:referenceVideoPrompt(input,references),width,height,length:h3FrameLength(input),ref_image_size:'match',...Object.fromEntries(images.map((_,index)=>['ref_images.ref_image_'+index,[String(17+index),0]]))});
  graph['10'].inputs.steps=4;
  for(const [index,image]of images.entries())graph[String(17+index)]=node('LoadImage',{image});
+ for(const [index,file]of audios.entries()){graph[String(26+index)]=node('LoadAudio',{audio:file});graph['6'].inputs['ref_audios.ref_audio_'+index]=[String(26+index),0];}
  return graph;
+}
+function inspectAudioReferenceModels(info){
+ const missingNodes=['LoadAudio'].filter(name=>!info[name]),missingModels=modelNames(info,'VAELoader','vae_name').includes('minimax_h3_audio_vae_fp32.safetensors')?[]:['minimax_h3_audio_vae_fp32.safetensors'],invalidOptions=[];
+ const input=info.MiniMaxH3ReferenceToVideo?.input,ref=input?.optional?.ref_audios||input?.required?.ref_audios,template=ref?.[1]?.template;
+ if(!template||template.prefix!=='ref_audio_'||!(Number(template.max)>=3)||template.input?.required?.ref_audio?.[0]!=='AUDIO')invalidOptions.push('MiniMaxH3ReferenceToVideo.ref_audios');
+ if(!(input?.optional?.audio_vae||input?.required?.audio_vae))invalidOptions.push('MiniMaxH3ReferenceToVideo.audio_vae');
+ if(!(info.LoadAudio?.input?.required?.audio||info.LoadAudio?.input?.optional?.audio))invalidOptions.push('LoadAudio.audio');
+ const supported=!missingNodes.length&&!missingModels.length&&!invalidOptions.length;
+ return {supported,reason:supported?'已检测到角色声音参考所需节点与模型，实际生成和听感尚未验证':'缺少角色声音参考所需节点、模型或有效输入定义',maxReferences:3,minDuration:2,maxDuration:15,maxTotalDuration:15,maxMixedReferences:12,missingNodes,missingModels,invalidOptions,generationVerified:false};
 }
 function inspectReferenceVideoModels(info,config={}){
  const selected=config.storyReferenceVideoModel||DEFAULT_REFERENCE_H3,required=['MiniMaxH3ReferenceToVideo','MiniMaxH3SigmaShift','VAEDecodeAudio','CreateVideo','SaveVideo','UNETLoader','CLIPLoader','VAELoader','LoraLoaderModelOnly','BasicScheduler','BasicGuider','SamplerCustomAdvanced','RandomNoise','KSamplerSelect','VAEDecode','LoadImage'];
@@ -143,17 +174,59 @@ function inspectReferenceVideoModels(info,config={}){
  if(referenceInput?.prefix!=='ref_image_'||!(Number(referenceInput?.max)>=9))invalidOptions.push('MiniMaxH3ReferenceToVideo.ref_images');
  for(const field of ['vae','audio_vae'])if(!info.MiniMaxH3ReferenceToVideo?.input?.optional?.[field])invalidOptions.push('MiniMaxH3ReferenceToVideo.'+field);
  if(!modelNames(info,'MiniMaxH3ReferenceToVideo','ref_image_size').includes('match'))invalidOptions.push('MiniMaxH3ReferenceToVideo.ref_image_size=match');
- return {selected,models:modelNames(info,'UNETLoader','unet_name').filter(name=>name===DEFAULT_REFERENCE_H3),ready:!missingNodes.length&&!missingModels.length&&!invalidOptions.length,missingNodes,missingModels,invalidOptions,referenceMode:'assets',maxReferences:9,supportsLastFrame:false,supportsSeed:true,generationVerified:false};
+ return {selected,models:modelNames(info,'UNETLoader','unet_name').filter(name=>name===DEFAULT_REFERENCE_H3),ready:!missingNodes.length&&!missingModels.length&&!invalidOptions.length,missingNodes,missingModels,invalidOptions,referenceMode:'assets',maxReferences:9,supportsLastFrame:false,supportsSeed:true,generationVerified:false,audio:inspectAudioReferenceModels(info)};
 }
 function absoluteUrl(value){const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('模型服务及产物地址需为不含密码的HTTP或HTTPS地址');return url.toString().replace(/\/$/,'');}
 function modelNames(info,name,field){const specification=info?.[name]?.input?.required?.[field],value=specification?.[0];return Array.isArray(value)?value:Array.isArray(specification?.[1]?.options)?specification[1].options:[];}
 function unknown(error){error.unknown=true;return error;}
+function localResultError(error,evidence){error.localProcessing=true;error.remoteStatus='succeeded';error.unknown=true;delete error.remoteConfirmed;delete error.terminalConfirmed;error.evidence={...(error.evidence||{}),...evidence,remoteStatus:'succeeded'};return error;}
 function submissionFailure(error){if(error.commerceChanged)return error;const status=Number(error.httpStatus||error.message.match(/模型服务返回HTTP (\d{3})/)?.[1]);if(status>=400&&status<500&&status!==408){error.remoteConfirmed=true;return error;}return unknown(error);}
 function compatibleSize(aspect){canvas(aspect);return aspect==='1:1'?'1024x1024':['9:16','3:4'].includes(aspect)?'1024x1536':'1536x1024';}
 
 class StoryGenerator{
- constructor(store,media,providers){this.store=store;this.media=media;this.providers=providers;this.comfy=new ComfyH3(store,media);}
+ constructor(store,media,providers,{audioReferences,comfy}={}){this.store=store;this.media=media;this.providers=providers;this.comfy=comfy||new ComfyH3(store,media);this.audioReferences=audioReferences||new StoryAudioReferenceRuntime({store,media});}
  config(){return this.store.data.settings.provider||{};}
+ audioPlanInput(input){
+  const plan=audioReferenceProjection(input?.audioReferencePlan);
+  if(!plan){if(input?.audioReferenceHash!==undefined)throw sourceError('没有声音计划却携带计划摘要');return undefined;}
+  if(input.productIntroduction||input.narrationMode==='upstream'||input.referenceMode!=='assets'||input.nativeDialogue?.speechPolicy!=='exact-dialogue')throw sourceError('当前输入路线不能消费角色声音计划');
+  if(input.audioReferenceHash!==audioReferenceHash(plan))throw sourceError('冻结声音计划摘要不符');
+  dialoguePrompt(input.nativeDialogue,plan);
+  return plan;
+ }
+ assertAudioBindings(input){
+  const plan=this.audioPlanInput(input);if(!plan)return;
+  this.audioReferences.assertFrozen(plan);
+  if((this.config().storyVideoProtocol||'comfy-h3')!=='comfy-h3')throw sourceError('声音参考协议在准备期间已变化');
+  const draft=this.store.draft(input.draftId),story=draft.story,episode=story?.episodes?.find(row=>row.id===input.episodeId),index=episode?.shots?.findIndex(row=>row.id===input.shotId)??-1,shot=episode?.shots?.[index];
+  if(!story||!shot||story.productIntroduction||story.narrationMode==='upstream'||shot.referenceMode!=='assets')throw sourceError('当前镜头或声音路线已变化');
+  const dialogue=nativeShotDialogue({draft,story,episode,shot,instruction:input.instruction||'',previousShots:episode.shots.slice(0,index)});
+  if(graphSignature(dialogue)!==graphSignature(input.nativeDialogue))throw sourceError('当前原对白或发声策略已变化');
+  if(!Array.isArray(input.references)||shot.assetIds.length!==input.references.length||shot.assetIds.some((id,i)=>id!==input.references[i].storyAssetId||story.assets.find(row=>row.id===id)?.selectedImageId!==input.references[i].assetId))throw sourceError('实际图片参考顺序或角色映射已变化');
+  const active=this.audioReferences.references(story,dialogue);
+  if(active.length!==plan.items.length)throw sourceError('本镜发声角色的声音绑定已变化');
+  for(const item of plan.items){
+   const role=story.assets.find(row=>row.id===item.roleAssetId),voice=this.store.data.voices?.filter(row=>row.id===item.voiceId);
+   const expected=projectVoiceReference({version:1,speakerLabel:item.speakerLabel,voiceId:item.voiceId,sourceSampleId:item.sourceSampleId,sourceSha256:item.sourceSha256,referenceSampleId:item.referenceSampleId,referenceSha256:item.referenceSha256,sourceRange:item.sourceRange,usage:'timbre-reference'});
+   if(role?.kind!=='character'||!role.voiceReference||graphSignature(projectVoiceReference(role.voiceReference))!==graphSignature(expected)||voice?.length!==1||voice[0].sampleId!==item.sourceSampleId)throw sourceError('当前角色、正式声音资源或源样本关联已变化');
+  }
+ }
+ assertAudioCurrent(input,facts){
+  const plan=this.audioPlanInput(input);if(!plan)return;
+  this.assertAudioBindings(input);
+  const draft=this.store.draft(input.draftId),story=draft.story,current=buildAudioReferencePlan({story,nativeDialogue:input.nativeDialogue,references:input.references,protocol:this.config().storyVideoProtocol||'comfy-h3',referenceMode:input.referenceMode,...this.audioReferences.context(plan.items,facts)});
+  if(audioReferenceHash(current)!==input.audioReferenceHash)throw sourceError('真实声音计划与提交前冻结内容不一致');
+ }
+ assertAudioRemote(remote){
+  const plan=this.audioPlanInput(remote.input);if(!plan)return;
+  this.audioReferences.assertFrozen(plan);
+  if(remote.referenceMode!=='assets'||remote.mediaKind!=='video'||remote.graphSha256!==graphSignature(remote.graph)||remote.audioReferenceHash!==audioReferenceHash(plan)||graphSignature(remote.audioReferencePlan)!==graphSignature(plan))throw sourceError('原声音任务图或计划凭据不符');
+  if(!Array.isArray(remote.audioReferences)||remote.audioReferences.length!==plan.items.length||graphSignature(remote.graph?.['6']?.inputs?.audio_vae)!==graphSignature(['4',0])||remote.graph?.['4']?.inputs?.vae_name!=='minimax_h3_audio_vae_fp32.safetensors')throw sourceError('原声音任务缺少实际上传或音频VAE接线');
+  for(const [index,item]of plan.items.entries()){
+   const uploaded=remote.audioReferences[index],fields=Object.fromEntries(Object.keys(item).map(key=>[key,uploaded?.[key]])),id=String(26+index);
+   if(graphSignature(fields)!==graphSignature(item)||uploaded.type!=='input'||uploaded.uploadSha256!==item.referenceSha256||typeof uploaded.name!=='string'||typeof uploaded.subfolder!=='string'||uploaded.uploadedPath!==uploaded.subfolder+'/'+uploaded.name||remote.graph[id]?.class_type!=='LoadAudio'||remote.graph[id]?.inputs?.audio!==uploaded.uploadedPath||graphSignature(remote.graph['6'].inputs['ref_audios.ref_audio_'+index])!==graphSignature([id,0]))throw sourceError('原声音任务的上传映射与LoadAudio图不一致');
+  }
+ }
  assertImagePlanCurrent(plan){
   let current;try{current=createImageGenerationPlan(this.config());}catch{throw Object.assign(Error('图片配置在计划后已变化或无效，请重新计划，未提交生成'),{stopBatch:true,configurationChanged:true});}
   if(graphSignature(current)!==graphSignature(plan))throw Object.assign(Error('图片配置在计划后已变化，请重新计划，未提交生成'),{stopBatch:true,configurationChanged:true});
@@ -189,6 +262,7 @@ class StoryGenerator{
  async probe(file,ctx={}){ctx.signal?.throwIfAborted();const data=JSON.parse(await runProcess(this.media.binaries().ffprobe,['-v','error','-show_streams','-show_format','-of','json',file],{signal:ctx.signal}));if(!data.streams?.length)throw Error('模型返回的文件没有有效媒体流');return data;}
  async verify(file,kind,input,ctx={}){const data=await this.probe(file,ctx),stream=data.streams.find(row=>row.codec_type==='video');if(!stream||!Number.isInteger(stream.width)||!Number.isInteger(stream.height)||stream.width<16||stream.height<16||stream.width*stream.height>33554432)throw Error('模型返回的画面尺寸无效或过大');const [w,h]=canvas(input.aspect,kind==='video');if(Math.abs(stream.width/stream.height-w/h)>.04)throw Error('模型返回的画幅与当前镜头不一致');if(kind==='video'){const duration=Number(data.format?.duration);if(!Number.isFinite(duration)||duration<=0||Number(stream.nb_frames)<=1||Math.abs(duration-input.duration)>.15)throw Error('模型视频时长或帧数与镜头计划不符');await runProcess(this.media.binaries().ffmpeg,['-v','error','-xerror','-i',file,'-map','0:v:0','-map','0:a?','-f','null','-'],{signal:ctx.signal});return {duration,width:stream.width,height:stream.height,frameRate:stream.avg_frame_rate,hasAudio:data.streams.some(row=>row.codec_type==='audio')};}await runProcess(this.media.binaries().ffmpeg,['-v','error','-xerror','-i',file,'-frames:v','1','-f','null','-'],{signal:ctx.signal});return {width:stream.width,height:stream.height};}
  assertRegisteredSources(input,details){
+  if(input.audioReferencePlan)this.audioReferences.assertFrozen(input.audioReferencePlan);
   // 媒体ID不代表文件内容不变；生成和解码校验之间都要核对实际参考及旁白字节。
   if(Array.isArray(details.references))for(const reference of details.references){
    if(!reference.assetId||!reference.sha256||hash(this.store.asset(reference.assetId).path)!==reference.sha256)throw Error((input.productIntroduction?'商品参考图片':'参考图片')+'在生成期间已变化，未登记结果');
@@ -196,7 +270,7 @@ class StoryGenerator{
   if(details.narrationAssetId&&(!details.narrationSha256||hash(this.store.asset(details.narrationAssetId).path)!==details.narrationSha256))throw Error('合成期间旁白音频已变化，未登记结果');
   if(Array.isArray(details.shots))for(const shot of details.shots)if(!shot.assetId||!shot.sha256||hash(this.store.asset(shot.assetId).path)!==shot.sha256)throw Error('合成期间镜头视频已变化，未登记结果');
  }
- async register(file,kind,input,details,ctx={}){this.assertRegisteredSources(input,details);const verified=await this.verify(file,kind,input,ctx);ctx.signal?.throwIfAborted();this.assertRegisteredSources(input,details);let asset;try{asset=this.store.addAsset(file,{origin:'story-'+kind,...verified,storyGeneration:{...details,...this.commerceEvidence(input),...(input.promptExpertReview?{promptExpertReview:input.promptExpertReview}:{}),...(input.promptCompilation?{promptCompilation:input.promptCompilation}:{}),...(input.creativePreset?{creativePreset:input.creativePreset}:{}),...(input.promptCompilerVersion!==undefined?{promptCompilerVersion:input.promptCompilerVersion}:{}),...(input.storyInstructions!==undefined?{storyInstructions:input.storyInstructions}:{}),...(input.nativeDialogue?{nativeDialogue:input.nativeDialogue}:{}),inputHash:input.inputHash,revision:input.revision,prompt:input.prompt,instruction:input.instruction||'',target:input.target||{episodeId:input.episodeId,shotId:input.shotId},qualityAccepted:false,outputSha256:hash(file)}},{persist:false});this.store.save();return asset;}catch(error){
+ async register(file,kind,input,details,ctx={}){this.assertRegisteredSources(input,details);const verified=await this.verify(file,kind,input,ctx);ctx.signal?.throwIfAborted();this.assertRegisteredSources(input,details);let asset;try{asset=this.store.addAsset(file,{origin:'story-'+kind,...verified,storyGeneration:{...details,...this.commerceEvidence(input),...(input.audioReferencePlan?{audioReferencePlan:audioReferenceProjection(input.audioReferencePlan),audioReferenceHash:audioReferenceHash(input.audioReferencePlan),audioReferenceCompilerVersion:input.audioReferencePlan.audioReferenceCompilerVersion,voiceIdentity:'reference-timbre-unverified'}:{}),...(input.promptExpertReview?{promptExpertReview:input.promptExpertReview}:{}),...(input.promptCompilation?{promptCompilation:input.promptCompilation}:{}),...(input.creativePreset?{creativePreset:input.creativePreset}:{}),...(input.promptCompilerVersion!==undefined?{promptCompilerVersion:input.promptCompilerVersion}:{}),...(input.storyInstructions!==undefined?{storyInstructions:input.storyInstructions}:{}),...(input.nativeDialogue?{nativeDialogue:input.nativeDialogue}:{}),inputHash:input.inputHash,revision:input.revision,prompt:input.prompt,instruction:input.instruction||'',target:input.target||{episodeId:input.episodeId,shotId:input.shotId},qualityAccepted:false,outputSha256:hash(file)}},{persist:false});this.assertRegisteredSources(input,details);this.store.save();return asset;}catch(error){
   // 登记或保存素材失败后停止批量，避免在无法保存结果时继续调用模型。
   error.stopBatch=true;if(asset){this.store.data.assets=this.store.data.assets.filter(row=>row.id!==asset.id);fs.rmSync(asset.path,{force:true});}throw error;}}
  async preparePrimary(ref,directory,aspect,ctx={},fit='contain'){
@@ -291,6 +365,7 @@ class StoryGenerator{
  async fitImageAndRegister(file,input,details,directory,ctx){const [width,height]=canvas(input.aspect),output=path.join(directory,'validated.png');await this.probe(file,ctx);await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',file,'-vf',`scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,'-frames:v','1','-update','1',output],{signal:ctx.signal});return this.register(output,'image',input,{...details,...(input.generationPlan?{generationPlan:input.generationPlan}:{}),fitPolicy:'aspect-fit-black-pad'},ctx);}
  async video(input,ctx={}){this.assertCommerceInput(input);
   input={...input,promptCompilerVersion:PROMPT_COMPILER_VERSION};
+  const audio=this.audioPlanInput(input);if(audio&&(this.config().storyVideoProtocol||'comfy-h3')!=='comfy-h3')throw sourceError('所选协议不能消费角色声音计划');
   assertDialogueProtocol(input.nativeDialogue,this.config().storyVideoProtocol||'comfy-h3');
   validPrompt(input);videoDuration(input);validateVideoControls({videoSeed:input.seed});
   if((this.config().storyVideoProtocol||'comfy-h3')==='comfy-wan22')return this.wanVideo(input,ctx);
@@ -330,16 +405,28 @@ class StoryGenerator{
   ctx.signal?.throwIfAborted();
   const base=localBase(config.storyVideoBaseUrl||'http://127.0.0.1:8188'),info=await this.comfy.json(base,'/object_info',{},ctx),checked=inspectReferenceVideoModels(info,config);this.assertCommerceInput(input);
   if(!checked.ready)throw Object.assign(Error('H3资产参考工作流不可用（'+base+'）：'+[...checked.missingNodes,...checked.missingModels,...checked.invalidOptions].join('、')),{stopBatch:true,environmentFailure:true});
-  const tag=crypto.randomUUID(),uploaded=[];
+  const audio=this.audioPlanInput(input),audioGuard=()=>this.assertAudioBindings(input);
+  if(audio&&!checked.audio.supported)throw Object.assign(Error('H3角色声音参考不可用：'+[...checked.audio.missingNodes,...checked.audio.missingModels,...checked.audio.invalidOptions].join('、')),{stopBatch:true,environmentFailure:true});
+  // 声音事实必须来自原冻结文件的真实探测与完整解码；异步阶段同时复核当前角色关联。
+  const audioFacts=audio?await this.audioReferences.verifyFrozen(audio,{...ctx,guard:audioGuard}):undefined;
+  if(audio)this.assertAudioCurrent(input,audioFacts);
+  const tag=crypto.randomUUID(),uploaded=[],uploadedAudios=[],audioReferences=[];
   for(const ref of refs){
-   ctx.signal?.throwIfAborted();const data=await this.probe(ref.path,ctx),stream=data.streams.find(row=>row.codec_type==='video');this.assertCommerceInput(input);
+   ctx.signal?.throwIfAborted();audioGuard();const data=await this.probe(ref.path,ctx),stream=data.streams.find(row=>row.codec_type==='video');this.assertCommerceInput(input);audioGuard();
    if(!stream||!Number.isInteger(stream.width)||!Number.isInteger(stream.height)||stream.width<16||stream.height<16||stream.width*stream.height>33554432)throw Error('参考图片尺寸无效或过大，未提交任务');
    if(hash(ref.path)!==ref.sha256)throw Error('参考图片在检查期间已变化，未提交任务');
-   const result=await this.comfy.upload(base,ref.path,'superip-story/'+tag,ctx);this.assertCommerceInput(input);uploaded.push(result.subfolder+'/'+result.name);
+   const result=await this.comfy.upload(base,ref.path,'superip-story/'+tag,ctx);this.assertCommerceInput(input);audioGuard();uploaded.push(result.subfolder+'/'+result.name);
+  }
+  for(const item of audio?.items||[]){
+   ctx.signal?.throwIfAborted();audioGuard();const material=this.audioReferences.material(item.referenceSampleId);
+   const result=await this.comfy.upload(base,material.path,'superip-story/'+tag,ctx);this.assertCommerceInput(input);audioGuard();
+   if(result.sha256!==item.referenceSha256||result.type!=='input')throw sourceError('实际声音上传回执与冻结执行样本SHA不符');
+   const uploadedPath=result.subfolder+'/'+result.name;uploadedAudios.push(uploadedPath);audioReferences.push({...item,name:result.name,subfolder:result.subfolder,type:result.type,uploadedPath,uploadSha256:result.sha256});
   }
   for(const ref of refs)if(hash(ref.path)!==ref.sha256)throw Error('参考图片在上传期间已变化，未提交任务');
-  ctx.signal?.throwIfAborted();const model=checked.selected,graph=referenceVideoGraph({input,images:uploaded,references:refs,model,seed:input.seed??crypto.randomInt(0,4294967296),prefix:'superip-story/'+tag});
-  return this.executeComfy({kind:'story-comfy-video-v1',baseUrl:base,clientId:tag,graph,graphSha256:graphSignature(graph),input,model,referenceMode:'assets',references:refs.map(({path,...ref})=>ref),usedReferenceAssetIds:refs.map(ref=>ref.assetId),usedStoryAssetIds:refs.map(ref=>ref.storyAssetId).filter(Boolean),unusedVisualReferenceAssetIds:[],referenceLimitation:'多图资产参与H3参考生成；不固定首尾帧，仍需人工检查主体及商品一致性',outputNode:'16',mediaKind:'video',submissionState:'submitting'},ctx);
+  if(audio)this.assertAudioCurrent(input,audioFacts);
+  ctx.signal?.throwIfAborted();const model=checked.selected,graph=referenceVideoGraph({input,images:uploaded,audios:uploadedAudios,references:refs,model,seed:input.seed??crypto.randomInt(0,4294967296),prefix:'superip-story/'+tag});
+  return this.executeComfy({kind:'story-comfy-video-v1',baseUrl:base,clientId:tag,graph,graphSha256:graphSignature(graph),input,model,referenceMode:'assets',references:refs.map(({path,...ref})=>ref),...(audio?{audioReferencePlan:audio,audioReferenceHash:audioReferenceHash(audio),audioReferences}:{}),usedReferenceAssetIds:refs.map(ref=>ref.assetId),usedStoryAssetIds:refs.map(ref=>ref.storyAssetId).filter(Boolean),unusedVisualReferenceAssetIds:[],referenceLimitation:'多图资产参与H3参考生成；不固定首尾帧，仍需人工检查主体及商品一致性'+(audio?'；角色音色仅作参考，实际听感尚未验收':''),outputNode:'16',mediaKind:'video',submissionState:'submitting'},ctx);
  }
  async wanVideo(input,ctx={}){
   const {WAN_DEFAULTS,validateWanInput,wanCanvas,wanFrameLength,wanGraph,inspectWanModels}=require('./story-wan.cjs');
@@ -363,13 +450,133 @@ class StoryGenerator{
    return await this.executeComfy({kind:'story-comfy-video-v1',engine:'wan22-ti2v-5b',videoProtocol:'comfy-wan22',baseUrl:base,clientId:tag,graph,graphSha256:graphSignature(graph),input,model:weights.model,architecture:weights.architecture,weights,recipeVersion:1,frameLength:wanFrameLength(input),nativeSize:size,referenceMode:'first-frame',references:[reference],usedReferenceAssetIds:[asset.id],usedStoryAssetIds:[],unusedVisualReferenceAssetIds:[],referenceLimitation:'Wan单首帧静音图生视频；不支持尾帧或多资产参考，商品结构与动态效果须人工验收',outputNode:'16',mediaKind:'video',submissionState:'submitting'},ctx);
   }finally{fs.rmSync(directory,{recursive:true,force:true});}
  }
- async executeComfy(remote,ctx={},existingId=''){const {baseUrl:base,graph,clientId}=remote;let promptId=existingId,observer;ctx.signal?.throwIfAborted();try{observer=await this.comfy.observe(remote,ctx);if(!promptId){ctx.signal?.throwIfAborted();this.assertCommerceInput(remote.input);if(remote.referenceMode==='assets'||remote.engine==='wan22-ti2v-5b')this.assertRegisteredSources(remote.input,{references:remote.references});if(remote.kind==='story-comfy-image-v1'&&remote.input?.generationPlan){const plan=this.assertImagePlanCurrent(remote.input.generationPlan),actualModel=plan.architecture==='sdxl'?graph['1']?.inputs?.ckpt_name:graph['1']?.inputs?.unet_name;if(plan.protocol!=='comfy'||base!==plan.baseUrl||remote.model!==actualModel||remote.architecture!==plan.architecture||remote.graphSha256!==graphSignature(graph)||plan.architecture==='z-image-turbo'&&(graph['2']?.inputs?.clip_name!==plan.weights.clip||graph['3']?.inputs?.vae_name!==plan.weights.vae))throw Object.assign(Error('实际图片提交图或路由与冻结计划不一致，未提交生成'),{stopBatch:true});remote={...remote,modelExecution:imageModelExecution(remote.input,plan,actualModel,remote.graphSha256,{clientId})};}ctx.remote?.('',remote);this.assertCommerceInput(remote.input);promptId=await this.comfy.submit(base,graph,clientId,ctx);}remote={...remote,submissionState:'accepted',statusUrl:base+'/history/'+promptId,...(remote.kind==='story-comfy-image-v1'&&remote.modelExecution?{modelExecution:{...remote.modelExecution,phase:'accepted',promptId}}:{})};ctx.remote?.(promptId,remote);observer.bind(promptId);return await this.waitComfy(promptId,remote,ctx,observer);}catch(error){if(ctx.signal?.aborted&&promptId){try{await this.comfy.json(base,'/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({delete:[promptId]})});await this.comfy.json(base,'/interrupt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt_id:promptId})});}catch{}error.unknown=true;}else if(promptId&&!error.remoteConfirmed)error.unknown=true;throw error;}finally{observer?.close();}}
- async waitComfy(promptId,remote,ctx,observer){const deadline=Date.now()+45*60*1000;while(Date.now()<deadline){ctx.signal?.throwIfAborted();observer?.check();const history=await this.comfy.json(remote.baseUrl,'/history/'+encodeURIComponent(promptId),{},ctx),item=history[promptId];if(item?.status?.status_str==='error'){const error=Error('本地模型已确认生成失败：'+JSON.stringify(item.status.messages||[]).slice(-1500));error.remoteConfirmed=true;throw error;}if(item?.status?.status_str==='success'){const result=item.outputs?.[remote.outputNode];const candidates=[...(result?.images||[]),...(result?.videos||[])],file=candidates.find(row=>row.type==='output'&&(remote.mediaKind==='image'?/\.(png|jpe?g|webp)$/i.test(row.filename):/\.(mp4|webm|mov)$/i.test(row.filename)));if(!file)throw unknown(Error('本地模型完成但没有对应媒体输出，保留原任务供查询'));observer?.collecting();return this.collectComfy(file,promptId,remote,ctx);}await sleep(1000,undefined,{signal:ctx.signal});}throw unknown(Error('本地模型仍未返回最终结果，请查询原任务，不能重新提交'));}
- async collectComfy(result,promptId,remote,ctx={}){let localProcessing=false;const directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-result-'));try{const extension=remote.mediaKind==='image'?'.png':'.mp4',file=path.join(directory,'original'+extension),query=new URLSearchParams({filename:result.filename,subfolder:result.subfolder||'',type:result.type}),response=await this.comfy.request(remote.baseUrl,'/view?'+query,{},ctx);if(!response.ok)throw Error('模型产物下载失败：HTTP '+response.status);fs.writeFileSync(file,Buffer.from(await response.arrayBuffer()));localProcessing=true;const details={...(remote.mediaKind==='image'&&remote.modelExecution?{modelExecution:remote.modelExecution}:{}),protocol:remote.mediaKind==='image'?'comfy':remote.videoProtocol||'comfy-h3',...(remote.engine?{engine:remote.engine,recipeVersion:remote.recipeVersion,frameLength:remote.frameLength,nativeSize:remote.nativeSize,silentVideo:true}:{} ),model:remote.model,architecture:remote.architecture,weights:remote.weights,promptId,clientId:remote.clientId,graphSha256:remote.graphSha256,seed:remote.graph?.['8']?.inputs?.noise_seed??remote.graph?.['5']?.inputs?.seed??remote.graph?.['9']?.inputs?.seed,referenceMode:remote.referenceMode,references:remote.references,usedReferenceAssetIds:remote.usedReferenceAssetIds||[],usedStoryAssetIds:remote.usedStoryAssetIds||[],unusedVisualReferenceAssetIds:remote.unusedVisualReferenceAssetIds||[],referenceLimitation:remote.referenceLimitation||'',sourceOutputSha256:hash(file),...(remote.mediaKind==='image'&&remote.referenceSettings?{imageReferenceSettings:remote.referenceSettings}:{}),...((remote.mediaKind==='image'&&remote.imagePromptCompilation)||remote.input.imagePromptCompilation?{imagePromptCompilation:remote.mediaKind==='image'&&remote.imagePromptCompilation||remote.input.imagePromptCompilation}:{}),...(remote.input.promptCompilation?{promptCompilation:remote.input.promptCompilation}:{}),...(remote.input.promptExpertReview?{promptExpertReview:remote.input.promptExpertReview}:{}),...(remote.imageEditing?{imageEditing:remote.imageEditing}:{}),...(remote.input.productIntroduction?{productIntroduction:remote.input.productIntroduction,generationDuration:videoDuration(remote.input).generated,plannedDuration:remote.input.duration}:{})};if(remote.mediaKind==='image')return await this.fitImageAndRegister(file,remote.input,details,directory,ctx);const data=await this.probe(file,ctx),stream=data.streams.find(row=>row.codec_type==='video');if(!stream||Number(data.format?.duration)+.06<remote.input.duration)throw Error('模型视频不足计划时长，未补静帧或循环冒充');const output=path.join(directory,'planned.mp4'),wan=remote.engine==='wan22-ti2v-5b',size=remote.nativeSize;if(wan&&(!size||![size.outputWidth,size.outputHeight].every(Number.isSafeInteger)))throw Error('Wan原任务缺少冻结的输出尺寸，未登记视频');await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',file,'-map','0:v:0','-map','0:a?','-t',String(remote.input.duration),'-vf',remote.referenceMode==='first-last-frame'?`setpts=${remote.input.duration}/${Number(data.format.duration)}*(PTS-STARTPTS),fps=24,setsar=1`:wan?`scale=${size.outputWidth}:${size.outputHeight}:force_original_aspect_ratio=decrease,pad=${size.outputWidth}:${size.outputHeight}:(ow-iw)/2:(oh-ih)/2,fps=24,setsar=1`:'fps=24,setsar=1',...(remote.referenceMode==='first-last-frame'&&data.streams.some(row=>row.codec_type==='audio')?['-af',`atempo=${Number(data.format.duration)/remote.input.duration}`]:[]),'-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output],{signal:ctx.signal});return await this.register(output,'video',remote.input,{...details,frameGridPolicy:wan?'Wan-4k+1-generated-surplus-trimmed-to-planned-duration':remote.referenceMode==='first-last-frame'?'H3-full-keyframe-timeline-retimed-to-planned-duration':'H3-17k+5-generated-surplus-trimmed-to-planned-duration',sourceDuration:Number(data.format.duration)},ctx);}catch(error){if(localProcessing){error.remoteConfirmed=true;error.localProcessing=true;delete error.unknown;}throw error;}finally{fs.rmSync(directory,{recursive:true,force:true});}}
+ async executeComfy(remote,ctx={},existingId=''){
+  const {baseUrl:base,graph,clientId}=remote;let promptId=existingId,observer,submissionStarted=false;
+  ctx.signal?.throwIfAborted();
+  try{
+   // 恢复沿用原图和冻结来源，不要求当前角色仍绑定旧声音。
+   this.assertAudioRemote(remote);
+   if(!promptId)this.assertAudioBindings(remote.input);
+   observer=await this.comfy.observe(remote,ctx);
+   if(!promptId){
+    ctx.signal?.throwIfAborted();this.assertCommerceInput(remote.input);
+    if(remote.referenceMode==='assets'||remote.engine==='wan22-ti2v-5b')this.assertRegisteredSources(remote.input,{references:remote.references});
+    this.assertAudioBindings(remote.input);
+    if(remote.kind==='story-comfy-image-v1'&&remote.input?.generationPlan){
+     const plan=this.assertImagePlanCurrent(remote.input.generationPlan),actualModel=plan.architecture==='sdxl'?graph['1']?.inputs?.ckpt_name:graph['1']?.inputs?.unet_name;
+     if(plan.protocol!=='comfy'||base!==plan.baseUrl||remote.model!==actualModel||remote.architecture!==plan.architecture||remote.graphSha256!==graphSignature(graph)||plan.architecture==='z-image-turbo'&&(graph['2']?.inputs?.clip_name!==plan.weights.clip||graph['3']?.inputs?.vae_name!==plan.weights.vae))throw Object.assign(Error('实际图片提交图或路由与冻结计划不一致，未提交生成'),{stopBatch:true});
+     remote={...remote,modelExecution:imageModelExecution(remote.input,plan,actualModel,remote.graphSha256,{clientId})};
+    }
+    ctx.remote?.('',remote);this.assertCommerceInput(remote.input);this.assertAudioRemote(remote);this.assertAudioBindings(remote.input);
+    submissionStarted=true;promptId=await this.comfy.submit(base,graph,clientId,ctx);
+   }
+   remote={...remote,submissionState:'accepted',statusUrl:base+'/history/'+promptId,...(remote.kind==='story-comfy-image-v1'&&remote.modelExecution?{modelExecution:{...remote.modelExecution,phase:'accepted',promptId}}:{})};
+   ctx.remote?.(promptId,remote);observer.bind(promptId);return await this.waitComfy(promptId,remote,ctx,observer);
+  }catch(error){
+   if(!promptId&&!submissionStarted){error.submissionNotStarted=true;}
+   if(ctx.signal?.aborted&&promptId&&!error.localProcessing){
+    try{await this.comfy.json(base,'/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({delete:[promptId]})});await this.comfy.json(base,'/interrupt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt_id:promptId})});}catch{}
+    error.unknown=true;
+   }else if(promptId&&!error.remoteConfirmed)error.unknown=true;
+   throw error;
+  }finally{observer?.close();}
+ }
+ async waitComfy(promptId,remote,ctx,observer){
+  const deadline=Date.now()+45*60*1000;
+  while(Date.now()<deadline){
+   ctx.signal?.throwIfAborted();observer?.check();
+   const history=await this.comfy.json(remote.baseUrl,'/history/'+encodeURIComponent(promptId),{},ctx),item=history[promptId];
+   if(['error','cancelled'].includes(item?.status?.status_str)){
+    const cancelled=item.status.status_str==='cancelled'||(item.status.messages||[]).some(row=>row?.[0]==='execution_interrupted');
+    throw Object.assign(Error('本地模型已确认生成'+(cancelled?'取消':'失败')+'：'+JSON.stringify(item.status.messages||[]).slice(-1500)),{remoteConfirmed:true,remoteStatus:cancelled?'cancelled':'failed',evidence:{promptId,graphSha256:remote.graphSha256,remoteStatus:cancelled?'cancelled':'failed',historyStatus:structuredClone(item.status)}});
+   }
+   if(item?.status?.status_str==='success'){
+    const completed={...remote,submissionState:'completed',remoteStatus:'succeeded'};
+    try{ctx.remote?.(promptId,completed);}catch(error){throw localResultError(error,{promptId,graphSha256:remote.graphSha256,stage:'completed-state-record'});}
+    const result=item.outputs?.[remote.outputNode],candidates=[...(result?.images||[]),...(result?.videos||[])],file=candidates.find(row=>row.type==='output'&&(remote.mediaKind==='image'?/\.(png|jpe?g|webp)$/i.test(row.filename):/\.(mp4|webm|mov)$/i.test(row.filename)));
+    if(!file)throw Object.assign(Error('本地模型完成但没有对应媒体输出，保留原任务供查询'),{unknown:true,localProcessing:true,remoteStatus:'succeeded',evidence:{promptId,graphSha256:remote.graphSha256,remoteStatus:'succeeded',stage:'output-selection'}});
+    try{observer?.collecting();}catch(error){throw localResultError(error,{promptId,graphSha256:remote.graphSha256,stage:'collection-activity-record'});}return this.collectComfy(file,promptId,completed,ctx);
+   }
+   await sleep(1000,undefined,{signal:ctx.signal});
+  }
+  throw unknown(Error('本地模型仍未返回最终结果，请查询原任务，不能重新提交'));
+ }
+ async collectComfy(result,promptId,remote,ctx={}){
+  let directory;
+  try{
+   // 进入此方法意味着原history已成功；下载、来源、解码与登记错误都属于本地收片边界。
+   this.assertAudioRemote(remote);
+   if(remote.input.audioReferencePlan)await this.audioReferences.verifyFrozen(remote.input.audioReferencePlan,ctx);
+   directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-result-'));
+   const extension=remote.mediaKind==='image'?'.png':'.mp4',file=path.join(directory,'original'+extension),query=new URLSearchParams({filename:result.filename,subfolder:result.subfolder||'',type:result.type}),response=await this.comfy.request(remote.baseUrl,'/view?'+query,{},ctx);
+   if(!response.ok)throw Error('模型产物下载失败：HTTP '+response.status);
+   fs.writeFileSync(file,Buffer.from(await response.arrayBuffer()));
+   const details={
+    ...(remote.mediaKind==='image'&&remote.modelExecution?{modelExecution:remote.modelExecution}:{}),
+    protocol:remote.mediaKind==='image'?'comfy':remote.videoProtocol||'comfy-h3',
+    ...(remote.engine?{engine:remote.engine,recipeVersion:remote.recipeVersion,frameLength:remote.frameLength,nativeSize:remote.nativeSize,silentVideo:true}:{}),
+    model:remote.model,architecture:remote.architecture,weights:remote.weights,promptId,clientId:remote.clientId,graphSha256:remote.graphSha256,
+    seed:remote.graph?.['8']?.inputs?.noise_seed??remote.graph?.['5']?.inputs?.seed??remote.graph?.['9']?.inputs?.seed,
+    referenceMode:remote.referenceMode,references:remote.references,
+    ...(remote.input.audioReferencePlan?{audioReferencePlan:audioReferenceProjection(remote.input.audioReferencePlan),audioReferenceHash:remote.input.audioReferenceHash,audioReferences:structuredClone(remote.audioReferences)}:{}),
+    usedReferenceAssetIds:remote.usedReferenceAssetIds||[],usedStoryAssetIds:remote.usedStoryAssetIds||[],unusedVisualReferenceAssetIds:remote.unusedVisualReferenceAssetIds||[],
+    referenceLimitation:remote.referenceLimitation||'',sourceOutputSha256:hash(file),
+    ...(remote.mediaKind==='image'&&remote.referenceSettings?{imageReferenceSettings:remote.referenceSettings}:{}),
+    ...((remote.mediaKind==='image'&&remote.imagePromptCompilation)||remote.input.imagePromptCompilation?{imagePromptCompilation:remote.mediaKind==='image'&&remote.imagePromptCompilation||remote.input.imagePromptCompilation}:{}),
+    ...(remote.input.promptCompilation?{promptCompilation:remote.input.promptCompilation}:{}),
+    ...(remote.input.promptExpertReview?{promptExpertReview:remote.input.promptExpertReview}:{}),
+    ...(remote.imageEditing?{imageEditing:remote.imageEditing}:{}),
+    ...(remote.input.productIntroduction?{productIntroduction:remote.input.productIntroduction,generationDuration:videoDuration(remote.input).generated,plannedDuration:remote.input.duration}:{})
+   };
+   if(remote.mediaKind==='image')return await this.fitImageAndRegister(file,remote.input,details,directory,ctx);
+   const data=await this.probe(file,ctx),stream=data.streams.find(row=>row.codec_type==='video');
+   if(!stream||Number(data.format?.duration)+.06<remote.input.duration)throw Error('模型视频不足计划时长，未补静帧或循环冒充');
+   const output=path.join(directory,'planned.mp4'),wan=remote.engine==='wan22-ti2v-5b',size=remote.nativeSize;
+   if(wan&&(!size||![size.outputWidth,size.outputHeight].every(Number.isSafeInteger)))throw Error('Wan原任务缺少冻结的输出尺寸，未登记视频');
+   const filter=remote.referenceMode==='first-last-frame'?'setpts='+remote.input.duration+'/'+Number(data.format.duration)+'*(PTS-STARTPTS),fps=24,setsar=1':wan?'scale='+size.outputWidth+':'+size.outputHeight+':force_original_aspect_ratio=decrease,pad='+size.outputWidth+':'+size.outputHeight+':(ow-iw)/2:(oh-ih)/2,fps=24,setsar=1':'fps=24,setsar=1';
+   await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',file,'-map','0:v:0','-map','0:a?','-t',String(remote.input.duration),'-vf',filter,...(remote.referenceMode==='first-last-frame'&&data.streams.some(row=>row.codec_type==='audio')?['-af','atempo='+Number(data.format.duration)/remote.input.duration]:[]),'-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output],{signal:ctx.signal});
+   return await this.register(output,'video',remote.input,{...details,frameGridPolicy:wan?'Wan-4k+1-generated-surplus-trimmed-to-planned-duration':remote.referenceMode==='first-last-frame'?'H3-full-keyframe-timeline-retimed-to-planned-duration':'H3-17k+5-generated-surplus-trimmed-to-planned-duration',sourceDuration:Number(data.format.duration)},ctx);
+  }catch(error){
+   throw localResultError(error,{promptId,clientId:remote.clientId,graphSha256:remote.graphSha256,stage:'local-result-processing'});
+  }finally{if(directory)fs.rmSync(directory,{recursive:true,force:true});}
+ }
  async download(url,file,base,ctx={},capability='image'){const target=absoluteUrl(url),headers=new URL(target).origin===new URL(base).origin?await this.providers.headers(capability):{};const response=await this.providers.request(target,{headers},ctx);fs.writeFileSync(file,Buffer.from(await response.arrayBuffer()));}
  async cloudVideo(input,image,ctx={}){const config=this.config(),base=absoluteUrl(config.storyVideoBaseUrl||''),clientId=crypto.randomUUID(),remote={kind:'story-video-bridge-v1',baseUrl:base,clientId,input,model:config.storyVideoModel||'',referenceMode:'first-frame',references:[{assetId:image.id,sha256:hash(image.path)}],submissionState:'submitting'};ctx.remote?.('',remote);const form=new FormData();form.set('model',remote.model);form.set('clientId',clientId);form.set('prompt',validPrompt(input));form.set('duration',String(videoDuration(input).generated));form.set('aspect',input.aspect||'9:16');form.set('image',new Blob([fs.readFileSync(image.path)]),image.name||path.basename(image.path));let result;try{const headers=await this.providers.headers('video');this.assertCommerceInput(input);result=await (await this.providers.request(base,{method:'POST',headers,body:form},ctx)).json();}catch(error){throw submissionFailure(error);}const id=result.jobId||'',next={...remote,statusUrl:result.statusUrl||'',submissionState:'accepted'};ctx.remote?.(id||clientId,next);return this.waitBridge(result,id,next,ctx);}
- async waitBridge(initial,id,remote,ctx={}){let result=initial,localProcessing=false;const deadline=Date.now()+45*60*1000;try{while(['queued','running'].includes(result.status)){if(!id||!remote.statusUrl)throw Error('视频桥未返回任务ID或查询地址，请保留提交凭据');if(Date.now()>deadline)throw Error('视频桥尚未完成，请查询原任务');await sleep(1500,undefined,{signal:ctx.signal});const headers=new URL(absoluteUrl(remote.statusUrl)).origin===new URL(remote.baseUrl).origin?await this.providers.headers('video'):{};result=await (await this.providers.request(remote.statusUrl,{headers},ctx)).json();if(result.jobId!==undefined&&result.jobId!==id)throw Error('视频桥返回的任务ID与原提交不一致');}if(['failed','cancelled'].includes(result.status)){const error=Error(result.error||'视频桥确认任务失败或取消');error.remoteConfirmed=true;throw error;}if(result.status!==undefined&&result.status!=='succeeded')throw Error('视频桥返回未知状态，不能重新提交');if(typeof result.videoUrl!=='string')throw Error('视频桥没有返回实际视频地址');const directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-cloud-video-'));try{const file=path.join(directory,'video.mp4');await this.download(result.videoUrl,file,remote.baseUrl,ctx,'video');localProcessing=true;if(remote.input.productIntroduction){const data=await this.probe(file,ctx);if(Number(data.format?.duration)+.06<remote.input.duration)throw Error('产品镜头模型视频不足计划时长，不能补静帧或循环');const planned=path.join(directory,'planned.mp4');await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',file,'-map','0:v:0','-map','0:a?','-t',String(remote.input.duration),'-vf','fps=24,setsar=1','-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',planned],{signal:ctx.signal});return await this.register(planned,'video',remote.input,{protocol:'bridge',model:remote.model,jobId:id||remote.clientId,referenceMode:remote.referenceMode,references:remote.references,productIntroduction:remote.input.productIntroduction,generationDuration:videoDuration(remote.input).generated,sourceDuration:Number(data.format.duration),frameGridPolicy:'generated-surplus-trimmed-to-planned-duration'},ctx);}return await this.register(file,'video',remote.input,{protocol:'bridge',model:remote.model,jobId:id||remote.clientId,referenceMode:remote.referenceMode,references:remote.references},ctx);}finally{fs.rmSync(directory,{recursive:true,force:true});}}catch(error){if(localProcessing){error.remoteConfirmed=true;error.localProcessing=true;delete error.unknown;}else if(!error.remoteConfirmed)error.unknown=true;throw error;}}
- async recover(run,ctx={}){const remote=run.remote;if(!remote?.kind?.startsWith('story-'))throw Error('不是可查询的非口播生成任务');if(remote.kind.startsWith('story-comfy-')){const id=run.remoteId||await this.comfy.discover(remote,ctx);return this.executeComfy(remote,ctx,id);}if(remote.kind==='story-video-bridge-v1'){if(!run.remoteId||!remote.statusUrl)throw unknown(Error('视频桥没有提供原任务查询地址，需要服务商查回，不能直接重交'));return this.waitBridge({status:'running'},run.remoteId,remote,ctx);}throw unknown(Error('当前兼容图片协议没有标准任务查询接口；请联系服务端按clientId查回，不会自动重交'));}
+ async waitBridge(initial,id,remote,ctx={}){
+  let result=initial,localProcessing=false,directory;
+  const deadline=Date.now()+45*60*1000;
+  try{
+   while(['queued','running'].includes(result.status)){
+    if(!id||!remote.statusUrl)throw Error('视频桥未返回任务ID或查询地址，请保留提交凭据');
+    if(Date.now()>deadline)throw Error('视频桥尚未完成，请查询原任务');
+    await sleep(1500,undefined,{signal:ctx.signal});
+    const headers=new URL(absoluteUrl(remote.statusUrl)).origin===new URL(remote.baseUrl).origin?await this.providers.headers('video'):{};
+    result=await (await this.providers.request(remote.statusUrl,{headers},ctx)).json();
+    if(result.jobId!==undefined&&result.jobId!==id)throw Error('视频桥返回的任务ID与原提交不一致');
+   }
+   if(['failed','cancelled'].includes(result.status))throw Object.assign(Error(result.error||'视频桥确认任务失败或取消'),{remoteConfirmed:true,remoteStatus:result.status,evidence:{jobId:id,remoteStatus:result.status,response:structuredClone(result)}});
+   if(result.status!==undefined&&result.status!=='succeeded')throw Error('视频桥返回未知状态，不能重新提交');
+   localProcessing=result.status==='succeeded'||typeof result.videoUrl==='string';
+   if(localProcessing)ctx.remote?.(id||remote.clientId,{...remote,submissionState:'completed',remoteStatus:'succeeded'});
+   if(typeof result.videoUrl!=='string')throw Error('视频桥没有返回实际视频地址');
+   directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-cloud-video-'));
+   const file=path.join(directory,'video.mp4');await this.download(result.videoUrl,file,remote.baseUrl,ctx,'video');
+   if(remote.input.productIntroduction){
+    const data=await this.probe(file,ctx);
+    if(Number(data.format?.duration)+.06<remote.input.duration)throw Error('产品镜头模型视频不足计划时长，不能补静帧或循环');
+    const planned=path.join(directory,'planned.mp4');
+    await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',file,'-map','0:v:0','-map','0:a?','-t',String(remote.input.duration),'-vf','fps=24,setsar=1','-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',planned],{signal:ctx.signal});
+    return await this.register(planned,'video',remote.input,{protocol:'bridge',model:remote.model,jobId:id||remote.clientId,referenceMode:remote.referenceMode,references:remote.references,productIntroduction:remote.input.productIntroduction,generationDuration:videoDuration(remote.input).generated,sourceDuration:Number(data.format.duration),frameGridPolicy:'generated-surplus-trimmed-to-planned-duration'},ctx);
+   }
+   return await this.register(file,'video',remote.input,{protocol:'bridge',model:remote.model,jobId:id||remote.clientId,referenceMode:remote.referenceMode,references:remote.references},ctx);
+  }catch(error){
+   if(localProcessing){
+    localResultError(error,{jobId:id||remote.clientId,stage:'local-result-processing'});
+   }else if(!error.remoteConfirmed)error.unknown=true;
+   throw error;
+  }finally{if(directory)fs.rmSync(directory,{recursive:true,force:true});}
+ }
+ async recover(run,ctx={}){const remote=run.remote;if(!remote?.kind?.startsWith('story-'))throw Error('不是可查询的非口播生成任务');if(remote.kind.startsWith('story-comfy-')){this.assertAudioRemote(remote);const id=run.remoteId||await this.comfy.discover(remote,ctx);if(typeof id!=='string'||!id.trim())throw unknown(Error('未查回唯一原任务ID，不能重新提交'));return this.executeComfy(remote,ctx,id);}if(remote.kind==='story-video-bridge-v1'){if(!run.remoteId||!remote.statusUrl)throw unknown(Error('视频桥没有提供原任务查询地址，需要服务商查回，不能直接重交'));return this.waitBridge({status:'running'},run.remoteId,remote,ctx);}throw unknown(Error('当前兼容图片协议没有标准任务查询接口；请联系服务端按clientId查回，不会自动重交'));}
  async confirmLost(run,ctx={}){
   const remote=run.remote;
   if(!remote?.kind||!['story-comfy-image-v1','story-comfy-video-v1'].includes(remote.kind))throw Error('仅支持确认本地 ComfyUI 图片或视频任务丢失');
@@ -392,4 +599,4 @@ class StoryGenerator{
   if(narrationId){narration={...this.store.asset(narrationId)};narration.sha256=hash(narration.path);if(input.narration?.sha256&&input.narration.sha256!==narration.sha256)throw Error('旁白音频与当前集冻结内容不一致，请重新合成');const info=await this.probe(narration.path,ctx);if(!info.streams.some(row=>row.codec_type==='audio')||Math.abs(Number(info.format?.duration)-total)>.15)throw Error('上一步配音时长与当前集镜头总时长不匹配；请为本集准备对应配音，不能自动切分或裁剪');if(hash(narration.path)!==narration.sha256)throw Error('检查期间旁白音频已变化，未开始合成');}
  const directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-compose-'));try{if(input.productIntroduction){const product=await require('./product-intro-compose.cjs').composeProductIntroduction(this,input,parts,narration,directory,ctx,hash);return await this.register(product.file,'video',{...input,prompt:'按商品介绍台词顺序合成真实动态镜头及原素材图标',duration:product.total},product.details,ctx);}const audioMix=input.audioMix;if(audioMix&&(audioMix.version!==1||!Number.isFinite(audioMix.originalAudioVolume)||audioMix.originalAudioVolume<0||audioMix.originalAudioVolume>1||audioMix.limiter!==.95))throw Error('镜头混音参数无效');const [width,height]=canvas(input.aspect,true),args=['-v','error','-y'],filters=[],streams=[];parts.forEach(part=>args.push('-i',part.path));if(narration)args.push('-i',narration.path);parts.forEach((part,i)=>{filters.push(`[${i}:v]setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=24,setsar=1,format=yuv420p[v${i}]`);if(part.hasAudio)filters.push(`[${i}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${audioMix?`,volume=${audioMix.originalAudioVolume}`:''}[a${i}]`);else filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${part.duration},asetpts=PTS-STARTPTS[a${i}]`);streams.push(`[v${i}][a${i}]`);});filters.push(`${streams.join('')}concat=n=${parts.length}:v=1:a=1[outv][originala]`);if(narration)filters.push(`[${parts.length}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[narration];[originala][narration]amix=inputs=2:duration=longest:normalize=0${audioMix?',alimiter=limit=0.95:level=disabled:latency=1':''}[outa]`);if(!narration&&audioMix)filters.push('[originala]alimiter=limit=0.95:level=disabled:latency=1[limiteda]');const output=path.join(directory,'episode.mp4');args.push('-filter_complex',filters.join(';'),'-map','[outv]','-map',narration?'[outa]':audioMix?'[limiteda]':'[originala]','-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output);await runProcess(this.media.binaries().ffmpeg,args,{signal:ctx.signal});for(const part of parts)if(hash(part.path)!==part.sha256)throw Error('合成期间镜头视频已变化，未登记结果');const verifyInput={...input,prompt:'按当前集镜头顺序合成',duration:total};return await this.register(output,'video',verifyInput,{protocol:'local-ffmpeg-concat',model:'FFmpeg',shots:parts.map(({path,...part})=>part),narrationAssetId:narrationId||'',narrationSha256:narration?.sha256||'',...(audioMix?{audioMix}:{}),audioPolicy:audioMix?(narration?'scale-original-and-mix-matched-narration-with-limiter':'scale-original-with-limiter'):(narration?'preserve-original-and-mix-matched-narration':'preserve-original-with-silence-for-missing'),qualityAccepted:false},ctx);}finally{fs.rmSync(directory,{recursive:true,force:true});}}
 }
-module.exports={createImageGenerationPlan,validPrompt,StoryGenerator,imageGraph,zImageGraph,inspectImageModels,imageArchitecture,imageWeights,imageReferenceSettings,Z_IMAGE_DEFAULTS,videoGraph,referenceVideoGraph,referenceVideoPrompt,inspectReferenceVideoModels,h3Prompt,canvas,referenceImageFilter,validDuration,videoDuration,modelNames,DEFAULT_CHECKPOINT,DEFAULT_H3,DEFAULT_REFERENCE_H3,REFERENCE_H3_LORA,PROMPT_COMPILER_VERSION};
+module.exports={createImageGenerationPlan,executionStoryInstructions,validPrompt,StoryGenerator,imageGraph,zImageGraph,inspectImageModels,imageArchitecture,imageWeights,imageReferenceSettings,Z_IMAGE_DEFAULTS,videoGraph,referenceVideoGraph,referenceVideoPrompt,inspectReferenceVideoModels,inspectAudioReferenceModels,h3Prompt,canvas,referenceImageFilter,validDuration,videoDuration,modelNames,DEFAULT_CHECKPOINT,DEFAULT_H3,DEFAULT_REFERENCE_H3,REFERENCE_H3_LORA,PROMPT_COMPILER_VERSION};

@@ -40,6 +40,27 @@ test('普通动态镜头和两种H3提示都收到完整全局要求，局部要
  assert.equal(hash(shotInput(f.story,f.story.episodes[0].shots[0])),beforeHash);
 });
 
+test('单镜H3优先使用已解析的执行要求，不把其他镜头全局背景带入商品镜',()=>{
+ const global='第1、2、4、5、6镜在明亮客厅，人物按既定顺序反打。第3镜是独立白底商品插入。';
+ const execution='第3镜是独立白底商品插入，只展示原商品，不出现人物、手或桌面。';
+ const input={prompt:'白底商品近景，商品保持原结构',aspect:'9:16',duration:5,storyInstructions:global,executionStoryInstructions:execution,instruction:'镜头固定'};
+ const prompt=validPrompt(input),h3=h3Prompt(input),reference=referenceVideoPrompt(input,[{kind:'product',name:'原商品'}]);
+ for(const value of [prompt,h3,reference]){
+  assert.match(value,/独立白底商品插入/);
+  assert.doesNotMatch(value,/明亮客厅|人物按既定顺序反打/);
+ }
+ assert.match(h3,/不出现人物、手或桌面/);
+});
+
+test('单镜作用域对象也优先于全局要求，普通旧输入继续回退',()=>{
+ const global='第1、2镜在客厅；第3镜为白底商品镜。';
+ const scoped='第3镜为白底商品镜，只保留原商品。';
+ const scopedInput={prompt:'商品静止镜头',aspect:'9:16',duration:5,storyInstructions:global,videoExecutionScope:{effectiveInstructions:scoped}};
+ assert.match(validPrompt(scopedInput),/只保留原商品/);
+ assert.doesNotMatch(validPrompt(scopedInput),/客厅/);
+ assert.match(validPrompt({prompt:'剧情人物镜头',aspect:'9:16',duration:5,storyInstructions:global}),/客厅/);
+});
+
 test('商品翻译源及其摘要包含全局要求，翻译漏译时最终编译仍保留原文约束',async()=>{
  const f=fixture(true),result=await f.studio.generateVideo({...f.args,instruction:localText});
  const source=f.calls.find(row=>row.kind==='translation').source,input=f.calls.find(row=>row.kind==='video').input;

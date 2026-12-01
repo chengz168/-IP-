@@ -7,7 +7,32 @@ import {call} from '../api';
 const props=defineProps({step:{type:Number,default:null}});
 const {state,draft,navigate,notify,refresh}=inject('studio');
 const expanded=ref(false),decisionBusy=ref('');
-const stages=computed(()=>(props.step===null?modelStepNames.map((_,i)=>i):[props.step]).filter(step=>Number.isInteger(step)&&step>=0&&step<modelStepNames.length).map(step=>({step,name:modelStepNames[step],rows:configuredStepModels(state.value,draft.value,step),history:stepModelHistory(state.value,draft.value,step),expert:promptExpertHistory(state.value,draft.value,step)})));
+const preflightContracts={
+  0:{stageLabel:'学习对标 / 来源解析',requirements:['登记来源事实和证据依据','识别内容类型与创作路线'],negative:['不得把推测写成原文事实','不得伪造无音轨视频台词']},
+  1:{stageLabel:'改写文案',requirements:['保留已核对事实','按指定字数和输出格式改写'],negative:['不得新增未经确认的参数','不得覆盖系统提示词规则']},
+  2:{stageLabel:'声音生成',requirements:['按中文语义分句','安排自然停顿与语义重音','匹配音色和情绪'],negative:['不得漏字或改变确认稿','不得把试听结果当成人工验收']},
+  3:{stageLabel:'视频生成',requirements:['主体、构图、动作与连续性明确','按参考图/资产绑定生成','记录实际模型与输出媒体检查'],negative:['字幕','水印','重影','主体漂移','无依据新增人物或商品能力']},
+  4:{stageLabel:'网感剪辑',requirements:['确认视频源和字幕来源','保持镜头顺序与音画同步','记录剪辑参数'],negative:['不得覆盖原始素材','不得把渲染成功当成内容质量通过']},
+  5:{stageLabel:'标题封面',requirements:['标题位于安全区','主体清晰可见','核对平台展示字段'],negative:['不得生成误导性标题','不得遮挡主体或添加未经确认的事实']},
+  6:{stageLabel:'发布信息',requirements:['补齐平台标题、描述和封面','确认当前视频来源和版本'],negative:['不得自动上传平台','不得把未验收视频标成已发布']}
+};
+function modelReady(item){const value=String(item?.model||'').trim();return value&&!/尚未配置|未配置模型|模型未记录/u.test(value);}
+function sourceFor(step,value){
+ const story=value?.story||{},product=value?.product||{};
+ if(step===0)return {label:value?.sourceUrl||product.url||value?.sourceText?'当前来源链接或原文案':'尚未填写来源',ready:Boolean(value?.sourceUrl||product.url||value?.sourceText)};
+ if(step===1)return {label:value?.sourceText||'原始文案',ready:Boolean(value?.sourceText?.trim())};
+ if(step===2)return {label:value?.confirmed&&value?.finalText?'已确认文案与声音配置':'需要确认文案和声音配置',ready:Boolean(value?.confirmed&&value?.finalText?.trim())};
+ if(step===3){const source=story.sourceText||value?.finalText||product.finalText;return {label:source?'当前确认稿、分镜和资产引用':'尚未建立故事或商品分镜',ready:Boolean(source&&((story.episodes||[]).length||product.scriptRunId))};}
+ if(step===4)return {label:value?.edit?.sourceId||value?.video?.assetId?'已选择视频源':'尚未选择视频源',ready:Boolean(value?.edit?.sourceId||value?.video?.assetId)};
+ if(step===5)return {label:value?.edit?.sourceId||value?.video?.assetId?'沿用当前视频源':'尚未选择视频源',ready:Boolean(value?.edit?.sourceId||value?.video?.assetId)};
+ return {label:value?.video?.assetId||value?.edit?.resultId?'当前成片与发布资料':'尚未确认成片',ready:Boolean(value?.video?.assetId||value?.edit?.resultId)};
+}
+function buildPreflight(step,rows,value){
+ const contract=preflightContracts[step]||preflightContracts[0],source=sourceFor(step,value),missingModels=rows.filter(item=>!modelReady(item)).map(item=>item.purpose+'未配置可追溯模型'),blocking=[...missingModels];
+ if(!source.ready)blocking.push('输入来源未准备：'+source.label);
+ return {stageLabel:contract.stageLabel,models:rows.map(item=>`${item.model||'模型未记录'}（${item.protocol||'协议未记录'}）`).join('；')||'模型未记录',source:source.label,sourceReady:source.ready,requirements:contract.requirements,negative:contract.negative,blocking,pending:['生成后登记真实输出哈希、媒体检查和人工复核']};
+}
+const stages=computed(()=>(props.step===null?modelStepNames.map((_,i)=>i):[props.step]).filter(step=>Number.isInteger(step)&&step>=0&&step<modelStepNames.length).map(step=>{const rows=configuredStepModels(state.value,draft.value,step);return {step,name:modelStepNames[step],rows,history:stepModelHistory(state.value,draft.value,step),expert:promptExpertHistory(state.value,draft.value,step),preflight:buildPreflight(step,rows,draft.value)}}));
 const protocolNames={ollama:'Ollama',compatible:'兼容文本服务',comfy:'ComfyUI',comfyui:'ComfyUI','comfy-h3':'ComfyUI · H3','comfy-wan22':'ComfyUI · Wan 2.2','musetalk-local':'本地 MuseTalk','indextts-local':'本地 IndexTTS','voicestudio-local':'本机 VoiceStudio','local-whisper':'本地 Whisper',windows:'Windows 系统语音',local:'本地处理',http:'HTTP 服务',https:'HTTPS 服务'};
 function protocolLabel(value){if(!value)return '协议待确认';return protocolNames[String(value).toLowerCase()]||'兼容服务（'+value+'）';}
 function versionLabel(item){return item?.version?`版本 ${item.version}`:'版本待返回';}
@@ -33,7 +58,7 @@ async function promptExpertDecision({action,record}={}){
    <h4 v-if="step===null">{{stage.step+1}}. {{stage.name}}</h4>
    <dl><div v-for="item in stage.rows" :key="item.purpose" class="workflow-model-row"><dt>{{item.purpose}}</dt><dd><strong>{{item.model}}</strong><span>{{item.source}}</span><small>协议：{{protocolLabel(item.protocol)}} · {{versionLabel(item)}}</small><small v-if="item.note">{{item.note}}</small></dd></div></dl>
    <details :key="draft.id+'-'+stage.step" class="workflow-model-history"><summary>本任务调用记录<span>{{stage.history.length?'最近 '+stage.history.length+' 条':'暂无记录'}}</span></summary><p v-if="!stage.history.length">本步骤尚无执行记录，当前配置不代表已调用。</p><ol v-else><li v-for="run in stage.history" :key="run.id"><div class="workflow-model-run"><b>{{run.status}}</b><span>{{run.type}}</span><time>{{run.createdAt?new Date(run.createdAt).toLocaleString('zh-CN'):''}}</time></div><p v-for="(item,i) in run.items" :key="i"><strong>{{item.model}}</strong> · {{protocolLabel(item.protocol)}}<small>{{item.evidence}}{{item.returnedModel?" · 服务返回模型："+item.returnedModel:""}}{{item.version?" · 版本 "+item.version:" · 版本待返回"}}</small></p><p v-if="run.error" class="workflow-model-error">失败原因：{{run.error}}</p><p v-if="!run.items.length&&run.submitted"><strong>{{run.submitted.model}}</strong> · {{protocolLabel(run.submitted.protocol)}}<small>{{run.submitted.evidence}} · {{versionLabel(run.submitted)}}</small></p><p v-else-if="!run.items.length">该记录未提供模型调用凭据，无法确认；本地规则或媒体处理可能无需模型。</p></li></ol><p>记录仅说明请求或产物中的模型信息，不代表内容质量已通过。历史记录不会随当前配置更改。</p></details>
-   <PromptExpertPanel :records="stage.expert" :stage="stage.step" :decision-busy="decisionBusy" @decision="promptExpertDecision"/>
+   <PromptExpertPanel :records="stage.expert" :stage="stage.step" :preflight="stage.preflight" :decision-busy="decisionBusy" @decision="promptExpertDecision"/>
   </section>
  </section>
 </template>
