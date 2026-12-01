@@ -94,3 +94,15 @@ test('缺少已审设计的普通或桥接输入仍原对象返回且不调用�
  }
  assert.equal(calls,0);
 });
+
+test('原生视频编译也只把当前镜头范围发给翻译，整集审计字段只留在source',async()=>{
+ const {textSha256}=require('../server/motion-shot-scope.cjs');
+ const raw='第1镜客厅人物。第3镜白底商品。',other='第1镜客厅人物。';
+ const scope={version:1,sourceInstructionsSha256:textSha256(raw),shotId:'shot-3',sourceInstructions:raw,effectiveInstructions:raw.slice(other.length),clauses:[{start:0,end:other.length,text:other,textSha256:textSha256(other),appliesToShotIds:['shot-1'],reason:'仅第一镜'}]};
+ const input=productInput({sourceStoryInstructions:raw,storyInstructions:scope.effectiveInstructions,videoExecutionScope:scope,approvedProductDesign:{...productDesign(),sourceStoryInstructions:raw}}),before=structuredClone(input),{result,calls}=await compile(input);
+ assert.equal(Object.hasOwn(calls[0].source,'sourceStoryInstructions'),false);
+ assert.doesNotMatch(JSON.stringify(calls[0].source),/客厅人物/);assert.match(JSON.stringify(calls[0].source),/白底商品/);
+ assert.equal(result.promptCompilation.source.sourceStoryInstructions,raw);assert.equal(result.promptCompilation.source.storyInstructions,raw);
+ assert.equal(Object.hasOwn(result.promptCompilation.translationSource,'sourceStoryInstructions'),false);
+ assert.doesNotMatch(validPrompt(result),/客厅人物/);assert.deepEqual(input,before);
+});

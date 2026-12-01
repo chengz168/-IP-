@@ -35,6 +35,7 @@ const PROMPT_STAGE_BY_RUN=Object.freeze({
   'avatar-optimize':'video',
   'avatar-background':'video',
   speech:'voice',
+  'story-shot-speech':'voice',
   'speech-test':'voice',
   'voice-training':'voice',
   'voice-design':'voice',

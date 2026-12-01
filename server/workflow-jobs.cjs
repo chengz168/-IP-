@@ -3,6 +3,7 @@ const fs=require('node:fs');
 const {capabilityBaseUrl}=require('./provider-endpoints.mjs');
 const {workflowActive,workflowInput}=require('./workflow-state.cjs');
 const {activeStoryEpisode,downstreamDraft}=require('./story-links.cjs');
+const {reviewCopy,copyOptions,textRolesSnapshot}=require('./text-role-review.cjs');
 const names={speech:'声音生成',avatar:'数字人视频',transcribe:'识别字幕',render:'剪辑视频',title:'封面标题',frame:'封面背景',cover:'封面图片',metadata:'发布信息',publish:'视频发布',prepareStory:'准备短剧分镜与资产',prepareProduct:'准备商品分镜与资产',storyReview:'确认分镜与资产'};
 const stamp=()=>new Date().toISOString();
 
@@ -45,7 +46,7 @@ class WorkflowJobs{
   if(!hasEdit&&requiresCaptions&&(!hasVideo||!d.edit.captions.length)){if(p.asrProtocol==='local-whisper'){if(!fs.existsSync(p.asrPythonPath||'')||!fs.existsSync(p.asrModelPath||''))issues.push('本地识别缺少已安装的Python或模型文件');}else if(!capabilityBaseUrl(p,'asr')||!p.asrModel)issues.push('请配置实际字幕识别服务，或先导入字幕');}
   add('render',hasEdit?'reuse':'generate');const coverSource=require('./cover-source.cjs'),hasTitle=!!d.cover.title.trim(),hasCover=this.available(d.cover.assetId,'image')&&coverSource.coverCurrent(this.store,d)&&!(coverSource.videoDerivedCover(this.store,d)&&!hasEdit),hasBackground=this.available(d.cover.backgroundId,'image')&&coverSource.backgroundCurrent(this.store,d)&&!(!hasEdit&&this.store.asset(d.cover.backgroundId).origin==='frame');add('title',hasTitle?'reuse':'generate');add('frame',hasCover&&hasTitle?'skip':hasBackground?'reuse':'generate',hasCover&&hasTitle?'复用已有封面，不重新抽帧':'');add('cover',hasCover&&hasTitle?'reuse':'generate');
   add('metadata',d.publish.title.trim()&&d.publish.description.trim()&&d.publish.tags.length?'reuse':'generate');add('publish','wait','真实平台发布尚未接入，素材准备后等待发布');
-  if(stages.some(s=>['title','metadata'].includes(s.key)&&s.action==='generate')&&(!p.baseUrl||!p.model))issues.push('请配置实际文本模型以生成标题和发布信息');
+  if(stages.some(s=>['title','metadata'].includes(s.key)&&s.action==='generate')&&!textRolesSnapshot(p).enabled&&(!p.baseUrl||!p.model))issues.push('请配置实际文本模型以生成标题和发布信息');
   if(stages.some(s=>s.key==='cover'&&s.action==='generate')&&!this.service.renderCover)issues.push('当前环境没有后台封面绘制能力，请使用桌面工作台');
   if((this.store.data.runs||[]).some(r=>r.draftId===id&&['running','queued','unknown'].includes(r.status)))issues.push('该任务仍有运行中或远程结果待确认的执行，请先处理');
   return {draftId:id,stages,issues:[...new Set(issues)]};
@@ -110,7 +111,18 @@ else if(stage.action==='reuse'){const d=current();if(stage.key==='cover')require
       case'title':output=await op('title',ctx=>require('./title-copy.cjs').generateCoverTitle(this.service.providers,d,this.store.data,ctx));this.check(job,signal);if(output.quality?.status==='rejected')throw Error('标题未通过内容检查：'+output.quality.issues.join('；'));if(!(await import('./text-input.mjs')).textInputMatches(output.input,this.store.draft(job.draftId),'title',this.store.data))throw Error('标题提示词或输入已变化，原标题保留');this.commit(job,next=>{next.cover.title=output.text.trim();if(next.cover.scene){const main=next.cover.scene.layers.find(l=>l.id==='main');if(main){main.text=next.cover.title;main.binding='title';}}});break;
       case'frame':{const source=d.edit.resultId||d.edit.sourceId||d.video.assetId;output=await op('frame',ctx=>this.service.media.frame(source,0,ctx));this.check(job,signal);this.commit(job,next=>{next.cover.backgroundId=output.id;next.cover.frameTime=0;});break;}
       case'cover':output=await op('cover',async ctx=>{const cover=structuredClone(d.cover),signature=JSON.stringify({...cover,assetId:undefined,videoId:undefined}),base64=await this.service.renderCover(cover,ctx);this.check(job,signal);return this.service.handlers.saveCover({id:job.draftId,base64,signature,expectedCommerceBindingHash:d.story?.commerceBinding?.bindingHash||''},{workflowJobId:job.id});});job.expectedInput=workflowInput(this.store.draft(job.draftId));this.check(job,signal);break;
-      case'metadata':{const schema={type:'object',properties:{title:{type:'string'},description:{type:'string'},tags:{type:'array',items:{type:'string'}}},required:['title','description','tags'],additionalProperties:false};output=await op('publish-metadata',ctx=>this.service.providers.text('请根据实际文案生成中文发布标题、描述和话题标签。不得虚构事实。仅输出符合JSON格式的对象。','文案：\n'+downstreamDraft(d).finalText,ctx,{schema}));let value;try{value=JSON.parse(output.text);}catch{throw new Error('发布信息模型返回无效JSON，请重试或手动填写');}if(typeof value.title!=='string'||!value.title.trim()||typeof value.description!=='string'||!value.description.trim()||!Array.isArray(value.tags)||value.tags.some(v=>typeof v!=='string'||!v.trim()))throw new Error('发布信息模型返回格式不完整');this.check(job,signal);this.commit(job,next=>{if(!next.publish.title.trim())next.publish.title=value.title.trim();if(!next.publish.description.trim())next.publish.description=value.description.trim();if(!next.publish.tags.length)next.publish.tags=value.tags;next.publish.videoId=next.edit.resultId||next.video.assetId;next.publish.coverId=next.cover.assetId;});break;}
+      case'metadata':{
+       const schema={type:'object',properties:{title:{type:'string'},description:{type:'string'},tags:{type:'array',items:{type:'string'}}},required:['title','description','tags'],additionalProperties:false};
+       const settings=textRolesSnapshot(this.store.data.settings.provider),content=downstreamDraft(d).finalText;
+       output=await op('publish-metadata',async ctx=>{
+        const result=await this.service.providers.text('请根据实际文案生成中文发布标题、描述和话题标签。不得虚构事实。仅输出符合JSON格式的对象。','文案：\n'+content,ctx,{schema,...(settings.enabled?copyOptions(settings):{})});
+        this.check(job,signal);
+        return reviewCopy(this.service.providers,{result,source:{content},ctx,settings,schema,editableFields:['title','description']});
+       });
+       let value;try{value=JSON.parse(output.text);}catch{throw new Error('发布信息模型返回无效JSON，请重试或手动填写');}
+       if(typeof value.title!=='string'||!value.title.trim()||typeof value.description!=='string'||!value.description.trim()||!Array.isArray(value.tags)||value.tags.some(v=>typeof v!=='string'||!v.trim()))throw new Error('发布信息模型返回格式不完整');
+       this.check(job,signal);this.commit(job,next=>{if(!next.publish.title.trim())next.publish.title=value.title.trim();if(!next.publish.description.trim())next.publish.description=value.description.trim();if(!next.publish.tags.length)next.publish.tags=value.tags;next.publish.videoId=next.edit.resultId||next.video.assetId;next.publish.coverId=next.cover.assetId;});break;
+      }
       default:throw new Error('自动流程遇到未知阶段');
      }
      if(output?.id)stage.assetId=output.id;stage.status='succeeded';

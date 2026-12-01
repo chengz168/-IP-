@@ -263,6 +263,7 @@ class StoryGenerator{
  async verify(file,kind,input,ctx={}){const data=await this.probe(file,ctx),stream=data.streams.find(row=>row.codec_type==='video');if(!stream||!Number.isInteger(stream.width)||!Number.isInteger(stream.height)||stream.width<16||stream.height<16||stream.width*stream.height>33554432)throw Error('模型返回的画面尺寸无效或过大');const [w,h]=canvas(input.aspect,kind==='video');if(Math.abs(stream.width/stream.height-w/h)>.04)throw Error('模型返回的画幅与当前镜头不一致');if(kind==='video'){const duration=Number(data.format?.duration);if(!Number.isFinite(duration)||duration<=0||Number(stream.nb_frames)<=1||Math.abs(duration-input.duration)>.15)throw Error('模型视频时长或帧数与镜头计划不符');await runProcess(this.media.binaries().ffmpeg,['-v','error','-xerror','-i',file,'-map','0:v:0','-map','0:a?','-f','null','-'],{signal:ctx.signal});return {duration,width:stream.width,height:stream.height,frameRate:stream.avg_frame_rate,hasAudio:data.streams.some(row=>row.codec_type==='audio')};}await runProcess(this.media.binaries().ffmpeg,['-v','error','-xerror','-i',file,'-frames:v','1','-f','null','-'],{signal:ctx.signal});return {width:stream.width,height:stream.height};}
  assertRegisteredSources(input,details){
   if(input.audioReferencePlan)this.audioReferences.assertFrozen(input.audioReferencePlan);
+  for(const shot of input.shots||[])if(shot.soundtrackPlan)require('./story-shot-speech.cjs').assertFrozenShotSpeech(this.store,shot.soundtrackPlan,shot.shotId,shot.duration);
   // 媒体ID不代表文件内容不变；生成和解码校验之间都要核对实际参考及旁白字节。
   if(Array.isArray(details.references))for(const reference of details.references){
    if(!reference.assetId||!reference.sha256||hash(this.store.asset(reference.assetId).path)!==reference.sha256)throw Error((input.productIntroduction?'商品参考图片':'参考图片')+'在生成期间已变化，未登记结果');
@@ -583,9 +584,12 @@ class StoryGenerator{
   await this.comfy.assertMissing(run.remoteId,remote,ctx);
   return {status:'lost',message:'原任务在当前 ComfyUI 队列与历史中不存在，未找到可取回输出；已允许重新生成。'};
  }
- async compose(input,ctx={}){this.assertCommerceInput(input);
+ async compose(input,ctx={}){
+  this.assertCommerceInput(input);
   canvas(input.aspect,true);if(!Array.isArray(input.shots)||!input.shots.length)throw Error('当前集没有可合成镜头');
-  const ids=new Set(),parts=[];
+  const hasSoundtrack=input.shots.some(shot=>shot.soundtrackPlan!=null),narrationId=input.narrationAssetId||input.narration?.assetId;
+  if(hasSoundtrack&&(narrationId||input.productIntroduction))throw Error('单镜画外音不能与整集旁白或产品介绍同时合成');
+  const {assertFrozenShotSpeech,verifyFrozenShotSpeech}=require('./story-shot-speech.cjs'),ids=new Set(),parts=[];
   for(const shot of input.shots){
    if(!shot.shotId||ids.has(shot.shotId)||!Number.isFinite(shot.duration)||shot.duration<=0)throw Error('镜头编号重复或计划时长无效');
    ids.add(shot.shotId);const asset=this.store.asset(shot.assetId);if(asset.type!=='video')throw Error('每个镜头都必须选用实际生成的视频');
@@ -593,10 +597,43 @@ class StoryGenerator{
    const data=await this.probe(asset.path,ctx),duration=Number(data.format?.duration);
    if(!data.streams.some(row=>row.codec_type==='video')||!Number.isFinite(duration)||Math.abs(duration-shot.duration)>.15)throw Error('镜头视频与计划时长不匹配，请重新生成后合成');
    if(hash(asset.path)!==sha256)throw Error('检查期间镜头视频已变化，未开始合成');
-   parts.push({...shot,path:asset.path,sha256,duration,hasAudio:data.streams.some(row=>row.codec_type==='audio')});
+   let soundtrack;
+   if(shot.soundtrackPlan){
+    soundtrack=await verifyFrozenShotSpeech(this.store,shot.soundtrackPlan,shot.shotId,shot.duration,this.audioReferences,ctx);
+    if(shot.soundtrackPlan.output.duration>duration)throw Error('单镜配音超过实际镜头时长，不能裁字、变速或缩短视频');
+   }
+   parts.push({...shot,path:asset.path,sha256,duration,hasAudio:data.streams.some(row=>row.codec_type==='audio'),...(soundtrack?{soundtrackPath:soundtrack.path}:{} )});
   }
-  const total=parts.reduce((sum,row)=>sum+row.duration,0);let narration;const narrationId=input.narrationAssetId||input.narration?.assetId;
+  const total=parts.reduce((sum,row)=>sum+row.duration,0);let narration;
   if(narrationId){narration={...this.store.asset(narrationId)};narration.sha256=hash(narration.path);if(input.narration?.sha256&&input.narration.sha256!==narration.sha256)throw Error('旁白音频与当前集冻结内容不一致，请重新合成');const info=await this.probe(narration.path,ctx);if(!info.streams.some(row=>row.codec_type==='audio')||Math.abs(Number(info.format?.duration)-total)>.15)throw Error('上一步配音时长与当前集镜头总时长不匹配；请为本集准备对应配音，不能自动切分或裁剪');if(hash(narration.path)!==narration.sha256)throw Error('检查期间旁白音频已变化，未开始合成');}
- const directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-compose-'));try{if(input.productIntroduction){const product=await require('./product-intro-compose.cjs').composeProductIntroduction(this,input,parts,narration,directory,ctx,hash);return await this.register(product.file,'video',{...input,prompt:'按商品介绍台词顺序合成真实动态镜头及原素材图标',duration:product.total},product.details,ctx);}const audioMix=input.audioMix;if(audioMix&&(audioMix.version!==1||!Number.isFinite(audioMix.originalAudioVolume)||audioMix.originalAudioVolume<0||audioMix.originalAudioVolume>1||audioMix.limiter!==.95))throw Error('镜头混音参数无效');const [width,height]=canvas(input.aspect,true),args=['-v','error','-y'],filters=[],streams=[];parts.forEach(part=>args.push('-i',part.path));if(narration)args.push('-i',narration.path);parts.forEach((part,i)=>{filters.push(`[${i}:v]setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=24,setsar=1,format=yuv420p[v${i}]`);if(part.hasAudio)filters.push(`[${i}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${audioMix?`,volume=${audioMix.originalAudioVolume}`:''}[a${i}]`);else filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${part.duration},asetpts=PTS-STARTPTS[a${i}]`);streams.push(`[v${i}][a${i}]`);});filters.push(`${streams.join('')}concat=n=${parts.length}:v=1:a=1[outv][originala]`);if(narration)filters.push(`[${parts.length}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[narration];[originala][narration]amix=inputs=2:duration=longest:normalize=0${audioMix?',alimiter=limit=0.95:level=disabled:latency=1':''}[outa]`);if(!narration&&audioMix)filters.push('[originala]alimiter=limit=0.95:level=disabled:latency=1[limiteda]');const output=path.join(directory,'episode.mp4');args.push('-filter_complex',filters.join(';'),'-map','[outv]','-map',narration?'[outa]':audioMix?'[limiteda]':'[originala]','-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output);await runProcess(this.media.binaries().ffmpeg,args,{signal:ctx.signal});for(const part of parts)if(hash(part.path)!==part.sha256)throw Error('合成期间镜头视频已变化，未登记结果');const verifyInput={...input,prompt:'按当前集镜头顺序合成',duration:total};return await this.register(output,'video',verifyInput,{protocol:'local-ffmpeg-concat',model:'FFmpeg',shots:parts.map(({path,...part})=>part),narrationAssetId:narrationId||'',narrationSha256:narration?.sha256||'',...(audioMix?{audioMix}:{}),audioPolicy:audioMix?(narration?'scale-original-and-mix-matched-narration-with-limiter':'scale-original-with-limiter'):(narration?'preserve-original-and-mix-matched-narration':'preserve-original-with-silence-for-missing'),qualityAccepted:false},ctx);}finally{fs.rmSync(directory,{recursive:true,force:true});}}
+  const directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-compose-'));
+  try{
+   if(input.productIntroduction){const product=await require('./product-intro-compose.cjs').composeProductIntroduction(this,input,parts,narration,directory,ctx,hash);return await this.register(product.file,'video',{...input,prompt:'按商品介绍台词顺序合成真实动态镜头及原素材图标',duration:product.total},product.details,ctx);}
+   const audioMix=input.audioMix;if(audioMix&&(audioMix.version!==1||!Number.isFinite(audioMix.originalAudioVolume)||audioMix.originalAudioVolume<0||audioMix.originalAudioVolume>1||audioMix.limiter!==.95))throw Error('镜头混音参数无效');
+   const [width,height]=canvas(input.aspect,true),args=['-v','error','-y'],filters=[],streams=[];
+   parts.forEach(part=>args.push('-i',part.path));
+   let nextInput=parts.length;const narrationIndex=narration?nextInput++:-1;if(narration)args.push('-i',narration.path);
+   const soundtrackIndexes=new Map();for(const part of parts)if(part.soundtrackPath){soundtrackIndexes.set(part.shotId,nextInput++);args.push('-i',part.soundtrackPath);}
+   parts.forEach((part,i)=>{
+    filters.push(`[${i}:v]setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=24,setsar=1,format=yuv420p[v${i}]`);
+    if(part.soundtrackPath){
+     // 先严格验证音频不长于本镜，再仅补足尾部静音；不接原声、不调速、不截取有效语音。
+     filters.push(`[${soundtrackIndexes.get(part.shotId)}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur=${part.duration},atrim=duration=${part.duration}[a${i}]`);
+    }else if(part.hasAudio)filters.push(`[${i}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${audioMix?`,volume=${audioMix.originalAudioVolume}`:''},apad=whole_dur=${part.duration},atrim=duration=${part.duration}[a${i}]`);
+    else filters.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${part.duration},asetpts=PTS-STARTPTS[a${i}]`);
+    streams.push(`[v${i}][a${i}]`);
+   });
+   filters.push(`${streams.join('')}concat=n=${parts.length}:v=1:a=1[outv][originala]`);
+   if(narration)filters.push(`[${narrationIndex}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[narration];[originala][narration]amix=inputs=2:duration=longest:normalize=0${audioMix?',alimiter=limit=0.95:level=disabled:latency=1':''}[outa]`);
+   if(!narration&&audioMix)filters.push('[originala]alimiter=limit=0.95:level=disabled:latency=1[limiteda]');
+   const output=path.join(directory,'episode.mp4');args.push('-filter_complex',filters.join(';'),'-map','[outv]','-map',narration?'[outa]':audioMix?'[limiteda]':'[originala]','-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output);
+   for(const shot of input.shots)if(shot.soundtrackPlan)assertFrozenShotSpeech(this.store,shot.soundtrackPlan,shot.shotId,shot.duration);
+   await runProcess(this.media.binaries().ffmpeg,args,{signal:ctx.signal});
+   for(const part of parts)if(hash(part.path)!==part.sha256)throw Error('合成期间镜头视频已变化，未登记结果');
+   const verifyInput={...input,prompt:'按当前集镜头顺序合成',duration:total};
+   return await this.register(output,'video',verifyInput,{protocol:'local-ffmpeg-concat',model:'FFmpeg',shots:parts.map(({path,soundtrackPath,...part})=>part),narrationAssetId:narrationId||'',narrationSha256:narration?.sha256||'',...(audioMix?{audioMix}:{}),audioPolicy:hasSoundtrack?'replace-selected-shot-audio-with-generated-speech':audioMix?(narration?'scale-original-and-mix-matched-narration-with-limiter':'scale-original-with-limiter'):(narration?'preserve-original-and-mix-matched-narration':'preserve-original-with-silence-for-missing'),qualityAccepted:false},ctx);
+  }finally{fs.rmSync(directory,{recursive:true,force:true});}
+ }
+
 }
 module.exports={createImageGenerationPlan,executionStoryInstructions,validPrompt,StoryGenerator,imageGraph,zImageGraph,inspectImageModels,imageArchitecture,imageWeights,imageReferenceSettings,Z_IMAGE_DEFAULTS,videoGraph,referenceVideoGraph,referenceVideoPrompt,inspectReferenceVideoModels,inspectAudioReferenceModels,h3Prompt,canvas,referenceImageFilter,validDuration,videoDuration,modelNames,DEFAULT_CHECKPOINT,DEFAULT_H3,DEFAULT_REFERENCE_H3,REFERENCE_H3_LORA,PROMPT_COMPILER_VERSION};

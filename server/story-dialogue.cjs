@@ -28,7 +28,7 @@ function explicitlySilent(value){
  text=text.split(/([，,。.!！?？;；\r\n])/u).map(part=>trackMute.test(part.trim())?'':part).join('');
  return /(?:静音|无声视频|纯静音|不要声音|不要任何声音|不产生声音|无任何声音|无人(?:说话|发声)|没有人(?:说话|发声)|(?:无|没有|不要|禁止|不得|不生成|不产生|不添加|不加|无需|不需要)\s*(?:任何\s*)?(?:人物|角色)?\s*(?:任何\s*)?(?:对白|对话|人声|语音)|(?:仅|只)(?:有|保留|含)?(?:自然|低|物理)?(?:环境声|生活音|音效)|只有(?:环境声|音效)|\b(?:no|without)\s+(?:any\s+)?(?:(?:character|human|spoken)\s+)?(?:speech|dialogue|voices?(?![- ]?over\b)|audio)\b|\b(?:do\s+not|don't|don’t|never)\s+(?:generate|produce|add|include|allow)\s+(?:any\s+)?(?:(?:character|human|spoken)\s+)?(?:speech|dialogue|voices?(?![- ]?over\b)|audio)\b|\b(?:no\s*one|nobody)\s+(?:(?:should|may|must|can)\s+|(?:is|was)\s+)?(?:speak(?:s|ing)?|talk(?:s|ing)?)\b|\b(?:silent|muted?)\s+video\b|\bmute\s+(?:all\s+)?(?:speech|dialogue|voices?|audio)\b|\bsound\s+effects\s+only\b)/iu.test(text);
 }
-function nativeShotDialogue({draft={},story,episode,shot,instruction='',validateSource=true,previousShots=[]}){
+function nativeShotDialogue({draft={},story,episode,shot,instruction='',validateSource=true,sourceOnly=false,previousShots=[]}){
  if(!story||!shot||story.productIntroduction||story.narrationMode==='upstream')return null;
  // 对白校验限定在当前分集，避免同名台词从其他分集被错误匹配。
  const intent=dramaInstruction({productionInstruction:draft.video?.productionInstruction||'',instruction:draft.creativePreset?.instruction||''}),source=String(episode?.text||story.sourceText||'');
@@ -56,16 +56,22 @@ function nativeShotDialogue({draft={},story,episode,shot,instruction='',validate
  if(rows.length>50)throw Error('单镜对白超过50句，请先拆分镜头');
  const silent=explicitlySilent([draft.video?.productionInstruction,draft.creativePreset?.instruction,story.instructions,shot.sound,shot.videoPrompt,instruction].filter(Boolean).join('\n'));
  const previousDialogueText=(Array.isArray(previousShots)?previousShots:[]).flatMap(prior=>dialogueRows(prior?.text||'')).map(row=>row.speaker+'：'+row.text).join('\n');
- return {version:1,strategy:'native-h3',sourceSha256:hash(String(shot.text||'')),storySourceSha256:hash(source),previousDialogueSha256:hash(previousDialogueText),speakers,speechPolicy:silent?'silent':'exact-dialogue',lines:silent?[]:rows,qualityAccepted:false,voiceIdentity:'model-native-unverified'};
+ const external=shot.soundtrack?.mode==='external-voiceover'&&!sourceOnly;
+ if(external&&silent)throw Error('单镜画外音不能与明确静音或无人声指令并用');
+ return {version:1,strategy:'native-h3',sourceSha256:hash(String(shot.text||'')),storySourceSha256:hash(source),previousDialogueSha256:hash(previousDialogueText),speakers,speechPolicy:silent?'silent':external?'external-voiceover':'exact-dialogue',lines:silent?[]:rows,qualityAccepted:false,voiceIdentity:external?'external-generated-unverified':'model-native-unverified'};
 }
 function dialoguePrompt(contract,audioReferencePlan){
  const audio=audioReferenceProjection(audioReferencePlan);
  if(!contract){if(audio)throw Error('角色声音计划缺少本镜原对白合同');return '';}
- if(contract.version!==1||contract.strategy!=='native-h3'||!['silent','exact-dialogue'].includes(contract.speechPolicy)||!Array.isArray(contract.lines))throw Error('角色对白冻结合同无效，未提交视频生成');
+ if(contract.version!==1||contract.strategy!=='native-h3'||!['silent','exact-dialogue','external-voiceover'].includes(contract.speechPolicy)||!Array.isArray(contract.lines))throw Error('角色对白冻结合同无效，未提交视频生成');
  if(contract.speechPolicy==='silent'){if(audio)throw Error('静默镜头不能消费角色声音计划');return '\nFrozen dialogue policy: Explicit silence / no spoken dialogue takes precedence. Do not generate any character speech or voiceover. Keep only explicitly permitted non-speech ambience.\n';}
  if(!contract.lines.length||contract.lines.some(row=>typeof row.speaker!=='string'||typeof row.text!=='string'||!row.text))throw Error('角色对白冻结台词无效，未提交视频生成');
  const speakers=Array.isArray(contract.speakers)?contract.speakers:[];
  if(contract.lines.some(row=>!speakers.includes(row.speaker)))throw Error('角色对白冻结说话人无效，未提交视频生成');
+ if(contract.speechPolicy==='external-voiceover'){
+  if(audio)throw Error('外部画外音镜头不能同时消费H3参考声音');
+  return '\nFrozen external voiceover policy: Do not generate any character speech, dialogue, narration or voiceover. The approved original lines will be generated separately and added after this shot. Do not add a visible speaker or speaking mouth. Keep only explicitly permitted non-speech ambience; the entire generated audio track will be replaced during episode composition.\n';
+ }
  if(audio?.items.some(item=>item.speakerId!=='S'+(speakers.indexOf(item.speakerLabel)+1)||!contract.lines.some(row=>row.speaker===item.speakerLabel)))throw Error('角色声音计划与本镜原对白编号不一致');
  // 全集原角色顺序确定稳定编号；对白只在此处编入，不交由画面翻译模型改写。
  const spoken=contract.lines.map(row=>{
@@ -76,5 +82,5 @@ function dialoguePrompt(contract,audioReferencePlan){
  const identityPolicy=audio?'Configured reference timbres are unverified and require listening review; do not copy the reference recordings or their source words. Unconfigured speakers keep unverified native model voices. Off-screen speakers remain off-screen; an audio reference does not add a visible person.':'Native model voices are unverified, not an external cloned or fixed voice.';
  return '\nFrozen original-language character dialogue (authoritative over translated sound fields and generic ambience-only defaults):\n'+spoken+'\nSpeak every listed line exactly once in its original language, in the listed order, using its assigned original character label. Do not translate, paraphrase, omit or add speech. Character labels are identities and must not be spoken aloud. Preserve distinct assigned characters and their stable speaker IDs across shots; do not swap speakers. No added narrator, subtitles or written captions. '+identityPolicy+'\n';
 }
-function assertDialogueProtocol(contract,protocol){if(contract?.speechPolicy==='exact-dialogue'&&protocol!=='comfy-h3')throw Error('当前角色对白仅接入本地H3原生音画路径；所选视频协议未验证对白能力，未提交生成');}
+function assertDialogueProtocol(contract,protocol){if(['exact-dialogue','external-voiceover'].includes(contract?.speechPolicy)&&protocol!=='comfy-h3')throw Error('当前角色对白与外部画外音仅接入本地H3画面路径；所选视频协议未验证，未提交生成');}
 module.exports={dialogueRows,explicitlySilent,nativeShotDialogue,dialoguePrompt,assertDialogueProtocol};

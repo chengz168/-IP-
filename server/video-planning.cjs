@@ -31,7 +31,7 @@ class VideoPlanning{
    if(policy==='manual')return apply(null);
    const existing=trustedPlan(candidate,this.store.data);if(existing?.status==='inferred')return apply(existing);
    const configured=this.service.providers.config();
-   if(!configured.baseUrl&&!reference&&!candidate.video.productionInstruction&&!candidate.creativePreset?.instruction)return apply(null);
+   if(!configured.textRoles?.enabled&&!configured.baseUrl&&!reference&&!candidate.video.productionInstruction&&!candidate.creativePreset?.instruction)return apply(null);
    return await this.service.runtime.run('video-plan',id,{inputHash:signature},async ctx=>{
     const plan=await inferProductionPlan({draft:candidate,reference,providers:this.service.providers,ctx});ctx.signal.throwIfAborted();return apply(plan);
    });

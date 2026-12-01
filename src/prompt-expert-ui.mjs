@@ -67,6 +67,7 @@ function promptSnapshot(value,compilation){
 const submissionStateLabels={submitting:'提交意图已登记',accepted:'服务已接受',completed:'调用已返回'};
 const modelCallPhaseLabels={requesting:'请求中',returned:'调用已返回',failed:'请求失败',cancelled:'请求已停止'};
 const modelCallCapabilityLabels={text:'文本辅助调用',vision:'视觉辅助调用'};
+const modelCallRoleLabels={copy:'文案生成',review:'文案审核与优化',reasoning:'推理规划'};
 function promptExpertModelEvidence(stage,run){
   if(stage==='voice')return null;
   const showSubmission=['image','video'].includes(stage),remote=showSubmission?asObject(run?.remote):null;
@@ -75,7 +76,8 @@ function promptExpertModelEvidence(stage,run){
     const item=asObject(call);if(!item)return [];
     const capability=text(item.capability),model=text(item.model),phase=text(item.phase),returnedModel=text(item.returnedModel);
     if(!capability&&!model&&!phase&&!returnedModel)return [];
-    return [{capability:capability||'能力未记录',capabilityLabel:modelCallCapabilityLabels[capability]||capability||'能力未记录',model:model||'请求模型未记录',phase:phase||'未记录',phaseLabel:modelCallPhaseLabels[phase]||'调用阶段未记录',returnedModel:returnedModel||'服务端未报告'}];
+    const role=['copy','review','reasoning'].includes(item.role)?item.role:'';
+    return [{capability:capability||'能力未记录',capabilityLabel:modelCallRoleLabels[role]||modelCallCapabilityLabels[capability]||capability||'能力未记录',...(role?{role}:{}),model:model||'请求模型未记录',phase:phase||'未记录',phaseLabel:modelCallPhaseLabels[phase]||'调用阶段未记录',returnedModel:returnedModel||'服务端未报告'}];
   });
   if(!showSubmission&&!modelCalls.length)return null;
   const submissionState=text(first(remote?.submissionState,remoteExecution.phase));

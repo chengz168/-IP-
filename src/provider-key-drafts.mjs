@@ -1,4 +1,4 @@
-export const keyCapabilities=['text','vision','tts','asr','image','video','avatar','clone','extract','brain'];
+export const keyCapabilities=['text','textCopy','textReview','textReasoning','vision','tts','asr','image','video','avatar','clone','extract','brain'];
 export function createKeyDrafts(){return Object.fromEntries(keyCapabilities.map(scope=>[scope,{action:'keep',value:'',error:''}]));}
 export function keyChanges(drafts,{validate=false,only}={}){
  const changes={};

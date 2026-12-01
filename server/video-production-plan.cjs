@@ -120,28 +120,30 @@ function validateResult(value,input){
 }
 async function inferProductionPlan({draft,reference,providers,ctx={}}){
  ctx.signal?.throwIfAborted();const input=productionInput(draft,{reference}),suggestion=ruleSuggestion(input);
- const fallback=(reason,modelEvidence)=>makePlan(input,suggestion,{status:'fallback',reason:'未完成本地语义判断：'+reason+'。当前为规则建议：'+suggestion.reason,modelEvidence});
+ const roles=require('./text-model-routing.mjs').normalizeTextRoles(providers?.config?.()?.textRoles),route=roles.enabled?roles.reasoning:null;
+ const fallback=(reason,modelEvidence)=>makePlan(input,suggestion,{status:'fallback',reason:(route?'未完成模型语义判断：':'未完成本地语义判断：')+reason+'。当前为规则建议：'+suggestion.reason,modelEvidence});
  if(!input.text.trim())return fallback('没有可判断的最终文案');
- let config;try{config=localConfiguration(providers);}catch{return fallback('本地文本配置不可读取');}
+ let config;try{config=route?{...route,textProtocol:'compatible'}:localConfiguration(providers);}catch{return fallback('本地文本配置不可读取');}
  if(!config)return fallback('当前未配置可用的回环地址本地文本模型，未调用云服务');
  const effectiveSystem=system+'\n参考中的抽象方法只供制作方式规划，不能作为当前任务的实体、参数或性能事实；evidenceSha256仅为报告修订校验指纹，不是内容证据。\n题材枚举释义：'+JSON.stringify(contentTypeCatalog().map(({id,name})=>({id,name})))+'。优先选与完整正文含义匹配的题材，仅在确实无法判断时选unknown；例如解释原理或概念可选knowledge，不要求原文必须出现“科普”二字。';
  const user=JSON.stringify(input),bytes=Buffer.byteLength(effectiveSystem+user,'utf8'),context=Number(config.textContextTokens)||32768;
  if(input.text.length>MAX_SOURCE||bytes>MAX_INPUT_BYTES||bytes+1400+512>context)return fallback('完整文案与参考超过本次保守上下文预算，未截断正文或提交模型');
- let response;const settings={schema,maxTokens:1400,thinking:false,temperature:0};
+ let response;const settings={schema,maxTokens:1400,thinking:false,temperature:0,...(route?{role:'reasoning',textRolesSnapshot:roles}:{})};
  try{
-  ctx.signal?.throwIfAborted();ctx.progress?.(10,'正在用本地模型理解文案并选择制作方式');
-  const currentConfig=localConfiguration(providers);if(!currentConfig||currentConfig.baseUrl!==config.baseUrl||currentConfig.model!==config.model||currentConfig.textProtocol!==config.textProtocol)return fallback('本地模型配置在准备期间发生变化，未提交请求');
+  ctx.signal?.throwIfAborted();ctx.progress?.(10,route?'正在用推理模型分析文案并选择制作方式':'正在用本地模型理解文案并选择制作方式');
+  if(!route){const currentConfig=localConfiguration(providers);if(!currentConfig||currentConfig.baseUrl!==config.baseUrl||currentConfig.model!==config.model||currentConfig.textProtocol!==config.textProtocol)return fallback('本地模型配置在准备期间发生变化，未提交请求');}
   response=await providers.text(effectiveSystem,user,ctx,settings);ctx.signal?.throwIfAborted();
-  if(typeof response?.text!=='string'||response.text.length>16000)throw Error('本地模型没有返回有效制作方案');
+  if(route&&JSON.stringify(roles)!==JSON.stringify(require('./text-model-routing.mjs').normalizeTextRoles(providers.config().textRoles)))throw Error('分阶段模型配置已变化，请重新生成制作方案');
+  if(typeof response?.text!=='string'||response.text.length>16000)throw Error('模型没有返回有效制作方案');
   const raw=response.text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');let value=validateResult(JSON.parse(raw),input);
   const explicit=explicitPresentation(input);if(explicit&&explicit.presentation!==value.presentation)value={...value,presentation:explicit.presentation,reason:explicit.reason,quotes:[{source:explicit.source,quote:explicit.quote}],confidence:'high',narrationMode:['visual-story','drama'].includes(explicit.presentation)?'none':'upstream'};
   // 明确的角色剧情或无旁白要求独立约束声音策略，同类型模型建议也不能恢复整段旁白。
   if(explicit&&['visual-story','drama'].includes(explicit.presentation))value={...value,narrationMode:'none'};
   const presenterEvidence=explicit?.presentation==='talking-head'||/(?:人物|主持人|讲解者|本人|我).{0,12}(?:出镜|对着镜头|面对镜头)|(?:出镜|对着镜头).{0,8}(?:讲解|说话|介绍)/.test(positiveClauses([input.text,...(input.reference?.visualObservations||[]).map(row=>row.description)].join('\n')));
   if(value.presentation==='talking-head'&&!presenterEvidence)value={...value,presentation:'narrated-scenes',narrationMode:'upstream',reason:'原文依据未明确人物出镜；台词用于旁白，采用分镜画面承接正文',confidence:value.confidence==='high'?'medium':value.confidence};
-  const evidence={model:String(config.model),protocol:config.textProtocol||'compatible',prompt:{system:effectiveSystem,user},responseText:response.text,quotes:value.quotes,...(value.rejectedQuotes?{rejectedQuotes:value.rejectedQuotes}:{}),parameters:{maxTokens:1400,thinking:false,temperature:0},requestId:typeof response.requestId==='string'?response.requestId:'',...(response.usage?{usage:response.usage}:{})};
+  const evidence={model:String(config.model),protocol:config.textProtocol||'compatible',...(route?{role:'reasoning',...(response.returnedModel?{returnedModel:response.returnedModel}:{})}:{}),prompt:{system:effectiveSystem,user},responseText:response.text,quotes:value.quotes,...(value.rejectedQuotes?{rejectedQuotes:value.rejectedQuotes}:{}),parameters:{maxTokens:1400,thinking:false,temperature:0},requestId:typeof response.requestId==='string'?response.requestId:'',...(response.usage?{usage:response.usage}:{})};
   return makePlan(input,value,{status:'inferred',modelEvidence:evidence});
- }catch(error){ctx.signal?.throwIfAborted();if(error?.name==='AbortError')throw error;return fallback('本地模型请求或依据校验失败：'+String(error?.message||'未知错误').slice(0,400),{model:String(config.model),failed:true,...(typeof response?.text==='string'?{responseText:response.text.slice(0,16000)}:{})});}
+ }catch(error){ctx.signal?.throwIfAborted();if(error?.name==='AbortError'||route)throw error;return fallback('本地模型请求或依据校验失败：'+String(error?.message||'未知错误').slice(0,400),{model:String(config.model),failed:true,...(typeof response?.text==='string'?{responseText:response.text.slice(0,16000)}:{})});}
 }
 function currentPlan(draft){
  const plan=draft?.video?.productionPlan;if(!plan||plan.version!==VERSION||!['inferred','fallback'].includes(plan.status)||!presentations.includes(plan.presentation)||!['single','multi','story','product'].includes(plan.mode)||!narrationModes.includes(plan.narrationMode)||!confidences.includes(plan.confidence)||plan.qualityAccepted!==false)return null;

@@ -4,6 +4,11 @@ import {rewriteUnits,unitSchema,assembleUnits} from './rewrite-units.mjs';
 import {creativePresetPrompt} from './creative-presets.mjs';
 
 export async function generateRewrite(providers,input,ctx){
+ const snapshot=input.generation.textRoles;
+ if(snapshot){
+  const original=providers;
+  providers={text:(system,user,context,options)=>original.text(system,user,context,{...options,role:'copy',textRolesSnapshot:snapshot})};
+ }
  const request=rewriteRequest(input),reference=input.template.source?.kind==='reference-visible';
  if(!reference)return (await import('./rewrite-length-adjustment.mjs')).generateLengthAdjustedRewrite(providers,input,ctx,request);
  const execution=rewriteExecutionSystem(input);

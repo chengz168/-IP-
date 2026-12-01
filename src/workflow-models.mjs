@@ -10,8 +10,9 @@ function location(protocol,url){
 }
 const row=(purpose,model,protocol,url,note='')=>({purpose,model:name(model)||'尚未配置模型',version:modelVersion(model),source:location(protocol,url),protocol:name(protocol)||'协议待确认',note});
 const tool=(purpose,model,note='')=>({purpose,model,version:modelVersion(model),source:'本地处理 · 不调用生成模型',protocol:'本地处理',note});
-function textRow(data,draft,purpose,kind){
+function textRow(data,draft,purpose,kind,role){
  const p=data.settings?.provider||{};let selected;
+ if(role&&p.textRoles?.enabled){const route=p.textRoles[role];return row(purpose,route?.model,'compatible',route?.baseUrl,'使用分阶段模型设置');}
  try{selected=kind?resolvePrompt(kind,data,draft.template):null;}catch{}
  return row(purpose,selected?.model||p.model,p.textProtocol||'compatible',p.baseUrl,selected?.model?'使用所选提示词指定的模型':'使用文本模型设置');
 }
@@ -21,14 +22,15 @@ function visionRow(p){return row('画面理解',p.visionModel,p.visionProtocol||
 // 这里只读取配置，不探测模型、不提交生成，也不根据历史配置推测实际调用。
 export function configuredStepModels(data,draft,step){
  const p=data.settings?.provider||{},tab=draft.tab||'extract';
+ const review=()=>p.textRoles?.enabled?[textRow(data,draft,'文案审核与优化',undefined,'review')]:[];
  if(step===0){
-  if(tab==='topic'||tab==='marketing')return [textRow(data,draft,tab==='topic'?'选题与文案':'营销文案',tab)];
-  if(tab==='product')return [tool('商品资料采集','页面 / 图片解析'),visionRow(p),textRow(data,draft,'商品脚本')];
+  if(tab==='topic'||tab==='marketing')return [textRow(data,draft,tab==='topic'?'选题与文案':'营销文案',tab,'copy'),...review()];
+  if(tab==='product')return [tool('商品资料采集','页面 / 图片解析'),visionRow(p),textRow(data,draft,'商品脚本',undefined,'copy'),...review()];
   if(tab==='brain')return [asrRow(p),visionRow(p),textRow(data,draft,'风格分析 / 选题 / 文案')];
-  if(tab==='ref-analysis')return [asrRow(p),visionRow(p),textRow(data,draft,'结构拆解 / 脚本创作')];
+  if(tab==='ref-analysis')return [asrRow(p),visionRow(p),...(p.textRoles?.enabled?[textRow(data,draft,'结构拆解',undefined,'reasoning'),textRow(data,draft,'脚本创作',undefined,'copy'),...review()]:[textRow(data,draft,'结构拆解 / 脚本创作')])];
   return [(p.extractProtocol||(p.extractUrl?'bridge':'local'))==='bridge'?{purpose:'链接提取',model:'外部提取服务（内部模型未提供）',version:'',source:'外部服务',protocol:'外部服务',note:'服务未返回模型时不推测'}:tool('链接提取','浏览器解析 / yt-dlp','解析链接本身不使用创作模型'),asrRow(p)];
  }
- if(step===1)return [textRow(data,draft,'文案改写','rewrite'),textRow(data,draft,'AI法务 / 翻译','legal')];
+ if(step===1)return [textRow(data,draft,'文案改写','rewrite','copy'),...review(),textRow(data,draft,'AI法务 / 翻译','legal')];
  if(step===2){
   const v=draft.voice||{};
   if(p.ttsProtocol==='windows')return [row('配音','Windows 系统语音 · '+(v.systemVoice||p.systemVoice||'系统默认音色'),'windows','')];
@@ -36,9 +38,9 @@ export function configuredStepModels(data,draft,step){
   return [row('配音',p.ttsProtocol==='indextts-local'?'IndexTTS-2.5':v.model==='classic'?(p.ttsClassicModel||p.ttsModel):(p.ttsFastModel||p.ttsModel),p.ttsProtocol,p.ttsBaseUrl||p.baseUrl,(data.voices||[]).find(item=>item.id===v.profile)?.name?'音色：'+data.voices.find(item=>item.id===v.profile).name:'尚未选择音色')];
  }
  if(step===3){
-  if(!['story','product'].includes(draft.video?.mode))return [p.avatarProtocol==='comfy-h3'?row('人物视频','MiniMax H3 · minimax_h3_fl2va_pruned_int8_convrot.safetensors',p.avatarProtocol,p.avatarUrl):p.avatarProtocol==='musetalk-local'?row('人物口型','MuseTalk 1.5',p.avatarProtocol,''):row('人物视频',draft.video?.model,p.avatarProtocol,p.avatarUrl,'服务桥版本标识；内部模型以服务返回凭据为准')];
+  if(!['story','product'].includes(draft.video?.mode))return [...(p.textRoles?.enabled&&draft.video?.routing?.policy==='auto'?[textRow(data,draft,'自动选择制作方式',undefined,'reasoning')]:[]),p.avatarProtocol==='comfy-h3'?row('人物视频','MiniMax H3 · minimax_h3_fl2va_pruned_int8_convrot.safetensors',p.avatarProtocol,p.avatarUrl):p.avatarProtocol==='musetalk-local'?row('人物口型','MuseTalk 1.5',p.avatarProtocol,''):row('人物视频',draft.video?.model,p.avatarProtocol,p.avatarUrl,'服务桥版本标识；内部模型以服务返回凭据为准')];
   const localImage=(p.storyImageProtocol||'comfy')==='comfy',z=p.storyImageArchitecture==='z-image-turbo';
-  const rows=[textRow(data,draft,'拆集 / 分镜 / 资产描述'),row('资产与镜头图片',localImage?(z?(p.storyImageZUnet||'z_image_turbo_bf16.safetensors'):(p.storyImageModel||'sd_xl_base_1.0.safetensors')):p.storyImageModel,p.storyImageProtocol||'comfy',p.storyImageBaseUrl||(localImage?'http://127.0.0.1:8188':''))];
+  const rows=[textRow(data,draft,'拆集 / 分镜 / 资产描述',undefined,'reasoning'),row('资产与镜头图片',localImage?(z?(p.storyImageZUnet||'z_image_turbo_bf16.safetensors'):(p.storyImageModel||'sd_xl_base_1.0.safetensors')):p.storyImageModel,p.storyImageProtocol||'comfy',p.storyImageBaseUrl||(localImage?'http://127.0.0.1:8188':''))];
   const protocol=p.storyVideoProtocol||'comfy-h3';
   if(protocol==='comfy-wan22')rows.push(row('镜头视频',p.storyWanModel||'wan2.2_ti2v_5B_fp16.safetensors',protocol,p.storyVideoBaseUrl||'http://127.0.0.1:8188','Wan 2.2 · 首帧生成'));
   else if(protocol==='comfy-h3')rows.push(row('首尾帧视频',p.storyVideoModel||'minimax_h3_fl2va_pruned_int8_convrot.safetensors',protocol,p.storyVideoBaseUrl||'http://127.0.0.1:8188','按镜头选择的参考方式调用'),row('资产参考视频',p.storyReferenceVideoModel||'minimax_h3_ref2va_pruned_int8_convrot.safetensors',protocol,p.storyVideoBaseUrl||'http://127.0.0.1:8188','仅资产参考模式调用'));
@@ -50,9 +52,9 @@ export function configuredStepModels(data,draft,step){
  return [{purpose:'发布 / 导出',model:'平台接口 / 本地素材打包',source:'不调用生成模型',note:'发布步骤本身不重新生成视频'}];
 }
 
-const stageTypes=[['extract','reference-analysis','reference-script','brain-study','brain-topics','brain-copies','copy-topics','copy-topic-candidates','marketing','topic','product-collect','product-script'],['rewrite','legal','translate'],['speech','speech-test'],['avatar','avatar-optimize','video-plan','story-split-episodes','story-split-shots','story-extract-assets','story-image','story-video','story-compose','story-translation','product-shot-design','product-introduction','product-video'],['transcribe','subtitle-proofread','render'],['title','cover'],['publish','publish-metadata']];
+const stageTypes=[['extract','reference-analysis','reference-script','brain-study','brain-topics','brain-copies','copy-topics','copy-topic-candidates','copy-marketing-candidates','marketing','topic','product-collect','product-script'],['rewrite','legal','translate'],['speech','speech-test'],['avatar','avatar-optimize','video-plan','story-split-episodes','story-split-shots','story-extract-assets','story-image','story-video','story-shot-speech','story-compose','story-translation','product-shot-design','product-introduction','product-video'],['transcribe','subtitle-proofread','render'],['title','cover'],['publish','publish-metadata']];
 const statusNames={running:'进行中',queued:'排队中',succeeded:'已返回结果',failed:'失败',cancelled:'已停止',unknown:'结果待确认',stopping:'停止中'};
-const typeNames={extract:'链接文案提取','reference-analysis':'参考视频拆解','reference-script':'参考脚本创作','brain-study':'IP风格学习','brain-topics':'IP选题','brain-copies':'IP文案','copy-topics':'生成选题','copy-topic-candidates':'选题文案',marketing:'营销文案',topic:'选题',rewrite:'改写文案',legal:'AI法务',translate:'文案翻译',speech:'配音','speech-test':'配音试听',avatar:'人物视频','avatar-optimize':'人物优化','video-plan':'自动制作方案','story-split-episodes':'拆集','story-split-shots':'拆分镜头','story-extract-assets':'提取资产','story-image':'生成图片','story-video':'生成镜头视频','story-compose':'合成视频','story-translation':'分镜翻译','product-collect':'商品资料采集','product-script':'商品脚本','product-shot-design':'商品镜头设计','product-introduction':'商品视频方案','product-video':'商品视频',transcribe:'识别字幕','subtitle-proofread':'字幕校对',render:'网感剪辑',title:'生成标题',cover:'封面绘制',publish:'视频发布','publish-metadata':'发布文案'};
+const typeNames={extract:'链接文案提取','reference-analysis':'参考视频拆解','reference-script':'参考脚本创作','brain-study':'IP风格学习','brain-topics':'IP选题','brain-copies':'IP文案','copy-topics':'生成选题','copy-topic-candidates':'选题文案',marketing:'营销文案',topic:'选题',rewrite:'改写文案',legal:'AI法务',translate:'文案翻译',speech:'配音','speech-test':'配音试听',avatar:'人物视频','avatar-optimize':'人物优化','video-plan':'自动制作方案','story-split-episodes':'拆集','story-split-shots':'拆分镜头','story-extract-assets':'提取资产','story-image':'生成图片','story-video':'生成镜头视频','story-shot-speech':'本镜画外配音','story-compose':'合成视频','story-translation':'分镜翻译','product-collect':'商品资料采集','product-script':'商品脚本','product-shot-design':'商品镜头设计','product-introduction':'商品视频方案','product-video':'商品视频',transcribe:'识别字幕','subtitle-proofread':'字幕校对',render:'网感剪辑',title:'生成标题',cover:'封面绘制',publish:'视频发布','publish-metadata':'发布文案'};
 const modelKey=(model,protocol)=>JSON.stringify([name(model),name(protocol)||'协议未记录']);
 function modelEvidence(output){
  const items=[],seen=new Set();
@@ -78,7 +80,7 @@ export function stepModelHistory(data,draft,step){
   const calls=(Array.isArray(run.checkpoint?.modelCalls)?run.checkpoint.modelCalls:[]).flatMap((call,index)=>{
    if(!name(call?.model))return [];
    const phase=name(call.phase)||'unknown',label=({requesting:'正在请求',returned:'已收到响应',failed:'请求失败',cancelled:'请求已停止'})[phase]||'请求阶段未知';
-   return [{model:name(call.model),protocol:name(call.protocol)||'协议未记录',phase,requestIndex:index+1,evidence:'第 '+(index+1)+' 次请求 · '+label,...(name(call.version||call.modelVersion)?{version:name(call.version||call.modelVersion)}:{}),...(name(call.returnedModel)?{returnedModel:name(call.returnedModel)}:{})}];
+   return [{model:name(call.model),protocol:name(call.protocol)||'协议未记录',phase,requestIndex:index+1,evidence:'第 '+(index+1)+' 次请求 · '+label,...(['copy','review','reasoning'].includes(call.role)?{role:call.role}:{}),...(name(call.version||call.modelVersion)?{version:name(call.version||call.modelVersion)}:{}),...(name(call.returnedModel)?{returnedModel:name(call.returnedModel)}:{})}];
   });
   const called=new Set(calls.map(item=>modelKey(item.model,item.protocol))),frozen=run.parameters?.input;
   // 请求、响应元数据可由逐次调用凭据替代，真实产物凭据仍单独保留。

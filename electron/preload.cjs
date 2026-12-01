@@ -35,7 +35,7 @@ actions.add('restoreCaptionHistory');
 for(const action of ['copyTopics','copyCandidates','useCopyCandidate'])actions.add(action);
 actions.add('coverFontData');actions.add('saveCoverDefault');
 actions.add('coverSourceSize');
-for(const action of ['saveStory','splitStoryEpisodes','splitStoryShots','extractStoryAssets','generateStoryImage','generateStoryAssetImages','selectStoryImage','generateStoryVideo','selectStoryVideo','composeStoryEpisode','useStoryEpisode','saveStoryModels','checkStoryModels'])actions.add(action);
+for(const action of ['saveStory','splitStoryEpisodes','splitStoryShots','extractStoryAssets','generateStoryImage','generateStoryAssetImages','selectStoryImage','generateStoryVideo','selectStoryVideo','generateStoryShotSpeech','selectStoryShotSpeech','composeStoryEpisode','useStoryEpisode','saveStoryModels','checkStoryModels'])actions.add(action);
 actions.add('queryStoryResult');
 actions.add('alignStoryNarration');
 actions.add('previewStoryProductBinding');actions.add('confirmStoryProductBinding');actions.add('clearStoryProductBinding');

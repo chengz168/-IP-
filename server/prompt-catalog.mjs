@@ -1,5 +1,6 @@
 import {referencePrompts} from './reference-prompts.mjs';
 import {selectDefaultCopyId} from './prompt-default.mjs';
+import {normalizeTextRoles} from './text-model-routing.mjs';
 
 // 目录和选择规则由界面、手动操作与后台流程共用；不会在读取时改写已有数据。
 const policies={
@@ -24,4 +25,4 @@ export function textTimeoutSeconds(provider={}){
  if(!Number.isInteger(seconds)||seconds<30||seconds>1800)throw Error('文本等待时间需为30至1800的整数秒，或留空使用默认值');
  return seconds;
 }
-export function generationConfig(data,template){const provider=data.settings?.provider||{};return {protocol:provider.textProtocol||'compatible',baseUrl:provider.baseUrl||'',model:template?.model||provider.model||'',textMaxTokens:provider.textMaxTokens||'',textContextTokens:provider.textContextTokens||'',textTimeoutSeconds:textTimeoutSeconds(provider)};}
+export function generationConfig(data,template,role){const provider=data.settings?.provider||{},roles=role?normalizeTextRoles(provider.textRoles):null,route=roles?.enabled?roles[role]:null;return {protocol:route?'compatible':provider.textProtocol||'compatible',baseUrl:route?.baseUrl||provider.baseUrl||'',model:route?.model||template?.model||provider.model||'',textMaxTokens:route?route.maxTokens:provider.textMaxTokens||'',textContextTokens:route?'':provider.textContextTokens||'',textTimeoutSeconds:textTimeoutSeconds(route?{...provider,textProtocol:'compatible'}:provider),...(route?{textRoles:roles}:{})};}

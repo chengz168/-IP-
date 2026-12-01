@@ -1,5 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const capabilityKeys=['text','vision','tts','asr','image','video','avatar','clone','extract','brain'];
+const textRoleKeyScopes=['textCopy','textReview','textReasoning'];
+const capabilityKeys=['text','vision','tts','asr','image','video','avatar','clone','extract','brain',...textRoleKeyScopes];
 const scopes=['global',...capabilityKeys];
 function checkedChanges(changes){
  if(!changes||typeof changes!=='object'||Array.isArray(changes))throw Error('服务密钥参数无效');
@@ -13,6 +14,8 @@ function checkedChanges(changes){
 async function effectiveKey(secrets,scope='global'){
  if(!scopes.includes(scope))throw Error('未知服务密钥能力');
  const own=scope!=='global'&&secrets.getScoped?await secrets.getScoped(scope):'';
+ // 文本角色可能指向不同服务商，不能把共享密钥发送给另一角色地址。
+ if(textRoleKeyScopes.includes(scope))return own||'';
  return own||await secrets.get();
 }
 async function keyState(secrets){
@@ -55,4 +58,4 @@ function encryptedSecrets(root,safeStorage){
  }
  return {get:async()=>read().global||'',set:async value=>update({global:value}),getScoped:async scope=>{if(!capabilityKeys.includes(scope))throw Error('未知服务密钥能力');return read()[scope]||'';},update:async changes=>update(changes)};
 }
-module.exports={capabilityKeys,checkedChanges,effectiveKey,keyState,saveKeys,memorySecrets,encryptedSecrets};
+module.exports={capabilityKeys,textRoleKeyScopes,checkedChanges,effectiveKey,keyState,saveKeys,memorySecrets,encryptedSecrets};

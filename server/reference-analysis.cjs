@@ -76,7 +76,7 @@ function validateAnalysis(value,transcript,duration,visual={},source={}){
  return {contentType,audioRole:source.hasAudio===false?'源视频没有音轨，本报告只有采样画面分析。':value.audioRole?required(value.audioRole,'音轨角色',1500):'仅有识别文字，未独立确认音轨角色。',summary:required(value.summary,'内容摘要'),hook,sections,ending,reusableStructure:value.reusableStructure.map(v=>required(v,'结构条目',1000)),uncertainties:[...new Set([...uncertainties,...warnings])]};
 }
 async function requestAnalysis(providers,user,collected,ctx,evidence){
- const options={schema:analysisSchema(collected),maxTokens:6000,temperature:0.1};evidence.prompt.schema=options.schema;
+ const options={schema:analysisSchema(collected),maxTokens:6000,temperature:0.1,role:'reasoning',textRolesSnapshot:require('./text-role-review.cjs').textRolesSnapshot(providers.config?.())};evidence.prompt.schema=options.schema;
  let result=await providers.text(analysisSystem,user,ctx,options);evidence.response=result;
  for(let attempt=0;attempt<2;attempt++){
   ctx.signal.throwIfAborted();
@@ -144,7 +144,7 @@ class ReferenceAnalysis{
  async create({id,runId,brief}){
   brief=required(brief,'创作要求',10000);
   return this.locked(id,async()=>{
-   const record=this.report(id,runId,'reference-analysis'),report=record.output,config=configuration(this.providers);
+   const record=this.report(id,runId,'reference-analysis'),report=record.output,config=configuration(this.providers),{reviewCopy,copyOptions,textRolesSnapshot}=require('./text-role-review.cjs'),settings=textRolesSnapshot(this.providers.config());
    if(!await this.current(id,report))throw Error('来源或文案输入已经变化，请重新解析');
    assertFactBasis(factBasis(report,this.visualFactsReview(record)));
    const assetId=report.source.assetId;if(assetId)this.locks.add(assetId);
@@ -155,7 +155,11 @@ class ReferenceAnalysis{
     const creativePreset=resolveCreativePreset(this.store.draft(id),'script',{kind:'reference',sourceKind:'reference-video',content:brief,analysis:report.analysis});prompt.system+=creativePresetPrompt(creativePreset);
     const evidence={prompt:{...prompt,version:'reference-script-facts-v2'},factBasis:context.basis,creativePreset,contentProfile:creativePreset.contentProfile};
     try{
-     const result=await this.providers.text(prompt.system,prompt.user,ctx,{maxTokens:6000,temperature:.55});evidence.response=result;ctx.signal.throwIfAborted();
+     let result=await this.providers.text(prompt.system,prompt.user,ctx,{maxTokens:6000,temperature:.55,...copyOptions(settings)});evidence.response=result;ctx.signal.throwIfAborted();
+     if(settings.enabled&&config===configuration(this.providers)&&await this.current(id,report,ctx)){
+      result=await reviewCopy(this.providers,{result,source:context.user,ctx,settings,validate:text=>{if(required(text,'优化后的正文',20000).length<20)throw Error('创作正文过短');assertScriptQuality(text,context.basis);}});
+      evidence.response=result;
+     }
      const text=required(result.text,'创作正文',20000);if(text.length<20)throw Error('创作正文过短，未接受该结果');
      evidence.scriptQuality=assertScriptQuality(text,context.basis);
      const output={text,sourceRunId:runId,inputSignature:report.inputSignature,source:report.source,brief,evidence,creativePreset,contentProfile:creativePreset.contentProfile,factBasisSha256:context.basis.sha256,qualityAccepted:false};

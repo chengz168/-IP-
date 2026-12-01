@@ -5,8 +5,15 @@ const {setTimeout:sleep}=require('node:timers/promises');
 const {capabilityBaseUrl}=require('./provider-endpoints.mjs');
 const {effectiveKey}=require('./provider-keys.cjs');
 const {textTimeoutSeconds}=require('./prompt-catalog.mjs');
+const {textRoleConfig,normalizeTextRoles}=require('./text-model-routing.mjs');
 
 const address=value=>{let url;try{url=new URL(value);}catch{throw new Error('服务地址无效，请在模型设置中填写完整地址');}if(!['http:','https:'].includes(url.protocol))throw new Error('服务地址仅支持HTTP或HTTPS');return url.toString().replace(/\/$/,'');};
+const redactValue=(value,secret)=>{
+ if(typeof value==='string')return value.split(secret).join('[已隐藏]');
+ if(Array.isArray(value))return value.map(item=>redactValue(item,secret));
+ if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>[key.split(secret).join('[已隐藏]'),redactValue(item,secret)]));
+ return value;
+};
 // 协议决定请求格式，回环地址才表示本机免费服务；远程Ollama仍受云端额度约束。
 const localOllama=(local,base)=>local&&['localhost','127.0.0.1','[::1]'].includes(new URL(address(base)).hostname);
 class Providers{
@@ -19,7 +26,7 @@ class Providers{
     const localService=this.store.localEnvironment?.ollamaFor(url);if(localService)await this.store.localEnvironment.ensureOllama(localService.baseUrl,ctx);
     const deadline=AbortSignal.timeout(timeoutMs),signal=ctx.signal?AbortSignal.any([ctx.signal,deadline]):deadline;let response;
     try{response=await fetch(address(url),{...options,signal});}catch(e){throw new Error(ctx.signal?.aborted||e.name==='AbortError'?'请求已停止':deadline.aborted||e.name==='TimeoutError'?'模型服务请求超时':'无法连接模型服务，请检查地址与网络');}
-    if(!response.ok){let message='';try{const data=await response.json();message=data.error?.message||data.message||'';}catch{}if(ctx.signal?.aborted)throw Error('请求已停止');if(deadline.aborted)throw Error('模型服务请求超时');throw new Error('模型服务返回HTTP '+response.status+(message?'：'+message.slice(0,500):''));}return response;
+    if(!response.ok){let message='';if(!ctx.redactProviderErrors)try{const data=await response.json();message=data.error?.message||data.message||'';}catch{}if(ctx.signal?.aborted)throw Error('请求已停止');if(deadline.aborted)throw Error('模型服务请求超时');throw new Error('模型服务返回HTTP '+response.status+(message?'：'+message.slice(0,500):''));}return response;
   }
   async test(ctx={}){const config=this.config();if(!config.baseUrl)throw new Error('请先配置模型服务地址');const local=config.textProtocol==='ollama',base=address(config.baseUrl),r=await this.request(local?base.replace(/\/v1$/,'')+'/api/tags':base+'/models',{headers:local?{}:await this.headers('text')},ctx);const data=await r.json();return {connected:true,models:local?(data.models||[]).map(m=>m.name||m.model):(data.data||[]).map(m=>m.id)};}
   async vision(system,user,images,ctx,{schema}={}){
@@ -43,15 +50,21 @@ class Providers{
     return {text,model,protocol:local?'ollama':'compatible',requestId:data.id||'',usage,...(usageRecord&&!usageRecord.local?{usageRecord}:{})};
     }catch(error){modelCall?.(ctx?.signal?.aborted?'cancelled':'failed');if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
   }
-  async text(system,user,ctx,{schema,model,temperature,maxTokens,thinking,presencePenalty}={}){
+  async text(system,user,ctx,{schema,model,temperature,maxTokens,thinking,presencePenalty,role,textRolesSnapshot}={}){
+    ctx?.signal?.throwIfAborted();
     // 固定本次任务的经验快照，后续修改只影响新任务；不介入取证、校对或图像模型。
-    const learning=ctx?.creativeLearning;user+=require('./creative-learning.mjs').learningPrompt(learning);
-    const techniques=ctx?.techniqueLearning;user+=require('./reference-techniques.cjs').techniquesPrompt(techniques);
-    const config=this.config(),requestedModel=model||config.model;if(!config.baseUrl||!requestedModel)throw new Error('请在设置 → 模型设置中配置文本服务地址和模型名称');
-    const local=config.textProtocol==='ollama',transportTimeoutMs=textTimeoutSeconds(config)*1000;
+    const learning=role==='review'?undefined:ctx?.creativeLearning;user+=require('./creative-learning.mjs').learningPrompt(learning);
+    const techniques=role==='review'?undefined:ctx?.techniqueLearning;user+=require('./reference-techniques.cjs').techniquesPrompt(techniques);
+    const config=structuredClone(this.config()),snapshot=textRolesSnapshot??ctx?.textRolesSnapshot;
+    const assertCurrent=()=>{if(!role)return;if(this.store.savingTextRoleConfig)throw Error('分阶段模型配置正在保存，请稍后重新发起任务');if(snapshot&&JSON.stringify(normalizeTextRoles(this.config().textRoles))!==JSON.stringify(normalizeTextRoles(snapshot)))throw Error('分阶段模型配置已变化，请重新发起任务');};
+    assertCurrent();
+    const route=role===undefined?null:textRoleConfig(config,role),requestedModel=route?.model||model||config.model,baseUrl=route?.baseUrl||config.baseUrl;
+    if(!baseUrl||!requestedModel)throw new Error('请在设置 → 模型设置中配置文本服务地址和模型名称');
+    const local=!route&&config.textProtocol==='ollama',transportTimeoutMs=textTimeoutSeconds(route?{...config,textProtocol:'compatible'}:config)*1000;
     if(thinking!==undefined&&typeof thinking!=='boolean')throw Error('本地思考开关需为布尔值');
     if(presencePenalty!==undefined&&(!Number.isFinite(presencePenalty)||presencePenalty<0||presencePenalty>2))throw Error('重复主题惩罚需在0至2之间');
-    const configuredLimit=config.textMaxTokens?Number(config.textMaxTokens):undefined;
+    // 角色使用独立输出上限，避免旧本地模型的小预算截短云端长稿和审核稿。
+    const configuredLimit=route?(route.maxTokens?Number(route.maxTokens):undefined):(config.textMaxTokens?Number(config.textMaxTokens):undefined);
     if(maxTokens!==undefined&&(!Number.isInteger(maxTokens)||maxTokens<64||maxTokens>32768))throw new Error('单次文本输出上限需为64至32768的整数');
     if(temperature!==undefined&&(!Number.isFinite(temperature)||temperature<0||temperature>2))throw new Error('文本温度需在0至2之间');
     const limit=maxTokens===undefined?(configuredLimit??2048):Math.min(maxTokens,configuredLimit??maxTokens);
@@ -65,13 +78,18 @@ class Providers{
       if(budget>context)throw new Error('文案超过本地上下文的保守预算，请缩短文案或增大上下文长度');
     }
     const body=local?{model:requestedModel,messages,stream:false,think:thinking??false,...(schema?{format:schema}:{}),options:{num_predict:limit||2048,...(context?{num_ctx:context}:{}),...(presencePenalty!==undefined?{presence_penalty:presencePenalty}:{}),...(temperature!==undefined?{temperature}:schema?{temperature:0}:{})}}:{model:requestedModel,messages,stream:false,...(limit?{max_tokens:limit}:{}),...(temperature!==undefined?{temperature}:{}),...(schema?{response_format:{type:'json_schema',json_schema:{name:'subtitle_auxiliary',strict:true,schema}}}:{})};
-    const endpoint=local?address(config.baseUrl).replace(/\/v1$/,'')+'/api/chat':address(config.baseUrl)+'/chat/completions';
-    const headers={...(local?{}:await this.headers('text')),'Content-Type':'application/json'},ticket=this.usageGuard?.reserve({capability:'text',protocol:localOllama(local,config.baseUrl)?'ollama':'compatible',reservedTokens:Buffer.byteLength(system+user,'utf8')+(limit||2048)});let settled=false;
-    let modelCall;try{
-    ctx?.signal?.throwIfAborted();ctx?.learningUsed?.();ctx?.techniquesUsed?.();
-    modelCall=require('./model-call-evidence.cjs').beginModelCall(ctx,{capability:'text',model:requestedModel,protocol:local?'ollama':'compatible'});
-    const response=await this.request(endpoint,{method:'POST',headers,body:JSON.stringify(body)},ctx,transportTimeoutMs);
-    let data;try{data=await response.json();}catch(error){if(ctx?.signal?.aborted)throw Error('请求已停止');if(error.name==='AbortError'||error.name==='TimeoutError')throw Error('模型服务请求超时');throw error;}const text=local?data.message?.content:data.choices?.[0]?.message?.content;
+    const endpoint=local?address(baseUrl).replace(/\/v1$/,'')+'/api/chat':address(baseUrl)+'/chat/completions';
+    const keyScope=route?{copy:'textCopy',review:'textReview',reasoning:'textReasoning'}[role]:'text';
+    const headers={...(local?{}:await this.headers(keyScope)),'Content-Type':'application/json'};
+    ctx?.signal?.throwIfAborted();
+    assertCurrent();
+    if(route&&!headers.Authorization)throw Error({copy:'文案创作',review:'文案审核',reasoning:'推理规划'}[role]+'缺少独立服务密钥，请在模型设置中配置后重试');
+    const ticket=this.usageGuard?.reserve({capability:'text',protocol:localOllama(local,baseUrl)?'ollama':'compatible',reservedTokens:Buffer.byteLength(system+user,'utf8')+(limit||2048)});let settled=false;
+    let modelCall,returnedModel;try{
+    ctx?.signal?.throwIfAborted();if(role!=='review'){ctx?.learningUsed?.();ctx?.techniquesUsed?.();}
+    modelCall=require('./model-call-evidence.cjs').beginModelCall(ctx,{capability:'text',model:requestedModel,protocol:local?'ollama':'compatible',...(route?{role}:{})});
+    const response=await this.request(endpoint,{method:'POST',headers,body:JSON.stringify(body),...(route?{redirect:'error'}:{})},route?{...ctx,redactProviderErrors:true}:ctx,transportTimeoutMs);
+    let data;try{data=await response.json();if(route){if(!data||typeof data!=='object'||Array.isArray(data))throw Error('无效响应');data=redactValue(data,headers.Authorization.slice(7));}}catch(error){if(ctx?.signal?.aborted)throw Error('请求已停止');if(error.name==='AbortError'||error.name==='TimeoutError')throw Error('模型服务请求超时');if(route)throw Error('模型服务未返回有效JSON，原结果保留');throw error;}returnedModel=data.model;const text=local?data.message?.content:data.choices?.[0]?.message?.content;
     const finishReason=local?data.done_reason:data.choices?.[0]?.finish_reason;
     if(typeof text!=='string'||!text.trim()){
       const error=new Error(finishReason==='length'?'模型已达到输出上限，但尚未生成正文；原文案已保留，请调整模型或输出上限后重试':'模型返回的文案为空或不符合文本接口格式');
@@ -85,10 +103,16 @@ class Providers{
       error.evidence={rawProviderText:text,finishReason,usage:local?{prompt_tokens:data.prompt_eval_count,completion_tokens:data.eval_count}:data.usage||null,requestId:data.id||''};
       throw error;
     }
+    if(route&&finishReason!==undefined&&finishReason!=='stop'){
+      const error=new Error('模型返回了非正常结束状态，文案未采用；原结果已保留');
+      // 兼容未提供终止原因的旧JSON回包；已明确过滤、工具调用或异常结束的正文不能当成完整结果。
+      error.evidence={rawProviderText:text,finishReason,usage:data.usage||null,requestId:data.id||''};
+      throw error;
+    }
     const usage=local?{prompt_tokens:data.prompt_eval_count,completion_tokens:data.eval_count}:data.usage||null;settled=true;const usageRecord=ticket?this.usageGuard.succeed(ticket,usage):null;
     modelCall?.('returned',data.model);
-    return {text,requestId:data.id||'',usage,...(learning?.entries?.length?{creativeLearning:structuredClone(learning)}:{}),...(usageRecord&&!usageRecord.local?{usageRecord}:{}),request:{model:requestedModel,protocol:local?'ollama':'compatible',transportTimeoutMs,messages,parameters:local?{think:body.think,...body.options,...(schema?{format:schema}:{})}:{...(limit?{max_tokens:limit}:{}),...(temperature!==undefined?{temperature}:{}),...(schema?{response_format:body.response_format}:{})}},finishReason};
-    }catch(error){modelCall?.(ctx?.signal?.aborted?'cancelled':'failed');if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
+    return {text,requestId:data.id||'',usage,...(route&&typeof data.model==='string'&&data.model?{returnedModel:data.model}:{}),...(learning?.entries?.length?{creativeLearning:structuredClone(learning)}:{}),...(usageRecord&&!usageRecord.local?{usageRecord}:{}),request:{model:requestedModel,protocol:local?'ollama':'compatible',...(route?{role}:{}),transportTimeoutMs,messages,parameters:local?{think:body.think,...body.options,...(schema?{format:schema}:{})}:{...(limit?{max_tokens:limit}:{}),...(temperature!==undefined?{temperature}:{}),...(schema?{response_format:body.response_format}:{})}},finishReason};
+    }catch(error){modelCall?.(ctx?.signal?.aborted?'cancelled':'failed',returnedModel);if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
   }
   async speech(draft,ctx,context){
     const {speechContext,speechRequest,speechEvidence}=require('./speech-request.cjs');context=context||speechContext(this.store.data);const config=context.provider,request=speechRequest(draft,context);if(config.ttsProtocol==='windows')return new WindowsSpeech(this.store,this.media).synthesize(draft,ctx,config);

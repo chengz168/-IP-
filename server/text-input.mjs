@@ -17,6 +17,7 @@ export function textInput(draft,kind,data){
   kind==='title'?{title:draft.cover.title}:
   ['marketing','topic'].includes(kind)?{sourceText:draft.sourceText,confirmed:draft.confirmed}:null;
  const creativePreset=['rewrite','marketing','topic'].includes(kind)?resolveCreativePreset(draft,kind==='rewrite'?'rewrite':kind==='topic'?'topic':'script',{kind:kind==='rewrite'?'rewrite':kind,content:kind==='rewrite'?draft.sourceText:undefined}):null;
- return JSON.parse(JSON.stringify({id:draft.id,kind,fields,template:{selectedId:['rewrite','marketing','topic'].includes(kind)?draft.template:'',...promptSnapshot(template)},generation:generationConfig(data,template),destination,...(creativePreset?{creativePreset}:{})}));
+ const role=kind==='legal'?'reasoning':'copy';
+ return JSON.parse(JSON.stringify({id:draft.id,kind,fields,template:{selectedId:['rewrite','marketing','topic'].includes(kind)?draft.template:'',...promptSnapshot(template)},generation:generationConfig(data,template,role),destination,...(creativePreset?{creativePreset}:{})}));
 }
 export function textInputMatches(input,draft,kind,data){return !!input&&JSON.stringify(input)===JSON.stringify(textInput(draft,kind,data));}

@@ -1,4 +1,4 @@
-const {hash,uid,createStory,validateStory,assetInput,shotInput,videoInput,reconcile,storyAudioMix,commerceImagePromptScope,commerceVideoPromptScope}=require('./story-contract.cjs');
+const {hash,uid,createStory,validateStory,assetInput,shotInput,videoInput,reconcile,storyAudioMix,commerceImagePromptScope,commerceVideoPromptScope,MOTION_SCOPE_COMPILER_VERSION}=require('./story-contract.cjs');
 const {projectVideoExecutionScope}=require('./motion-shot-scope.cjs');
 const {resolveCreativePreset,creativePresetPrompt}=require('./creative-presets.mjs');
 const {storyCandidateIssue}=require('./story-candidate-validity.mjs');
@@ -7,6 +7,7 @@ const {PROMPT_COMPILER_VERSION,createImageGenerationPlan}=require('./story-gener
 const {nativeShotDialogue,assertDialogueProtocol,dialogueRows}=require('./story-dialogue.cjs');
 const {buildAudioReferencePlan,validateVoiceReference,audioReferenceHash}=require('./story-audio-reference.cjs');
 const {StoryAudioReferenceRuntime}=require('./story-audio-reference-runtime.cjs');
+const {StoryShotSpeech,projectSoundtrack,assertOwnedFields}=require('./story-shot-speech.cjs');
 const {assetContinuity,continuityContext,assertTextBudget}=require('./story-continuity.cjs');
 const {stageRecords,assertPromptExpertTransition}=require('./prompt-expert-bridge.cjs');
 const field={type:'string'},object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false}),array=(items,min=0,max=100)=>({type:'array',items,minItems:min,maxItems:max});
@@ -37,21 +38,24 @@ function extractedAssetPlan(value,shots,existing){
  return {assets,bindings};
 }
 class StoryStudio{
- constructor({store,providers,runtime,media,generator,service,audioReferences}){Object.assign(this,{store,providers,runtime,media,generator,service});this.audioReferences=audioReferences||new StoryAudioReferenceRuntime({store,media});this.locks=new Set();this.workflowJobId='';}
+ constructor({store,providers,runtime,media,generator,service,audioReferences}){Object.assign(this,{store,providers,runtime,media,generator,service});this.audioReferences=audioReferences||new StoryAudioReferenceRuntime({store,media});this.shotSpeech=new StoryShotSpeech(this);this.locks=new Set();this.workflowJobId='';}
  async prepareAudio(s,{shot,id,instruction='',all=false,episodeId,selectedOnly=false}={}){
   let refs=[];
   if(all)refs=this.audioReferences.references(s,null,{all:true});
-  else if(shot)refs=this.audioReferences.references(s,this.videoDialogue(s,shot,id,instruction,false));
-  else for(const e of s.episodes||[]){if(episodeId&&e.id!==episodeId)continue;for(const sh of e.shots||[])for(const candidate of sh.videos||[]){if(candidate.status==='stale'||selectedOnly&&candidate.id!==sh.selectedVideoId)continue;refs.push(...this.audioReferences.references(s,this.videoDialogue(s,sh,id,candidate.instruction||'',false)));}}
+  else if(shot)refs=projectSoundtrack(shot.soundtrack)?this.shotSpeech.references(s,shot,id,instruction):this.audioReferences.references(s,this.videoDialogue(s,shot,id,instruction,false));
+  else for(const e of s.episodes||[]){if(episodeId&&e.id!==episodeId)continue;for(const sh of e.shots||[])for(const candidate of sh.videos||[]){if(candidate.status==='stale'||selectedOnly&&candidate.id!==sh.selectedVideoId)continue;refs.push(...(projectSoundtrack(sh.soundtrack)?this.shotSpeech.references(s,sh,id,candidate.instruction||''):this.audioReferences.references(s,this.videoDialogue(s,sh,id,candidate.instruction||'',false))));}}
   return this.audioReferences.collect(refs);
  }
  audioPlan(s,shot,id,instruction='',facts){
+  if(projectSoundtrack(shot.soundtrack)){this.shotSpeech.validateReferences(s,shot,id,instruction,facts);return undefined;}
   const nativeDialogue=this.videoDialogue(s,shot,id,instruction,false),refs=this.audioReferences.references(s,nativeDialogue);
   if(!refs.length)return undefined;
   const config=typeof this.generator.config==='function'?this.generator.config():{};
   return buildAudioReferencePlan({story:s,nativeDialogue,references:shot.referenceMode==='assets'?this.videoReferences(s,shot):[],protocol:config.storyVideoProtocol||'comfy-h3',referenceMode:shot.referenceMode,...this.audioReferences.context(refs,facts)});
  }
- reconcileStory(id,before,after,facts){return reconcile(before,after,{videoFingerprint:(s,shot,instruction)=>this.videoHash(s,shot,id,instruction,facts)});}
+ reconcileStory(id,before,after,facts){reconcile(before,after,{videoFingerprint:(s,shot,instruction)=>this.videoHash(s,shot,id,instruction,facts)});return this.shotSpeech.reconcile(id,before,after,facts);}
+ generateShotSpeech(payload){return this.shotSpeech.generate(payload);}
+ selectShotSpeech(payload){return this.shotSpeech.select(payload);}
  assertCommerceCurrent(id,story=this.story(id)){
   if(story.commerceBinding===undefined&&this.store.draft(id).story?.commerceBinding===undefined)return null;
   return require('./story-commerce.cjs').assertCommerceBindingCurrentSync({store:this.store,media:this.media},{id,story});
@@ -59,6 +63,7 @@ class StoryStudio{
  async commerceText(id,input,...args){
   if(!this.commerceInputCurrent(id,input))throw Error('商品来源在文本准备期间已变化，未继续规划');
   if(input.commerceBinding){args[1]+=require('./story-commerce.cjs').commercePrompt({commerceBinding:input.commerceBinding});assertTextBudget(this.providers,args[0],args[1],args[2],args[3]?.maxTokens||4096);}
+  args[3]={...args[3],role:'reasoning'};
   const result=await this.providers.text(...args);if(!this.commerceInputCurrent(id,input))throw Object.assign(Error('商品来源在文本规划期间已变化，原结果保留'),{evidence:{textResult:result}});return result;
  }
  commerceCurrent(id,story){try{this.assertCommerceCurrent(id,story);return true;}catch{return false;}}
@@ -110,6 +115,7 @@ class StoryStudio{
  async locked(key,work){if(this.locks.has(key))throw Error('该创作操作正在执行，请等待或停止');this.locks.add(key);try{return await work();}finally{this.locks.delete(key);}}
  pending(id,type,predicate){if(this.store.data.runs.some(run=>run.draftId===id&&run.type===type&&['running','queued','unknown'].includes(run.status)&&predicate(run.parameters?.input,run)))throw Error('该目标仍有任务执行中或远程结果待确认，请先查询原任务，不能直接重交');}
  async save({id,story,revision}){this.assertMutable(id);const before=this.story(id);if(revision!==before.revision)throw Error('创作内容已更新，请刷新后再保存，未覆盖新结果');
+  assertOwnedFields(before,story);
   require('./story-commerce.cjs').assertCommerceBindingUnchanged(before,story);
   if(hash({present:Object.hasOwn(before,'commerceBindingHistory'),value:before.commerceBindingHistory})!==hash({present:Object.hasOwn(story,'commerceBindingHistory'),value:story.commerceBindingHistory}))throw Error('商品绑定历史由服务端维护，请使用专用解除操作');
   if(hash(before.productIntroduction||null)!==hash(story.productIntroduction||null))throw Error('商品介绍来源凭据由服务端维护，请使用准备产品介绍分镜重新建立');
@@ -152,11 +158,11 @@ class StoryStudio{
  shot(s,episodeId,shotId){const e=this.episode(s,episodeId),shot=e.shots.find(x=>x.id===shotId);if(!shot)throw Error('镜头不存在或已删除');return {episode:e,shot};}
  target(s,args){if(args.assetId){const a=s.assets.find(x=>x.id===args.assetId);if(!a)throw Error('创作资产不存在');return {node:a,input:assetInput(s,a),target:{kind:'asset',assetId:a.id}};}const {shot}=this.shot(s,args.episodeId,args.shotId);return {node:shot,input:shotInput(s,shot),target:{kind:'shot',episodeId:args.episodeId,shotId:shot.id}};}
  async textRun(type,id,input,schema,prompt,apply,{localResult,modelInput=input,maxTokens=4096,produce}={}){
-  const stage={'story-split-episodes':'episodes','story-split-shots':'shots','story-extract-assets':'assets'}[type],creativePreset=stage?resolveCreativePreset(this.store.draft(id),stage):null;
+  const stage={'story-split-episodes':'episodes','story-split-shots':'shots','story-extract-assets':'assets'}[type],creativePreset=stage?resolveCreativePreset(this.store.draft(id),stage):null,{textRolesSnapshot}=require('./text-role-review.cjs'),settings=textRolesSnapshot(this.providers.config?.());
   const records=stageRecords({stage,route:creativePreset?.id,creativePreset,prompt,user:prompt,input,source:modelInput,inputHash:hash(input),compilerVersion:PROMPT_COMPILER_VERSION,model:localResult?'local-rules':'text',protocol:localResult?'local':'text'});
   return this.locked(id+':'+type,()=>this.runtime.run(type,id,{input,promptCompilation:records.promptCompilation,promptExpertReview:records.promptExpertReview,promptExpertPolicy:'strict'},async ctx=>{
-  this.assertMutable(id);ctx.creativePreset=creativePreset;ctx.promptCompilation=records.promptCompilation;ctx.promptExpertReview=records.promptExpertReview;ctx.progress?.(5,'正在生成非口播文本结构');let result;
-  try{result=produce?await produce(ctx):localResult?{text:JSON.stringify(localResult),origin:'local-source-ranges',modelExecuted:false}:await this.commerceText(id,input,policy+creativePresetPrompt(creativePreset),prompt+'\n输入资料：'+JSON.stringify({...modelInput,...(input.commerceBinding?{commerceBinding:undefined}:{})}),ctx,{schema,maxTokens});ctx.signal?.throwIfAborted();const value=parse(result.text);if(creativePreset&&JSON.stringify(creativePreset)!==JSON.stringify(resolveCreativePreset(this.store.draft(id),stage)))return {...result,rawText:result.text,creativePreset,promptCompilation:records.promptCompilation,promptExpertReview:{...records.promptExpertReview,status:'stale'},stale:true};const changed=await apply(value);return {...result,rawText:result.text,...changed,...(creativePreset?{creativePreset,contentProfile:creativePreset.contentProfile}:{}),promptCompilation:records.promptCompilation,promptExpertReview:records.promptExpertReview};}
+  this.assertMutable(id);ctx.creativePreset=creativePreset;ctx.textRolesSnapshot=settings;ctx.promptCompilation=records.promptCompilation;ctx.promptExpertReview=records.promptExpertReview;ctx.progress?.(5,'正在生成非口播文本结构');let result;
+  try{result=produce?await produce(ctx):localResult?{text:JSON.stringify(localResult),origin:'local-source-ranges',modelExecuted:false}:await this.commerceText(id,input,policy+creativePresetPrompt(creativePreset),prompt+'\n输入资料：'+JSON.stringify({...modelInput,...(input.commerceBinding?{commerceBinding:undefined}:{})}),ctx,{schema,maxTokens});ctx.signal?.throwIfAborted();const value=parse(result.text);if((!localResult&&JSON.stringify(settings)!==JSON.stringify(textRolesSnapshot(this.providers.config?.())))||(creativePreset&&JSON.stringify(creativePreset)!==JSON.stringify(resolveCreativePreset(this.store.draft(id),stage))))return {...result,rawText:result.text,creativePreset,promptCompilation:records.promptCompilation,promptExpertReview:{...records.promptExpertReview,status:'stale'},stale:true};const changed=await apply(value);return {...result,rawText:result.text,...changed,...(creativePreset?{creativePreset,contentProfile:creativePreset.contentProfile}:{}),promptCompilation:records.promptCompilation,promptExpertReview:records.promptExpertReview};}
   catch(error){error.evidence={...(error.evidence||{}),input,rawText:result?.text||'',modelResult:result||null};throw error;}
  }));}
  async splitEpisodes({id}){
@@ -369,13 +375,13 @@ class StoryStudio{
   return projectVideoExecutionScope(shot.videoExecutionScope,{sourceInstructions:s.instructions||'',shotId:shot.id,shotIds});
  }
  videoHash(s,shot,id,instruction='',audioFacts){
-  const audioReferencePlan=this.audioPlan(s,shot,id,instruction,audioFacts),videoScope=this.videoExecutionScope(s,shot),input=videoInput(s,shot,{audioReferencePlan,videoExecutionScope:videoScope?.scope}),dialogue=this.videoDialogue(s,shot,id,instruction,false);
+  const compiledRoute=Boolean(s.productIntroduction)||typeof this.generator.config==='function'&&['comfy-h3','comfy-wan22'].includes(this.generator.config().storyVideoProtocol||'comfy-h3');
+  const audioReferencePlan=this.audioPlan(s,shot,id,instruction,audioFacts),videoScope=this.videoExecutionScope(s,shot),input=videoInput(s,shot,{audioReferencePlan,videoExecutionScope:videoScope?.scope,compiledMotion:compiledRoute}),dialogue=this.videoDialogue(s,shot,id,instruction,false);
   if(dialogue)input.nativeDialogue=dialogue;
   const commerceScope=this.videoCommerceScope(s,shot,instruction);if(commerceScope)input.commerceVideoPromptScope=commerceScope;
   // 仅在编号范围实际影响当前指令时冻结镜号；无编号旧稿保持原摘要。
   const episode=s.episodes.find(item=>item.shots.some(row=>row.id===shot.id)),currentShotNumber=episode?episode.shots.findIndex(row=>row.id===shot.id)+1:0;
   const scopeSource={visual:shot.visual,style:s.style,storyInstructions:s.instructions||'',instruction},scope=require('./motion-shot-scope.cjs').scopeMotionSource;
-  const compiledRoute=Boolean(s.productIntroduction)||typeof this.generator.config==='function'&&['comfy-h3','comfy-wan22'].includes(this.generator.config().storyVideoProtocol||'comfy-h3');
   if(compiledRoute&&hash(scope(scopeSource,{currentShotNumber}).effective)!==hash(scope(scopeSource).effective))input.numberedShotScope={version:2,currentShotNumber};
   if(shot.referenceMode==='assets')input.references=this.videoReferences(s,shot);
   if(shot.lastFrameId){const digest=id=>{const material=this.store.asset(id);if(material.type!=='image')throw Error('首尾帧必须是图片素材');return require('./publish-jobs.cjs').hashFile(material.path);};input.keyframeSha256={first:digest(shot.selectedImageId),last:digest(shot.lastFrameId)};}
@@ -403,6 +409,7 @@ class StoryStudio{
   const inputHash=this.videoHash(s,shot,id,instruction,audioFacts),creativePreset=resolveCreativePreset(this.store.draft(id),'video'),input={...this.commerceInput(s),...wanFrozen,...(nativeDialogue?{nativeDialogue}:{}),...(audioReferencePlan?{audioReferencePlan,audioReferenceHash:audioReferenceHash(audioReferencePlan)}:{}),...(commerceScope?{commerceVideoPromptScope:commerceScope}:{}),...(executionScope?{videoExecutionScope:executionScope}:{}),promptCompilerVersion:PROMPT_COMPILER_VERSION,draftId:id,episodeId,shotId,prompt:prompt+commerceAddition+(s.referenceFacts?'\n必须保持以下经核对实体的名称、颜色、结构和用途，不确定字段不可补造：'+JSON.stringify(s.referenceFacts.facts):''),storyInstructions:executionStoryInstructions,...(executionScope?{sourceStoryInstructions}:{}),instruction,...(s.referenceFacts?{referenceFacts:structuredClone(s.referenceFacts)}:{}),creativePreset,contentProfile:creativePreset.contentProfile,duration:shot.duration,aspect:s.aspect,style:s.style,...(assetMode?{referenceMode:'assets',references}:{image:{assetId:shot.selectedImageId}}),...(shot.lastFrameId?{lastFrame:{assetId:shot.lastFrameId},keyframeSha256:{first:require('./publish-jobs.cjs').hashFile(this.store.asset(shot.selectedImageId).path),last:require('./publish-jobs.cjs').hashFile(this.store.asset(shot.lastFrameId).path)}}:{}),...(shot.videoSeed!==undefined&&shot.videoSeed!==null?{seed:shot.videoSeed}:{}),inputHash,revision:s.revision,...(compileStory?{approvedStoryDesign:{visual:shot.visual,action:shot.action,camera:shot.camera,sound:shot.sound,style:s.style,supplementaryPrompt:shot.videoPrompt||'',storyInstructions:executionStoryInstructions,...(executionScope?{sourceStoryInstructions}:{}),instruction,...(s.referenceFacts?{referenceFacts:structuredClone(s.referenceFacts.facts)}:{})}}:{}),...(s.productIntroduction?{productIntroduction:{version:1,productHash:s.productIntroduction.productHash},approvedProductDesign:{visual:shot.visual,action:shot.action,camera:shot.camera,sound:shot.sound,storyInstructions:executionStoryInstructions,...(executionScope?{sourceStoryInstructions}:{}),instruction}}:{})};
   // 镜号只能取自当前分集顺序，不能由外部参数覆盖。
   input.currentShotNumber=episode.shots.indexOf(shot)+1;
+  if(videoScope&&(s.productIntroduction||compileStory))input.motionScopeCompilerVersion=MOTION_SCOPE_COMPILER_VERSION;
   const records=stageRecords({stage:'video',route:creativePreset.id,creativePreset,prompt,user:prompt,input,source:shot,inputHash,compilerVersion:PROMPT_COMPILER_VERSION,model:wan?'wan22-ti2v-5b':'comfy-h3',protocol:wan?'comfy-wan22':'comfy-h3'});input.promptCompilation=records.promptCompilation;input.promptExpertReview=records.promptExpertReview;
   return this.locked(id+':video:'+shotId,()=>this.runtime.run('story-video',id,{input,promptExpertPolicy:'strict'},async ctx=>{this.assertMutable(id);if(!this.commerceInputCurrent(id,input))throw Error('商品来源在视频准备期间已变化，未提交生成');this.requireFacts(id,this.story(id));const effectiveInput=await require('./product-prompt.cjs').compileProductMotion(this.providers,input,ctx);if(input.productIntroduction||compileStory||assetMode){const current=this.story(id);let now;try{now=this.shot(current,episodeId,shotId).shot;}catch{throw Error('镜头在指令翻译期间已移除，未提交视频生成');}if(!this.sourceCurrent(id,current)||this.videoHash(current,now,id,instruction,audioFacts)!==inputHash)throw Error('镜头或来源在指令翻译期间已变化，未提交视频生成');}this.requireFacts(id,this.story(id));if(hash(input.referenceFacts||null)!==hash(this.referenceFacts(id)||null))throw Error('参考实体核对在视频准备期间已变化，未提交生成');if(JSON.stringify(input.creativePreset)!==JSON.stringify(resolveCreativePreset(this.store.draft(id),'video')))throw Error('创作预设在准备期间已变化，未提交视频生成');if(!this.commerceInputCurrent(id,input))throw Error('商品来源在视频翻译期间已变化，未提交生成');const material=await this.generator.video({...effectiveInput,...(!input.productIntroduction?{prompt:effectiveInput.prompt+creativePresetPrompt(input.creativePreset,{referenceMode:input.referenceMode})}:{})},ctx);ctx.signal?.throwIfAborted();if(material?.type!=='video')throw Error('动态视频生成未返回视频素材');const current=this.story(id);let now;try{now=this.shot(current,episodeId,shotId).shot;}catch{return {story:current,material,stale:true};}const candidate={id:material.id,inputHash,creativePreset:input.creativePreset,createdAt:new Date().toISOString(),prompt:input.prompt,instruction,contentProfile:input.contentProfile||input.creativePreset?.contentProfile,promptCompilation:effectiveInput.promptCompilation||input.promptCompilation,promptExpertReview:input.promptExpertReview,revision:s.revision,status:JSON.stringify(input.creativePreset)===JSON.stringify(resolveCreativePreset(this.store.draft(id),'video'))&&this.commerceInputCurrent(id,input)&&this.sourceCurrent(id,current)&&this.videoCurrent(current,now,inputHash,id,instruction,audioFacts)?'ready':'stale'};now.videos.push(candidate);return {story:this.write(id,current,{input,material,candidate}),candidate,material,creativePreset:input.creativePreset,contentProfile:input.contentProfile||input.creativePreset?.contentProfile,promptCompilation:effectiveInput.promptCompilation||input.promptCompilation,promptExpertReview:input.promptExpertReview,stale:candidate.status==='stale'};}));
  }
@@ -432,7 +439,8 @@ class StoryStudio{
     if(s.productIntroduction&&Math.abs(asset.duration-sh.duration)>.15)throw Error('产品镜头与台词计划时长不一致，请重新生成对应镜头');
     if(narrationTiming&&Math.abs(asset.duration-sh.duration)>.15)throw Error('镜头视频与旁白对齐时长不一致，请重新生成对应镜头后合成');
     let sha256;try{sha256=require('./publish-jobs.cjs').hashFile(asset.path);}catch{throw Error('当前集镜头视频文件不可读取，请重新导入或生成后合成');}
-    return {shotId:sh.id,assetId:c.id,sha256,duration:asset.duration,...(s.productIntroduction?{text:sh.text,sellingPoint:sh.sellingPoint||'',evidence:sh.evidence||'',iconIds:sh.iconIds||[]}:{} )};
+    const soundtrackPlan=this.shotSpeech.plan(s,sh,id,audioFacts);
+    return {shotId:sh.id,assetId:c.id,sha256,duration:soundtrackPlan?sh.duration:asset.duration,...(soundtrackPlan?{soundtrackPlan}:{}),...(s.productIntroduction?{text:sh.text,sellingPoint:sh.sellingPoint||'',evidence:sh.evidence||'',iconIds:sh.iconIds||[]}:{} )};
    })};
  }
  async composeEpisode({id,episodeId}){this.pending(id,'story-compose',input=>input?.episodeId===episodeId);const s=this.ready(id),audioFacts=await this.prepareAudio(s,{id,episodeId,selectedOnly:true}),input=this.composition(s,episodeId,id,audioFacts);if(this.story(id).revision!==s.revision)throw Error('声音校验期间创作已变化，未开始合成');input.draftId=id;const inputHash=hash(input),records=stageRecords({stage:'edit',route:resolveCreativePreset(this.store.draft(id),'video').id,prompt:'按当前集镜头顺序合成',user:'按当前集镜头顺序合成',input,source:input,inputHash,compilerVersion:PROMPT_COMPILER_VERSION,model:'ffmpeg',protocol:'local'});input.promptCompilation=records.promptCompilation;input.promptExpertReview=records.promptExpertReview;return this.locked(id+':compose:'+episodeId,()=>this.runtime.run('story-compose',id,{input,inputHash,promptCompilation:records.promptCompilation,promptExpertReview:records.promptExpertReview,promptExpertPolicy:'strict'},async ctx=>{this.assertMutable(id);if(!this.commerceInputCurrent(id,input))throw Error('商品来源在合成准备期间已变化，未开始合成');const material=await this.generator.compose({...input,inputHash,revision:s.revision},ctx);ctx.signal?.throwIfAborted();if(material?.type!=='video')throw Error('合成未返回有效视频');const current=this.story(id);let now;try{now=this.composition(current,episodeId,id,audioFacts);now.draftId=id;}catch{if(!current.episodes.some(e=>e.id===episodeId))return {story:current,material,stale:true};}const e=this.episode(current,episodeId),candidate={id:material.id,inputHash,createdAt:new Date().toISOString(),promptCompilation:records.promptCompilation,promptExpertReview:records.promptExpertReview,revision:s.revision,status:this.sourceCurrent(id,current)&&hash(now)===inputHash?'ready':'stale'};e.results=e.results||[];e.results.push(candidate);if(candidate.status==='ready'){e.resultId=material.id;e.resultInputHash=inputHash;e.resultNarrationAssetId=input.narration?.assetId||'';}return {story:this.write(id,current,{input,material,candidate}),candidate,material,stale:candidate.status==='stale',promptCompilation:records.promptCompilation,promptExpertReview:records.promptExpertReview};}));}

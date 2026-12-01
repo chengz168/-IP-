@@ -20,6 +20,37 @@ const tabs=[['general','常规设置','SettingOutlined'],['models','模型设置
 const themeOptions=[['default','默认蓝灰','深色工作台，蓝色操作强调'],['midnight','午夜蓝','更深的蓝黑背景，适合夜间工作'],['aurora','极光青紫','青绿色状态色与紫色强调，层次更鲜明'],['graphite','石墨灰','低饱和中性灰，减少色彩干扰'],['light','浅色纸张','浅背景与深色文字，适合明亮环境'],['high-contrast','高对比','提高边界和文字对比，适合需要更清晰层级的场景']];
 const keyDrafts=ref(createKeyDrafts());
 Object.assign(config.value.provider,{visionProtocol:config.value.provider.visionProtocol||'ollama',visionBaseUrl:config.value.provider.visionBaseUrl||'',visionModel:config.value.provider.visionModel||'',ttsBaseUrl:config.value.provider.ttsBaseUrl||'',voiceStudioBaseUrl:config.value.provider.voiceStudioBaseUrl||'',voiceStudioModel:config.value.provider.voiceStudioModel||'',voiceStudioVoice:config.value.provider.voiceStudioVoice||'',voiceStudioResponseFormat:config.value.provider.voiceStudioResponseFormat||'wav',voiceStudioTimeoutSeconds:config.value.provider.voiceStudioTimeoutSeconds||'120',asrBaseUrl:config.value.provider.asrBaseUrl||'',avatarProtocol:config.value.provider.avatarProtocol||'compatible'});
+const textRoleDefinitions=[{id:'copy',scope:'textCopy',name:'文案生成',provider:'豆包'},{id:'review',scope:'textReview',name:'审核优化',provider:'Gemini'},{id:'reasoning',scope:'textReasoning',name:'结构推理',provider:'Claude'}];
+function initializeTextRoles(provider){const saved=provider.textRoles||{};provider.textRoles={...saved,enabled:saved.enabled===true,...Object.fromEntries(textRoleDefinitions.map(({id})=>[id,{baseUrl:'',model:'',maxTokens:'',...saved[id]}]))};}
+initializeTextRoles(config.value.provider);
+const textRoleTouched=ref({}),textRoleValidationRequested=ref(false),textRoleErrorSummary=ref(null);
+const textRoleErrors=computed(()=>Object.fromEntries(textRoleDefinitions.map(({id})=>{
+ const role=config.value.provider.textRoles[id],errors={},address=String(role.baseUrl||'').trim(),limit=role.maxTokens;
+ if(!address)errors.baseUrl='请填写该角色的 HTTPS 服务地址。';
+ else{try{const url=new URL(address);if(url.protocol!=='https:'||url.username||url.password||address.includes('?')||address.includes('#')||/[\u0000-\u0020]/u.test(address))errors.baseUrl='请使用不含账号或密钥、查询参数或片段的 HTTPS 服务地址。';}catch{errors.baseUrl='请填写完整的 HTTPS 服务地址。';}}
+ if(!String(role.model||'').trim())errors.model='请填写服务实际提供的模型 ID。';
+ const tokenText=typeof limit==='string'?limit.trim():limit;
+ const tokenTypeValid=typeof limit==='number'||typeof limit==='string'&&!/[\r\n]/u.test(limit)&&(!tokenText||/^\d+$/u.test(tokenText));
+ if(limit!==undefined&&(!tokenTypeValid||tokenText!==''&&(!Number.isSafeInteger(Number(tokenText))||Number(tokenText)<64||Number(tokenText)>32768)))errors.maxTokens='输出上限请留空自动，或填写 64 至 32768 的整数。';
+ return [id,errors];
+})));
+function textRoleFieldError(role,field){return config.value.provider.textRoles.enabled&&(textRoleValidationRequested.value||textRoleTouched.value[role+'.'+field])?textRoleErrors.value[role]?.[field]||'':'';}
+function textRoleKeyReady(scope){const change=keyDrafts.value[scope];return change.action==='set'?!!change.value.trim():change.action==='keep'&&state.value.capabilityKeyConfigured?.[scope]===true;}
+const textRoleErrorItems=computed(()=>config.value.provider.textRoles.enabled?textRoleDefinitions.flatMap(role=>[
+ ...Object.entries(textRoleErrors.value[role.id]).map(([field,message])=>({id:'text-role-'+(field==='baseUrl'?'url':field==='maxTokens'?'tokens':'model')+'-'+role.id,message:role.name+'：'+message})),
+ ...(!textRoleKeyReady(role.scope)?[{id:'key-action-'+role.scope,message:role.name+'：请单独配置角色密钥。'}]:[])
+]):[]);
+function focusTextRoleField(id){textRoleErrorSummary.value?.ownerDocument.getElementById(id)?.focus();}
+function validateTextRoles(){
+ textRoleValidationRequested.value=true;
+ if(!config.value.provider.textRoles.enabled)return true;
+ let valid=true;
+ for(const role of textRoleDefinitions){
+  if(Object.keys(textRoleErrors.value[role.id]).length)valid=false;
+  if(!textRoleKeyReady(role.scope)){keyDrafts.value[role.scope].error='请为该角色单独配置密钥，不沿用全局或文本密钥。';valid=false;}
+ }
+ return valid;
+}
 const environmentEditor=ref(null),settingsSaving=ref(false),leaveDialog=ref(false),leaveSaving=ref(false),leaveError=ref('');
 function generalSnapshot(){const {localEnvironment,...general}=config.value;return JSON.parse(JSON.stringify(general));}
 const settingsBaseline=ref(JSON.stringify(generalSnapshot()));
@@ -73,6 +104,7 @@ async function save(){
  usageError.value='';
  if(!['dailyTextRequests','dailyTokens'].every(name=>Number.isSafeInteger(config.value.usageLimits[name])&&config.value.usageLimits[name]>0)){usageError.value='每日文本与视觉请求次数与每日 token 上限都须填写大于零的整数。';tab.value='models';notify(usageError.value,'error');return false;}
  if(key.value&&!changeKey.value){notify('API Key 已填写，请勾选“更新密钥”后保存，或清空输入以保留原密钥。','error');return false;}
+ if(!validateTextRoles()){tab.value='models';notify('分阶段模型设置不完整，请检查服务地址、模型 ID、输出上限与独立密钥。','error');await Promise.resolve();textRoleErrorSummary.value?.focus();return false;}
  let changes;try{changes=keyChanges(keyDrafts.value,{validate:true});}catch(error){notify(error.message,'error');return false;}
  const generalSettings=generalSnapshot(),payload={...generalSettings,...(changeKey.value?{key:key.value}:{}),capabilityKeys:changes};settingsSaving.value=true;
  try{const r=await act('保存设置',()=>call('saveSettings',payload));if(r){settingsBaseline.value=JSON.stringify(generalSettings);key.value='';changeKey.value=false;keyDrafts.value=createKeyDrafts();notify('设置已保存','success');checkEnvironment?.();}return r;}
@@ -83,7 +115,7 @@ async function check(action){if(!await save())return;const r=await act('检查�
 async function directory(){if(window.studio){const dir=await window.studio.chooseDirectory();if(dir)config.value.outputDir=dir;}else notify('浏览器预览中请填写绝对路径；桌面程序可打开文件夹选择器');}
 async function backup(){const r=await act('备份任务与素材',()=>call('backup'));if(r)showDialog('备份已导出',r.directory+'\n已复制 '+r.assets+' 项素材。\n'+r.note);}
 async function restoreDirectory(){if(desktop){const directory=await desktop.chooseDirectory();if(directory)restorePath.value=directory;}}
-async function restore(){restoreDialog.value=false;const r=await act('恢复任务与素材',()=>call('restoreBackup',{directory:restorePath.value}));if(r){await refresh(true);protocolDrafts.clear();config.value=JSON.parse(JSON.stringify(state.value.settings));settingsBaseline.value=JSON.stringify(generalSnapshot());showDialog('恢复完成','已恢复 '+r.drafts+' 个任务、'+r.assets+' 项素材。\n恢复前副本：'+r.safetyDirectory+'\n'+r.note);}}
+async function restore(){restoreDialog.value=false;const r=await act('恢复任务与素材',()=>call('restoreBackup',{directory:restorePath.value}));if(r){await refresh(true);protocolDrafts.clear();config.value=JSON.parse(JSON.stringify(state.value.settings));initializeTextRoles(config.value.provider);textRoleTouched.value={};textRoleValidationRequested.value=false;settingsBaseline.value=JSON.stringify(generalSnapshot());showDialog('恢复完成','已恢复 '+r.drafts+' 个任务、'+r.assets+' 项素材。\n恢复前副本：'+r.safetyDirectory+'\n'+r.note);}}
 function useOllama(){switchProtocol('text','ollama');config.value.mode='own';config.value.provider.baseUrl='http://127.0.0.1:11434/v1';config.value.provider.textMaxTokens='2048';notify('已在设置草稿中填写本机地址，保存后生效；请刷新读取已有模型。');}
 async function checkLocalSpeech(){
  if(!await save())return;
@@ -150,8 +182,19 @@ const currentHeading=computed(()=>headings[tab.value]);
       <div class="settings-form-section"><span class="field-title">按能力选择模型来源</span><p class="hint">文本、视觉、语音合成和语音识别可分别选择云端兼容服务或已有本机引擎。刷新只读取列表或已有文件，不自动保存设置、下载模型或生成内容。</p></div>
       <div class="settings-form-section usage-limit-settings"><h3>云服务每日额度</h3><p class="hint">仅云端能力计入额度；本地 Ollama、ComfyUI、IndexTTS 不占云端额度。达到上限后会停止对应云端调用，并显示原因。</p><div class="two-fields"><label>每日文本与视觉请求次数<input v-model.number="config.usageLimits.dailyTextRequests" aria-label="每日文本请求次数" type="number" min="1" step="1" :aria-invalid="!!usageError" :aria-describedby="usageError?'usage-limits-error':undefined"/></label><label>每日 token 上限<input v-model.number="config.usageLimits.dailyTokens" aria-label="每日 token 上限" type="number" min="1" step="1" :aria-invalid="!!usageError" :aria-describedby="usageError?'usage-limits-error':undefined"/></label></div><p class="hint">默认文本与视觉共享每日 10 次请求、200000 token。请求按尝试次数累计，失败和取消也计入；上游未返回用量时按预留量估算。修改后需保存设置。</p><p v-if="usageError" id="usage-limits-error" class="usage-limit-error" role="alert">{{usageError}}</p></div>
       <div class="settings-form-section"><h3>全局服务密钥</h3><label class="settings-field">API Key</label><div class="inline"><input v-model="key" type="password" autocomplete="new-password" :placeholder="state.keyConfigured?'已配置，填写后勾选更新':'尚未配置'" aria-label="API Key"/><label class="check-row"><input v-model="changeKey" type="checkbox"/>更新密钥</label></div><p class="hint">未设置独立密钥的能力沿用此项。勾选更新后留空保存可清除全局密钥。桌面版使用Windows加密存储；浏览器预览仅在本次服务进程中使用。</p></div>
-      <CapabilityKeys :drafts="keyDrafts" :configured="state.capabilityKeyConfigured" :global-configured="state.keyConfigured"/>
-      <div class="settings-form-section"><h3>文本模型</h3>
+      <CapabilityKeys :drafts="keyDrafts" :configured="state.capabilityKeyConfigured" :global-configured="state.keyConfigured" :encrypted="!!desktop"/>
+      <div class="settings-form-section text-role-settings"><div class="text-role-heading"><h3>分阶段文本模型</h3><label class="check-row"><input v-model="config.provider.textRoles.enabled" type="checkbox" role="switch" aria-label="启用分阶段模型链"/>启用模型链</label></div>
+        <p class="hint">{{config.provider.textRoles.enabled?'文案生成 → 审核优化；结构推理使用独立模型。':'未启用，继续使用下方默认文本模型。'}}{{desktop?'角色密钥由系统加密保存。':'浏览器预览中的密钥仅用于当前服务进程。'}}</p>
+        <div v-if="textRoleValidationRequested&&textRoleErrorItems.length" ref="textRoleErrorSummary" class="text-role-validation" role="alert" tabindex="-1" aria-labelledby="text-role-error-heading"><h4 id="text-role-error-heading">请补全模型链配置</h4><ul><li v-for="item in textRoleErrorItems" :key="item.id"><a :href="'#'+item.id" @click.prevent="focusTextRoleField(item.id)">{{item.message}}</a></li></ul></div>
+        <section v-for="role in textRoleDefinitions" :key="role.id" class="text-role-section" :aria-labelledby="'text-role-'+role.id">
+          <h4 :id="'text-role-'+role.id">{{role.name}} · {{role.provider}}</h4>
+          <div class="two-fields text-role-fields"><label :for="'text-role-url-'+role.id">HTTPS 服务地址<input :id="'text-role-url-'+role.id" v-model="config.provider.textRoles[role.id].baseUrl" type="url" :aria-label="role.name+'服务地址'" :aria-invalid="!!textRoleFieldError(role.id,'baseUrl')" :aria-describedby="'text-role-url-error-'+role.id" autocomplete="off" placeholder="填写兼容聊天接口的 Base URL" @blur="textRoleTouched[role.id+'.baseUrl']=true"/><span :id="'text-role-url-error-'+role.id" class="text-role-error" role="status">{{textRoleFieldError(role.id,'baseUrl')}}</span></label><label :for="'text-role-model-'+role.id">模型 ID<input :id="'text-role-model-'+role.id" v-model="config.provider.textRoles[role.id].model" :aria-label="role.name+'模型 ID'" :aria-invalid="!!textRoleFieldError(role.id,'model')" :aria-describedby="'text-role-model-error-'+role.id" autocomplete="off" placeholder="填写服务实际提供的模型 ID" @blur="textRoleTouched[role.id+'.model']=true"/><span :id="'text-role-model-error-'+role.id" class="text-role-error" role="status">{{textRoleFieldError(role.id,'model')}}</span></label></div>
+          <label class="settings-field text-role-token-field" :for="'text-role-tokens-'+role.id">输出上限（可选，token）<input :id="'text-role-tokens-'+role.id" v-model="config.provider.textRoles[role.id].maxTokens" type="number" min="64" max="32768" step="1" :aria-label="role.name+'输出上限'" :aria-invalid="!!textRoleFieldError(role.id,'maxTokens')" :aria-describedby="'text-role-tokens-hint-'+role.id+' text-role-tokens-error-'+role.id" placeholder="留空自动" @blur="textRoleTouched[role.id+'.maxTokens']=true"/><span :id="'text-role-tokens-hint-'+role.id" class="hint text-role-token-hint">留空自动，或填写 64 至 32768 的整数。此项控制模型输出额度，不代表文案字数。</span><span :id="'text-role-tokens-error-'+role.id" class="text-role-error" role="status">{{textRoleFieldError(role.id,'maxTokens')}}</span></label>
+          <CapabilityKeys :drafts="keyDrafts" :configured="state.capabilityKeyConfigured" :scopes="[role.scope]" :encrypted="!!desktop" embedded/>
+        </section>
+        <p class="hint">三个角色分别配置密钥；使用同一网关时可填写相同密钥。均不沿用全局或默认文本密钥。</p>
+      </div>
+      <div class="settings-form-section"><h3>默认文本模型</h3>
         <div class="two-fields"><label>文本来源<select :value="config.provider.textProtocol" aria-label="文本接入方式" @change="switchProtocol('text',$event.target.value)"><option value="compatible">云端 / 自有兼容聊天服务</option><option value="ollama">本机 Ollama 已有模型</option></select></label><label>文本输出上限<input v-model="config.provider.textMaxTokens" type="number" min="64" max="32768" placeholder="2048"/></label></div>
         <label class="settings-field">文本等待时间（秒）<input v-model="config.provider.textTimeoutSeconds" type="number" min="30" max="1800" step="1" :placeholder="config.provider.textProtocol==='ollama'?'留空默认600秒':'留空默认180秒'"/></label><p class="hint">可填写30至1800的整数秒；留空时本机Ollama默认600秒，云端兼容服务默认180秒。仅影响文本生成，点击停止仍立即中断本次等待。</p>
         <button @click="useOllama">填写本机Ollama地址</button>
@@ -181,4 +224,7 @@ const currentHeading=computed(()=>headings[tab.value]);
 </template>
 <style scoped>
 .usage-limit-error{color:#ffc3b6;line-height:1.7;overflow-wrap:anywhere}.usage-limit-settings input[aria-invalid=true]{border-color:#c38476}.usage-limit-settings input:focus-visible{outline:2px solid #d9b2ff;outline-offset:3px}
+.text-role-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}.text-role-heading h3{margin:0}.text-role-heading .check-row{margin:0;min-height:36px}.text-role-section{border-top:1px solid var(--border);padding:20px 0;min-width:0}.text-role-section h4{margin:0 0 14px;font-size:14px;line-height:1.6}.text-role-fields{margin-bottom:14px;align-items:start}.text-role-fields>label{min-width:0}.text-role-fields input,.text-role-token-field input{width:100%;min-width:0}.text-role-token-field{max-width:440px;min-width:0;margin:0 0 14px}.text-role-token-hint{display:block;margin-top:6px;line-height:1.6;overflow-wrap:anywhere}.text-role-error{display:block;min-height:22px;line-height:1.6;font-size:12px;color:var(--danger,#ffc3b6);overflow-wrap:anywhere}.text-role-fields input[aria-invalid=true],.text-role-token-field input[aria-invalid=true]{border-color:var(--danger,#c38476)}.text-role-fields input:focus-visible,.text-role-token-field input:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+.text-role-validation{border-left:3px solid var(--danger,#c38476);padding:12px 16px;margin:16px 0;line-height:1.7;overflow-wrap:anywhere}.text-role-validation h4{font-size:14px;margin:0}.text-role-validation ul{padding-left:20px;margin:8px 0 0}.text-role-validation a{color:var(--text);text-decoration:underline;text-underline-offset:3px}.text-role-validation:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+@media(max-width:1150px){.text-role-fields{grid-template-columns:minmax(0,1fr)}}
 </style>

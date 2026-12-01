@@ -22,7 +22,7 @@ function continuityContext({source,ranges,index,shots,assets,confirmedVisualFact
 
 function assertTextBudget(providers,system,user,ctx,maxTokens){
  const config=typeof providers?.config==='function'?providers.config():null;
- if(!config||config.textProtocol!=='ollama'||!config.textContextTokens)return;
+ if(!config||ctx?.textRolesSnapshot?.enabled||config.textProtocol!=='ollama'||!config.textContextTokens)return;
  const context=Number(config.textContextTokens);
  if(!Number.isSafeInteger(context)||context<512)throw Error('本地上下文长度需为至少512的整数');
  const configuredLimit=config.textMaxTokens?Number(config.textMaxTokens):undefined;

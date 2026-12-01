@@ -6,6 +6,7 @@ const {resolveCreativePreset,creativePresetPrompt}=require('./creative-presets.m
 const {detectContentProfile}=require('./content-types.mjs');
 const {collectProduct,parseProductHtml,downloadProductImage}=require('./product-source.cjs');
 const {stageRecords,digest}=require('./prompt-expert-bridge.cjs');
+const {reviewCopy,copyOptions,textRolesSnapshot}=require('./text-role-review.cjs');
 const active=['running','queued','unknown'];
 const types=['product-collect','product-script','product-video'];
 const clean=(v,label,max=10000,optional=false)=>{if(typeof v!=='string'||v.length>max||!optional&&!v.trim())throw Error(label+'缺失或过长');return v.trim();};
@@ -63,25 +64,35 @@ class ProductStudio{
  }
  async checkImage(asset){const info=await this.media.probe(asset.path),video=info.streams.find(s=>s.codec_type==='video');if(!video||video.width<100||video.height<100||video.width*video.height>80000000)throw Error('商品图片无法读取，或尺寸不在100像素至8000万像素范围内');}
  async create({id}){return this.locked(id,async()=>{const d=structuredClone(this.store.draft(id)),input=form(d),inputSignature=signature(d),creativePreset=resolveCreativePreset(d,'script',{kind:'product'}),promptRecords=stageRecords({stage:'rewrite',route:creativePreset.id,model:d.product?.model||'text',protocol:'text',prompt:require('./product-prompt.cjs').scriptSystem+creativePresetPrompt(creativePreset),user:JSON.stringify(input),source:input,inputHash:digest(input),compilerVersion:'product-prompt-v1'});return this.run('product-script',id,{input,inputSignature,creativePreset,contentProfile:creativePreset.contentProfile,sourceRunId:d.product.sourceRunId||'',...promptRecords},async ctx=>{
-  const images=await this.imageAssets(id,d.product,ctx),visual=await require('./product-vision.cjs').describeProductImages(this.service,images,ctx),system=require('./product-prompt.cjs').scriptSystem,schema={type:'object',properties:{shots:{type:'array',minItems:3,maxItems:8,items:{type:'object',properties:{text:{type:'string',maxLength:Math.max(4,Math.floor(input.duration))},sellingPoint:{type:'string'},evidence:{type:'string'},stage:{type:'string'},visual:{type:'string'},action:{type:'string'},camera:{type:'string'},videoPrompt:{type:'string'},imageIndex:{type:'integer'},iconIndices:{type:'array',items:{type:'integer'}},duration:{type:'number'}},required:['text','sellingPoint','evidence','visual','action','camera','videoPrompt','imageIndex','iconIndices','duration'],additionalProperties:false}}},required:['shots'],additionalProperties:false};
+  const settings=textRolesSnapshot(this.providers.config?.()),images=await this.imageAssets(id,d.product,ctx),visual=await require('./product-vision.cjs').describeProductImages(this.service,images,ctx),system=require('./product-prompt.cjs').scriptSystem,schema={type:'object',properties:{shots:{type:'array',minItems:3,maxItems:8,items:{type:'object',properties:{text:{type:'string',maxLength:Math.max(4,Math.floor(input.duration))},sellingPoint:{type:'string'},evidence:{type:'string'},stage:{type:'string'},visual:{type:'string'},action:{type:'string'},camera:{type:'string'},videoPrompt:{type:'string'},imageIndex:{type:'integer'},iconIndices:{type:'array',items:{type:'integer'}},duration:{type:'number'}},required:['text','sellingPoint','evidence','visual','action','camera','videoPrompt','imageIndex','iconIndices','duration'],additionalProperties:false}}},required:['shots'],additionalProperties:false};
   const user=JSON.stringify({...input,narrationBudget:{minCharacters:Math.ceil(input.duration*2),maxCharacters:Math.floor(input.duration*3),maxCharactersPerShot:Math.max(4,Math.floor(input.duration)),rule:'所有镜头text合计只用这一字数预算；画面已有的信息不必在旁白重复。'},images:images.map((a,imageIndex)=>({imageIndex,name:a.name,role:a.role})),visualObservations:visual.observations.map(({pageClaims,...observation})=>observation),limitation:'只能依据明确资料和有编号的图片观察；商家宣传语不得升级为已实测事实，用户需核对台词。'});ctx.progress(30,'正在根据已核对资料生成商品分镜脚本');
   const actualSystem=system+creativePresetPrompt(creativePreset),attempts=[];
   let result,value;
   for(let attempt=0;attempt<2;attempt++){
    const correction=attempt?'\n上一份脚本没有通过以下明确检查，请逐项纠正并返回完整JSON，不新增商品事实：'+JSON.stringify(require('./product-script-quality.cjs').productScriptIssues(value.shots,input.duration))+'\n上一份待纠正脚本：'+JSON.stringify(value):'';
-   result=await this.providers.text(actualSystem,user+correction,ctx,{schema,maxTokens:4096,temperature:attempt?0:.4});attempts.push({system:actualSystem,user:user+correction,response:result});ctx.signal.throwIfAborted();
+   result=await this.providers.text(actualSystem,user+correction,ctx,{schema,maxTokens:4096,temperature:attempt?0:.4,...copyOptions(settings)});attempts.push({system:actualSystem,user:user+correction,response:result});ctx.signal.throwIfAborted();
    try{value=JSON.parse(result.text.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}catch{const error=Error('模型未返回有效商品脚本JSON，已下载图片保留在素材库，可重试');error.evidence={attempts,creativePreset};throw error;}
    const issues=require('./product-script-quality.cjs').productScriptIssues(value.shots,input.duration);
    if(!issues.length)break;
    if(attempt===1){const error=Error('商品脚本未通过检查：'+issues.map(issue=>issue.replace(/。$/,'')).join('；')+'。旧脚本保留，请调整要求后重试。');error.evidence={attempts,issues,creativePreset,qualityAccepted:false};throw error;}
    ctx.progress(45,'脚本的字数、中文依据或动作设计未通过检查，正在限定纠正一次');
   }
+  const configMatches=()=>JSON.stringify(settings)===JSON.stringify(textRolesSnapshot(this.providers.config?.()));
+  if(settings.enabled&&signature(this.store.draft(id))===inputSignature&&configMatches()){
+   try{
+    result=await reviewCopy(this.providers,{result,source:input,ctx,settings,schema,editableFields:['text'],validate:output=>{
+     const issues=require('./product-script-quality.cjs').productScriptIssues(JSON.parse(output).shots,input.duration);
+     if(issues.length)throw Error(issues.join('；'));
+    }});
+    value=JSON.parse(result.text);
+   }catch(error){error.evidence={attempts,creativePreset,...error.evidence};throw error;}
+  }
   if(!Array.isArray(value.shots)||value.shots.length<3||value.shots.length>8)throw Error('商品模型未生成3至8个有效镜头');
   for(const shot of value.shots)require('./product-prompt.cjs').chineseDesign(shot,['visual','action','camera']);
   const shots=validateShots(value.shots.map(shot=>({...shot,imageId:Number.isInteger(shot.imageIndex)?images[shot.imageIndex]?.id:''})),images),total=shots.reduce((n,s)=>n+s.duration,0);for(const shot of shots)shot.duration=Math.round(shot.duration/total*input.duration*100)/100;
   if(shots.some(s=>s.duration<1))throw Error('镜头数量与目标时长不匹配，请增加目标时长');
   for(const shot of shots){if(images.find(image=>image.id===shot.imageId)?.role==='icon')throw Error('模型用图标替代了商品主体，请重新生成脚本');if(shot.iconIndices.some(index=>images[index]?.role!=='icon'))throw Error('模型引用的图标没有对应的原图标素材，请重新生成脚本');}
-  return {shots,text:shots.map(s=>s.text).join('\n'),images,sourceRunId:d.product.sourceRunId||'',selectionHash:selection(d.product),inputSignature,input,visual:{status:visual.status,observations:visual.observations,warnings:visual.warnings},creativePreset,contentProfile:creativePreset.contentProfile,evidence:{system:system+creativePresetPrompt(creativePreset),user,response:result,attempts,vision:visual.responses||[]},stale:signature(this.store.draft(id))!==inputSignature||JSON.stringify(creativePreset)!==JSON.stringify(resolveCreativePreset(this.store.draft(id),'script',{kind:'product'})),qualityAccepted:false,...promptRecords};
+  return {shots,text:shots.map(s=>s.text).join('\n'),images,sourceRunId:d.product.sourceRunId||'',selectionHash:selection(d.product),inputSignature,input,visual:{status:visual.status,observations:visual.observations,warnings:visual.warnings},creativePreset,contentProfile:creativePreset.contentProfile,evidence:{system:system+creativePresetPrompt(creativePreset),user,response:result,attempts,vision:visual.responses||[]},stale:signature(this.store.draft(id))!==inputSignature||!configMatches()||JSON.stringify(creativePreset)!==JSON.stringify(resolveCreativePreset(this.store.draft(id),'script',{kind:'product'})),qualityAccepted:false,...promptRecords};
  });});}
  async generate({id}){return this.locked(id,async()=>{
   if(this.store.data.runs.some(r=>['voice-design','avatar-optimize','avatar-background'].includes(r.type)&&active.includes(r.status)))throw Error('已有声音或形象模型任务执行中，请先等待或停止');
