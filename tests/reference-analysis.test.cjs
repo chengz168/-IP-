@@ -58,6 +58,7 @@ test('原视频只分析一次，切换创作预设可复用报告但拒绝旧�
  const r=await report(f),before=structuredClone(s.store.draft(id));
  await s.invoke('saveCreativePreset',{id,selection:{mode:'manual',presetId:'tutorial',instruction:'写清检查结果'}});
  const first=await s.invoke('createReferenceScript',{id,runId:r.id,brief:'整理桌面，只给观察建议'}),firstRun=s.store.data.runs[0];
+ assert.equal(first.runId,firstRun.id);assert.equal(firstRun.draftId,id);
  assert.equal(first.stale,false);assert.equal(first.creativePreset.id,'tutorial');assert.equal(first.sourceRunId,r.id);
  assert.deepEqual(firstRun.parameters.contentProfile,first.creativePreset.contentProfile);assert.deepEqual(first.contentProfile,first.creativePreset.contentProfile);
  await s.invoke('saveCreativePreset',{id,selection:{mode:'manual',presetId:'knowledge'}});

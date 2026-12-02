@@ -14,6 +14,14 @@ const techniquesOpen=ref(false),techniquesPending=ref(false);
 const currentSourceUrl=computed(()=>String(d.value.sourceUrl||'').trim());
 const SIGNATURE_FIELDS=['sourceUrl','sourceText','rewrite','finalText','confirmed','wordLimit','language','template'];
 const activeRun=computed(()=>state.value.runs.find(run=>(runId.value?run.id===runId.value:run.draftId===(submittedTaskId.value||d.value.id)&&['reference-analysis','reference-script'].includes(run.type))&&['running','queued','unknown'].includes(run.status))||null);
+const progressValue=computed(()=>Math.min(100,Math.max(0,Math.round(Number(activeRun.value?.progress)||0))));
+const progressLabel=computed(()=>{
+ if(stopRequested.value)return '已请求停止，正在等待任务退出…';
+ const run=activeRun.value;
+ if(!run)return '正在准备任务…';
+ if(run.status==='unknown')return '任务结果待确认';
+ return run.logs?.at(-1)?.message||'正在处理';
+});
 const locked=computed(()=>!!busy.value||workflowLocked.value||analysisWorking.value||scriptWorking.value||selecting.value||stopping.value||factsWorking.value||detaching.value||!!activeRun.value);
 const hasInput=computed(()=>!!currentSourceUrl.value||!!localAsset.value?.id);
 const historicalReports=computed(()=>state.value.runs.filter(run=>run.draftId===d.value.id&&run.type==='reference-analysis'&&run.status==='succeeded'&&run.output?.transcript).map(run=>{const snapshot=run.snapshot||{},input={taskId:run.draftId,sourceUrl:String(snapshot.sourceUrl??run.output.source?.url??'').trim(),assetId:run.parameters?.assetId||''};for(const field of SIGNATURE_FIELDS)if(field!=='sourceUrl')input[field]=snapshot[field];return {runId:run.id,output:run.output,input};}));
@@ -113,7 +121,10 @@ onBeforeUnmount(()=>{alive=false;contextVersion++;stopPolling();});
    <p class="hint">{{localAsset?'本次分析所选本地文件，分享链接暂不作为媒体来源。':'静默提取文字，不播放视频。'}}画面观察只分析实际采样帧，报告保留覆盖范围与限制。</p>
   </div>
   <p v-if="error" class="reference-error" role="alert">{{error}}</p>
-  <p v-if="analysisWorking||scriptWorking" class="reference-progress" role="status">{{stopRequested?'已请求停止，正在等待任务退出…':activeRun?'正在处理 · '+Math.round(Number(activeRun.progress)||0)+'%':'正在准备任务…'}}</p>
+  <div v-if="analysisWorking||scriptWorking" class="reference-progress">
+   <p role="status">{{progressLabel}}<span v-if="activeRun&&!stopRequested"> · {{progressValue}}%</span></p>
+   <progress v-if="activeRun" :value="progressValue" max="100" aria-label="视频拆解与创作进度"></progress>
+  </div>
   <section v-if="currentReport" class="reference-report card">
    <header class="reference-report-header"><div><h4>拆解报告</h4><span :class="{'is-stale':sourceStale}">{{reportLabel}}</span></div><select v-if="historicalReports.length" :value="currentReportRunId" :disabled="locked" aria-label="历史解析报告" @change="restoreReport(historicalReports.find(row=>row.runId===$event.target.value))"><option v-for="(row,index) in historicalReports" :key="row.runId" :value="row.runId">报告 {{index+1}} · {{row.output.source?.title||row.output.source?.url||'本地来源'}}</option></select></header>
    <div class="reference-source-meta"><span>{{currentReport.source?.title||currentReport.source?.url||'本地文件'}}</span><span v-if="currentReport.source?.duration">时长 {{Number(currentReport.source.duration).toFixed(2)}} 秒</span><span>{{sourceBasisLabel(currentReport.source?.basis)}}</span></div>

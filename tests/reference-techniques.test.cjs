@@ -16,7 +16,14 @@ function fixture(t,{visual=false}={}){
  s.requests=[];s.providers.request=async(url,options)=>{s.requests.push(JSON.parse(options.body));return {json:async()=>({message:{content:'请先检查设备连接条件，再按步骤完成安装和设置，最后核对结果。'},done_reason:'stop',model:'returned-local-model'})};};
  s.store.save();return {s,d,asset,collected,realText};
 }
-async function learn(f){const out=await f.s.invoke('analyzeReferenceVideo',{id:f.d.id});const run=f.s.store.data.runs.find(r=>r.output===out);return {out,run,entry:f.s.store.data.referenceTechniques?.entries[0]};}
+async function learn(f){
+ const out=await f.s.invoke('analyzeReferenceVideo',{id:f.d.id});
+ const run=f.s.store.data.runs.find(r=>r.id===out.runId);
+ assert.ok(run,'拆解响应应指向实际保存的任务');
+ assert.equal(run.draftId,f.d.id);
+ assert.equal(run.type,'reference-analysis');
+ return {out,run,entry:f.s.store.data.referenceTechniques?.entries[0]};
+}
 async function plan(f,type='rewrite',parameters={}){f.s.providers.text=f.realText;await f.s.runtime.run(type,f.d.id,parameters,ctx=>f.s.providers.text('当前事实和输出格式必须优先','继续创作',ctx));return f.s.store.data.runs[0];}
 function video(f){const file=path.join(f.s.store.root,'result.mp4');fs.writeFileSync(file,'隔离视频产物，仅验证登记和来源关系');const outputSha256=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),asset=f.s.store.addAsset(file,{origin:'story-video',storyGeneration:{outputSha256}}),snapshot=structuredClone(f.d),applied=f.s.store.data.runs.find(r=>r.draftId===f.d.id&&r.techniqueLearning?.applications.length&&r.output?.text);if(applied)snapshot.rewrite=applied.output.text;const run={id:crypto.randomUUID(),draftId:f.d.id,type:'story-compose',status:'succeeded',createdAt:'2099-01-01T00:00:00.000Z',snapshot,output:{assetId:asset.id}};f.s.store.data.runs.unshift(run);return {asset,run};}
 function review(f,entry,run,asset){return f.s.invoke('reviewReferenceTechniques',{revision:f.s.store.data.referenceTechniques.revision,entryId:entry.id,entryRevision:entry.revision,runId:run.id,assetId:asset.id,verdict:'pass',note:'已对照检查开头结构、步骤衔接和结果收束。'});}

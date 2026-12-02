@@ -275,8 +275,13 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
    const output=await service.references.analyze(p),record=store.data.runs.find(r=>r.output===output);
    // 技巧归纳失败不伪装成视频解析失败；原报告保留，界面独立显示学习状态。
    if(record&&!output.stale){try{output.techniqueLearning=service.techniques.learn({id:p.id,runId:record.id});}catch(error){output.techniqueLearning={status:'not-saved',message:error.message};}}
-   store.save();return output;
-  };handlers.createReferenceScript=p=>service.references.create(p);handlers.useReferenceScript=p=>service.references.use(p);handlers.confirmReferenceVisualFacts=p=>service.references.confirmVisualFacts(p);handlers.detachReferenceSource=p=>service.references.detach(p);
+   store.save();return record?{...output,runId:record.id}:output;
+  };
+  handlers.createReferenceScript=async p=>{
+   const output=await service.references.create(p),record=store.data.runs.find(r=>r.output===output);
+   return record?{...output,runId:record.id}:output;
+  };
+  handlers.useReferenceScript=p=>service.references.use(p);handlers.confirmReferenceVisualFacts=p=>service.references.confirmVisualFacts(p);handlers.detachReferenceSource=p=>service.references.detach(p);
   service.products=new(require('./product-studio.cjs').ProductStudio)(service,{pageReader:options.productBrowser});
   for(const [action,method]of Object.entries({collectProduct:'collect',createProductScript:'create',useProductScript:'useScript',syncProductShots:'sync',generateProductVideo:'generate',useProductVideo:'use'}))handlers[action]=p=>service.products[method](p);
   handlers.prepareProductIntroduction=p=>require('./product-introduction.cjs').prepareIntroduction(service.products,p);

@@ -5,6 +5,22 @@ test('本地真实Store来源锁在首个异步前生效，采集完成释放且
 test('链接缓存同规范URL且hash匹配时不重下载，画面请求跳过旧纯音频缓存',async t=>{const f=fixture(t);const first=await f.source.collect({id:f.draft.id});f.store.data.runs.unshift({id:'cached',type:'reference-analysis',status:'succeeded',createdAt:'2026-11-17T12:00:00Z',output:first});await f.source.collect({id:f.draft.id});assert.equal(f.extracted,1);f.service.media.probe=async()=>({streams:[{codec_type:'audio'}],format:{duration:10}});const visual=await f.source.collect({id:f.draft.id,includeVisual:true});assert.equal(f.extracted,2);assert.equal(visual.visual.status,'unavailable');});
 test('缓存hash不符重新采集；下载回执不符与识别中源变动均拒绝',async t=>{const f=fixture(t);const first=await f.source.collect({id:f.draft.id});f.store.data.runs.unshift({id:'bad',type:'reference-analysis',status:'succeeded',output:{...first,source:{...first.source,sha256:'bad'}}});await f.source.collect({id:f.draft.id});assert.equal(f.extracted,2);f.service.providers.transcribe=async()=>{fs.appendFileSync(f.asset.path,'变化');return {text:'正文'};};await assert.rejects(f.source.collect({id:f.draft.id,assetId:f.asset.id}),/发生变化|期间变化/);assert.equal(f.source.locks.size,0);});
 test('无可靠时间轴保留空数组，不用标题或模型自编秒数填充',()=>{assert.deepEqual(transcript({text:'正文'},10).segments,[]);assert.deepEqual(transcript({text:'正文',segments:[{start:9,end:20,text:'正文'}]},10).segments,[]);assert.throws(()=>transcript({title:'分享标题'},10),/未识别到有效正文/);const times=sampleTimes(42);assert(times.length<=12);assert.equal(times[0],0);assert(times.at(-1)>40);assert(times.every((time,index)=>time>=0&&time<42&&(!index||time>times[index-1])));});
+test('采集和识别的进度不会超过画面观察，也不会随子任务重新计数而倒退',async t=>{
+ const f=fixture(t);
+ f.service.providers.transcribe=async(_,ctx)=>{
+  ctx.progress(94,'音轨识别接近完成');
+  ctx.progress(4,'音轨内部阶段重新计数');
+  return {text:'小猫在窗边休息。'};
+ };
+ for(const assetId of [undefined,f.asset.id]){
+  const events=[];
+  await f.source.collect({id:f.draft.id,assetId,includeVisual:true},{progress:(value,message)=>events.push({value,message})});
+  const observe=events.findIndex(event=>event.message==='正在核查视觉模型');
+  assert.ok(observe>0);
+  assert.ok(events.slice(0,observe).every(event=>event.value<events[observe].value));
+  assert.ok(events.every((event,index)=>index===0||event.value>=events[index-1].value));
+ }
+});
 test('文字桥存档正文hash只代表文字，不能伪称原视频来源验收',async t=>{const f=fixture(t);f.service.extractReferenceSource=async()=>({text:'桥返回的真实正文格式夹具',segments:[{start:0,end:2,text:'不可信时间轴'}]});const output=await f.source.collect({id:f.draft.id,includeVisual:true});assert.equal(output.source.basis,'text-bridge');assert.equal(output.source.mediaVerified,false);assert.equal(output.visual.status,'unavailable');assert.deepEqual(output.transcript.segments,[]);assert(await f.source.unchanged(output.source));assert.equal(f.store.asset(output.source.assetId).type,'text');assert.equal(f.source.locks.size,0);});
 test('视觉未配置不调用采帧或视觉，取消会抛出且释放锁',async t=>{const f=fixture(t);const output=await f.source.collect({id:f.draft.id,assetId:f.asset.id,includeVisual:true});assert.equal(output.visual.status,'unconfigured');const abort=new AbortController();f.service.providers.transcribe=async()=>{abort.abort();return {text:'正文'};};await assert.rejects(f.source.collect({id:f.draft.id,assetId:f.asset.id},{signal:abort.signal}));assert.equal(f.source.locks.size,0);});
 test('视觉按最多12时间点和每批3张绑定观察，失败保留实际提示证据',async t=>{const f=fixture(t);f.service.providers.config=()=>({visionModel:'visual',visionBaseUrl:'http://localhost:1'});const batches=[];f.service.providers.vision=async(system,user,images)=>{assert(images.length<=3);const indexes=[...user.matchAll(/sample=(\d+)/g)].map(row=>Number(row[1]));batches.push(indexes);return {text:JSON.stringify({observations:indexes.map(sample=>({sample,description:'可见一只猫'}))}),model:'visual'};};const source=new ReferenceSource(f.service,{runProcess:async(_,args)=>fs.writeFileSync(args.at(-1),'图片采样故障注入夹具')});const output=await source.collect({id:f.draft.id,assetId:f.asset.id,includeVisual:true});assert.equal(output.visual.status,'succeeded');assert.equal(output.visual.observations.length,sampleTimes(10).length);assert.equal(batches.length,4);assert(output.visual.evidence.every(row=>row.system&&row.user&&row.rawProviderText));f.service.providers.vision=async()=>{throw Error('视觉故障注入');};const failed=await source.collect({id:f.draft.id,assetId:f.asset.id,includeVisual:true});assert.equal(failed.visual.status,'failed');assert.match(failed.visual.evidence[0].error,/视觉故障/);assert(failed.visual.evidence[0].system);assert.equal(source.locks.size,0);});
