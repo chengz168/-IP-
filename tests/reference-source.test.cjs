@@ -25,7 +25,12 @@ test('文字桥存档正文hash只代表文字，不能伪称原视频来源验�
 test('视觉未配置不调用采帧或视觉，取消会抛出且释放锁',async t=>{const f=fixture(t);const output=await f.source.collect({id:f.draft.id,assetId:f.asset.id,includeVisual:true});assert.equal(output.visual.status,'unconfigured');const abort=new AbortController();f.service.providers.transcribe=async()=>{abort.abort();return {text:'正文'};};await assert.rejects(f.source.collect({id:f.draft.id,assetId:f.asset.id},{signal:abort.signal}));assert.equal(f.source.locks.size,0);});
 test('视觉按最多12时间点和每批3张绑定观察，失败保留实际提示证据',async t=>{const f=fixture(t);f.service.providers.config=()=>({visionModel:'visual',visionBaseUrl:'http://localhost:1'});const batches=[];f.service.providers.vision=async(system,user,images)=>{assert(images.length<=3);const indexes=[...user.matchAll(/sample=(\d+)/g)].map(row=>Number(row[1]));batches.push(indexes);return {text:JSON.stringify({observations:indexes.map(sample=>({sample,description:'可见一只猫'}))}),model:'visual'};};const source=new ReferenceSource(f.service,{runProcess:async(_,args)=>fs.writeFileSync(args.at(-1),'图片采样故障注入夹具')});const output=await source.collect({id:f.draft.id,assetId:f.asset.id,includeVisual:true});assert.equal(output.visual.status,'succeeded');assert.equal(output.visual.observations.length,sampleTimes(10).length);assert.equal(batches.length,4);assert(output.visual.evidence.every(row=>row.system&&row.user&&row.rawProviderText));f.service.providers.vision=async()=>{throw Error('视觉故障注入');};const failed=await source.collect({id:f.draft.id,assetId:f.asset.id,includeVisual:true});assert.equal(failed.visual.status,'failed');assert.match(failed.visual.evidence[0].error,/视觉故障/);assert(failed.visual.evidence[0].system);assert.equal(source.locks.size,0);});
 const {Media,runProcess}=require('../server/media.cjs'),{LocalLinkExtractor}=require('../server/local-link-extractor.cjs'),http=require('node:http');
-const ffmpeg=process.env.FFMPEG_PATH||'F:/Software/轻语IP智能体/aigc-human/resources/ffmpeg/bin/ffmpeg.exe',ffprobe=process.env.FFPROBE_PATH||'F:/Software/轻语IP智能体/aigc-human/resources/ffmpeg/bin/ffprobe.exe',python='C:/Python314/python.exe',ytdlp='D:/AI-Runtimes/super-ip/link-extractor/2026.10.26/package';
+const {defaultProviderPaths}=require('../server/model-paths.cjs');
+const runtime=defaultProviderPaths();
+const ffmpeg=process.env.FFMPEG_PATH||'';
+const ffprobe=process.env.FFPROBE_PATH||'';
+const python=process.env.LINK_PYTHON||runtime.asrPythonPath;
+const ytdlp=process.env.YTDLP_PACKAGE||runtime.extractPackagePath;
 
 test('无声视频仅允许画面分析；跳过ASR且视觉失败不能伪装成功',async t=>{
  const f=fixture(t);f.service.media.probe=async()=>({streams:[{codec_type:'video'}],format:{duration:10}});
