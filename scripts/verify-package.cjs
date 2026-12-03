@@ -38,11 +38,14 @@ function electronRuntimeReport(expected,installed,startup){
 function readProductVersion(exe){
   return require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-Command',"[Console]::Write((Get-Item -LiteralPath $env:STUDIO_VERIFY_EXE).VersionInfo.ProductVersion)"],{encoding:'utf8',windowsHide:true,env:{...process.env,STUDIO_VERIFY_EXE:exe}}).trim();
 }
-function verifyPackage({root=path.resolve(__dirname,'..'),receiptFile=''}={}){
-const archive=path.join(root,'release/win-unpacked/resources/app.asar'),exe=path.join(root,'release/win-unpacked/超级IP智能体.exe');
+function verifyPackage({root=path.resolve(__dirname,'..'),releaseDir=path.join(root,'release'),receiptFile=''}={}){
+const archive=path.resolve(releaseDir,'win-unpacked/resources/app.asar'),exe=path.resolve(releaseDir,'win-unpacked/超级IP智能体.exe');
 const sourcePackage=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+// 本机参考素材可留在源码工作区，但不允许进入发行归档。
+const isLocalMedia=value=>/^server\/(?:avatar-templates|assets)(?:\/|$)/i.test(value.replaceAll('\\','/').replace(/^\/+/,''));
+if(asar.listPackage(archive).some(isLocalMedia))throw Error('发行归档包含仅限本机使用的参考素材目录');
 const files=[];
-function walk(directory){for(const entry of fs.readdirSync(path.join(root,directory),{withFileTypes:true})){if(entry.name==='__pycache__'||/\.py[co]$/.test(entry.name))continue;const file=path.join(directory,entry.name);if(entry.isDirectory())walk(file);else files.push(file);}}
+function walk(directory){for(const entry of fs.readdirSync(path.join(root,directory),{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.name==='__pycache__'||/\.py[co]$/.test(entry.name)||isLocalMedia(file))continue;if(entry.isDirectory())walk(file);else files.push(file);}}
 for(const dir of ['server','electron','dist','integrations/indextts-local','integrations/local-link-extractor','integrations/musetalk-local','integrations/qwen-voice-design','integrations/portrait-matting'])walk(dir);
 // 注音词典在正式生成时才加载，源码一致之外也核对其真实运行入口。
 files.push(path.normalize('node_modules/pinyin/lib/cjs/pinyin.js'));

@@ -10,9 +10,21 @@ function fixture(t,text){
  const provider={text:text||(async()=>({text:JSON.stringify({resourceId:'music-test',reason:'文案为教程，按舒缓标签选择。'}),request:{model:'test'},usage:{}}))};
  return {store,draft,library,media,provider,music:new BgmLibrary(store,media,provider,{root:library,catalog})};
 }
-test('真实音乐目录44项与清单散列和原版分类顺序一致',()=>{
- const catalog=require('../server/bgm-catalog.json');assert.deepEqual(catalog.map(g=>g.name),['情感','通用','新闻','营销','知识科普']);assert.equal(catalog.flatMap(g=>g.files).length,44);assert.equal(new Set(catalog.flatMap(g=>g.files).map(f=>f.sha256)).size,42);
- for(const group of catalog)for(const file of group.files){const bytes=fs.readFileSync(path.join(__dirname,'../server/assets/bgm',file.relative));assert.equal(bytes.length,file.bytes);assert.equal(digest(bytes),file.sha256);}
+test('音乐清单保留44项分类及校验信息，另行安装的曲目与清单一致',()=>{
+ const catalog=require('../server/bgm-catalog.json'),entries=catalog.flatMap(group=>group.files);
+ assert.deepEqual(catalog.map(group=>group.name),['情感','通用','新闻','营销','知识科普']);
+ assert.equal(entries.length,44);
+ assert.equal(new Set(entries.map(entry=>entry.sha256)).size,42);
+ for(const entry of entries){
+  assert.match(entry.sha256,/^[a-f0-9]{64}$/);
+  assert.ok(entry.bytes>0);
+  const file=path.join(__dirname,'../server/assets/bgm',entry.relative);
+  // 可选本机素材不随 Git 检出，已安装的曲目仍严格核对。
+  if(!fs.existsSync(file))continue;
+  const bytes=fs.readFileSync(file);
+  assert.equal(bytes.length,entry.bytes);
+  assert.equal(digest(bytes),entry.sha256);
+ }
 });
 test('背景音乐旧任务、本地与系统来源切换保持已选文件，读取不写默认字段',async()=>{
  const {bgmSelection,bgmSummary}=await import('../server/bgm-model.mjs'),old={bgmEnabled:true,bgmId:'old'},before=JSON.stringify(old);
@@ -43,4 +55,25 @@ test('手动音乐不请求模型，无音轨或空文案自动模式明确失�
  const item=fixture(t,async()=>{throw Error('不应请求');}),asset=await item.music.select('music-test');Object.assign(item.draft.edit,{bgmId:asset.id,bgmResourceId:'music-test'});const manual=await item.music.prepare(structuredClone(item.draft));assert.equal(manual.record.auto,false);assert.equal(manual.record.match,null);
  item.media.probe=async()=>({streams:[{codec_type:'video'}],format:{duration:2}});await assert.rejects(item.music.prepare(structuredClone(item.draft)),/有效音轨/);
  const empty=fixture(t);empty.draft.finalText='';await assert.rejects(empty.music.prepare(structuredClone(empty.draft)),/确认文案/);
+});
+test('发行包缺少可选音乐库时，隐藏空库且不调用模型，保留已选用的音乐',async t=>{
+ const {music,draft,library}=fixture(t,async()=>assert.fail('空音乐库不应调用模型'));
+ const asset=await music.select('music-test');
+ fs.unlinkSync(path.join(library,'track.wav'));
+ assert.deepEqual(music.list(),[]);
+ await assert.rejects(music.prepare(structuredClone(draft)),/暂无系统音乐/);
+ Object.assign(draft.edit,{bgmId:asset.id,bgmResourceId:'music-test'});
+ assert.equal((await music.prepare(structuredClone(draft))).record.assetId,asset.id);
+});
+test('音乐清单与匹配候选只列出当前存在的曲目',async t=>{
+ const {music,draft,provider}=fixture(t);
+ const available=music.groups[0].files[0];
+ music.groups[0].files.push({...available,id:'removed',relative:'missing.wav'});
+ assert.deepEqual(music.list().flatMap(group=>group.files.map(file=>file.id)),['music-test']);
+ provider.text=async(_system,input,_ctx,{schema})=>{
+  assert.deepEqual(schema.properties.resourceId.enum,['music-test']);
+  assert.deepEqual(JSON.parse(input).library['知识科普'].map(file=>file.resourceId),['music-test']);
+  return {text:'{"resourceId":"music-test","reason":"曲目可用"}'};
+ };
+ await music.prepare(structuredClone(draft));
 });

@@ -41,6 +41,8 @@
       "integrations/local-link-extractor/**/*",
       "integrations/qwen-voice-design/**/*",
       "integrations/portrait-matting/**/*",
+      "!server/avatar-templates/**/*",
+      "!server/assets/**/*",
       "!scripts/**/*",
       "!**/*.{pem,key,pfx,p12}"
     ],

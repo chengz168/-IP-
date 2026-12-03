@@ -20,7 +20,7 @@ onBeforeUnmount(stop);
 onMounted(async()=>{try{groups.value=await call('listBgmResources');}catch(e){error.value=e.message;}finally{loading.value=false;}});
 async function choose(file){
  if(busy.value||pending.value)return;error.value='';
- if(!file){d.value.edit.bgmEnabled=true;d.value.edit.bgmSource='system';d.value.edit.bgmId='';d.value.edit.bgmResourceId='';return;}
+ if(!file){if(!groups.value.length)return;d.value.edit.bgmEnabled=true;d.value.edit.bgmSource='system';d.value.edit.bgmId='';d.value.edit.bgmResourceId='';return;}
  const draftId=d.value.id;pending.value=file.id;
  try{const asset=await call('selectBgmResource',{resourceId:file.id});await refresh();if(d.value.id!==draftId)return;d.value.edit.bgmEnabled=true;d.value.edit.bgmSource='system';d.value.edit.bgmId=asset.id;d.value.edit.bgmResourceId=file.id;}
  catch(e){error.value=e.message;}finally{pending.value='';}
@@ -42,12 +42,12 @@ async function preview(file){
   <div class="bgm-editor-scroll"><div class="bgm-panel">
    <div class="seg-row"><span>音乐来源</span><ASegmented :value="selection.source" :options="sourceOptions" :disabled="!!busy||!!pending" @update:value="d.edit.bgmSource=$event"/></div>
    <div v-if="selection.source==='upload'" class="upload-row"><AInput :value="selected?.name||''" :title="selected?.name" placeholder="选择本地音乐文件" aria-label="本地音乐文件" readonly/><AButton :disabled="!!busy||!!pending" :loading="pending==='upload'" @click="upload">上传</AButton></div>
-   <div v-else class="library"><button class="bgm-item ai-bgm-item" :class="{active:selection.auto}" :aria-pressed="selection.auto" :disabled="!!busy||!!pending" @click="choose(null)"><span>AI 自动匹配</span><small>根据文案选择系统音乐</small></button>
+   <div v-else class="library"><button class="bgm-item ai-bgm-item" :class="{active:selection.auto&&groups.length>0}" :aria-pressed="selection.auto&&groups.length>0" :disabled="!!busy||!!pending||loading||!groups.length" @click="choose(null)"><span>AI 自动匹配</span><small>根据文案选择系统音乐</small></button>
     <ASpin :spinning="loading"><ACollapse v-if="groups.length" ghost accordion>
      <ACollapsePanel v-for="group in groups" :key="group.name" :header="group.name"><div v-for="file in group.files" :key="file.id" class="bgm-item" :class="{active:selection.resourceId===file.id}">
       <button class="bgm-track-select" :title="file.name" :aria-pressed="selection.resourceId===file.id" :disabled="!!busy||!!pending" @click="choose(file)">{{file.name}}</button><AButton size="small" type="text" :aria-label="(previewing===file.id?'暂停':'试听')+file.name" @click.stop="preview(file)">{{previewing===file.id?'暂停':'试听'}}</AButton>
      </div></ACollapsePanel>
-    </ACollapse><AEmpty v-else description="暂无系统音乐"/></ASpin>
+    </ACollapse><AEmpty v-else-if="!loading&&!error" description="暂无系统音乐，可切换到本地上传"/></ASpin>
    </div>
   </div><p v-if="error" class="bgm-error" role="alert">{{error}}</p></div>
  </div>

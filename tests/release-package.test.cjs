@@ -41,7 +41,7 @@ test('发行白名单包含客户端公钥，排除出码工具与私钥类文�
   assert(patterns.every(value => typeof value === 'string'));
   const included = file => patterns.filter(value => !value.startsWith('!')).some(value => new Minimatch(value, {dot: true}).match(file)) && !patterns.filter(value => value.startsWith('!')).some(value => new Minimatch(value.slice(1), {dot: true}).match(file));
   assert(included('server/license-public-key.cjs')); assert(included('electron/main.cjs'));
-  for (const file of ['scripts/make-license.cjs', 'scripts/.license-private.pem', 'server/accidental.pem', 'electron/accidental.key', 'server/certificate.pfx', 'integrations/indextts-local/secret.p12']) assert.equal(included(file), false, file);
+  for (const file of ['scripts/make-license.cjs', 'scripts/.license-private.pem', 'server/accidental.pem', 'electron/accidental.key', 'server/certificate.pfx', 'integrations/indextts-local/secret.p12', 'server/avatar-templates/catalog.json', 'server/avatar-templates/reference.mp4', 'server/assets/music/local.mp3', 'server/assets/.local-media']) assert.equal(included(file), false, file);
   const value = require('../server/license-public-key.cjs');
   assert.equal(typeof value, 'string'); const bytes = Buffer.from(value, 'base64'); assert.equal(bytes.length, 44);
   assert.equal(crypto.createPublicKey({key: bytes, type: 'spki', format: 'der'}).asymmetricKeyType, 'ed25519');
