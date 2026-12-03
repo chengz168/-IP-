@@ -2,6 +2,8 @@
 @media(max-width:1200px){.legacy-card>header{padding:10px}.legacy-card>header h3{font-size:var(--app-font-size-caption)}.legacy-render{grid-template-columns:1fr;min-height:500px}.legacy-video{padding-right:0;min-height:300px}.legacy-video .media-preview{min-height:300px}.legacy-card>header>button{font-size:var(--app-font-size-micro)}.legacy-bottom{grid-template-columns:1fr}.legacy-grid{grid-template-columns:27% 27% minmax(0,1fr)}}
 .legacy-rewrite-controls{align-items:start}
 .legacy-rewrite-controls>label,.legacy-rewrite-controls>.word-limit-control{margin-top:0}
+.legacy-rewrite-controls>label,.legacy-rewrite-controls>.word-limit-control>label{line-height:1.7}
+.legacy-rewrite-controls>label{gap:6px}
 .legacy-rewrite-controls>.word-limit-control>label{margin-top:0}
 .legacy-rewrite-controls .studio-select{min-width:0;width:100%}
 .legacy-rewrite-controls .studio-select-trigger{min-height:36px}

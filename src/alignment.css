@@ -31,6 +31,7 @@ body{font-family:Avenir,Helvetica,Arial,'Microsoft YaHei',sans-serif}
 .rewrite-columns>.text-card>h3,.rewrite-columns>.text-card>.card-heading{min-height:0;height:22px;line-height:22px;margin:0 0 16px;flex:none}
 .rewrite-columns>.text-card>.card-heading h3{line-height:22px}
 .rewrite-columns .large-text{font-size:var(--app-font-size-body);font-weight:400;line-height:1.75}
+.rewrite-columns>.text-card>.word-count{position:static;margin:8px 0 0;line-height:1.4;flex:none}
 .workflow-main>.workflow-job-status{flex:none;margin:12px 0 0}
 .workflow-main>.workflow-job-status{flex-wrap:nowrap}
 .workflow-main>.workflow-job-status>div{flex-basis:auto}
