@@ -1,0 +1,58 @@
+[
+  {
+    "id": "compact",
+    "label": "紧凑",
+    "scale": 1,
+    "micro": 11,
+    "meta": 12,
+    "caption": 12,
+    "secondary": 13,
+    "body": 14,
+    "control": 14,
+    "cardTitle": 16,
+    "sectionTitle": 20,
+    "pageTitle": 24
+  },
+  {
+    "id": "standard",
+    "label": "标准",
+    "scale": 1.07,
+    "micro": 12,
+    "meta": 13,
+    "caption": 13,
+    "secondary": 14,
+    "body": 15,
+    "control": 15,
+    "cardTitle": 17,
+    "sectionTitle": 21,
+    "pageTitle": 26
+  },
+  {
+    "id": "comfortable",
+    "label": "舒适",
+    "scale": 1.14,
+    "micro": 12,
+    "meta": 13,
+    "caption": 14,
+    "secondary": 15,
+    "body": 16,
+    "control": 16,
+    "cardTitle": 18,
+    "sectionTitle": 22,
+    "pageTitle": 28
+  },
+  {
+    "id": "large",
+    "label": "大",
+    "scale": 1.29,
+    "micro": 14,
+    "meta": 15,
+    "caption": 16,
+    "secondary": 17,
+    "body": 18,
+    "control": 18,
+    "cardTitle": 20,
+    "sectionTitle": 26,
+    "pageTitle": 32
+  }
+]

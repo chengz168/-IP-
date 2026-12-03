@@ -1,0 +1,230 @@
+{
+  "fonts": [
+    {
+      "id": "font-1",
+      "family": "Alibaba Sans",
+      "label": "Alibaba Sans",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-2",
+      "family": "Alimama DongFangDaKai",
+      "label": "阿里妈妈东方大楷",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-3",
+      "family": "FZCuHeiSongS-B-GB",
+      "label": "方正粗黑宋简体",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-4",
+      "family": "FZShuSong-Z01S",
+      "label": "方正书宋简体",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-5",
+      "family": "SimHei",
+      "label": "黑体",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-6",
+      "family": "HouZunSongTi",
+      "label": "猴尊宋体",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-7",
+      "family": "HuXiaoBo-NanShenTi2.0",
+      "label": "胡晓波男神体2.0",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-8",
+      "family": "JiangChengLvDongSong",
+      "label": "江城律动宋",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-9",
+      "family": "江城斜黑体 900W",
+      "label": "江城斜黑体 900W",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-10",
+      "family": "jiangxizhuokai",
+      "label": "江西拙楷",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-11",
+      "family": "荆南波波黑",
+      "label": "荆南波波黑",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-12",
+      "family": "PangMenZhengDaoBiaoTiTiMianFeiBan-4",
+      "label": "庞门正道标题体免费版",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-13",
+      "family": "三极泼墨体",
+      "label": "三极泼墨体",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-14",
+      "family": "SJxingkai-C",
+      "label": "三极行楷简体-粗",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-15",
+      "family": "Source Han Sans SC Normal",
+      "label": "思源黑体 Normal",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-16",
+      "family": "Source Han Serif SC Heavy",
+      "label": "思源宋体 Heavy",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-17",
+      "family": "HanWang KaiBold-Gb5",
+      "label": "王汉宗粗楷体简",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-18",
+      "family": "HanWang FangSongMedium-Gb5",
+      "label": "王汉宗中仿宋简",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-19",
+      "family": "HanWang WeiBeiMedium-Gb5",
+      "label": "王汉宗中魏碑简",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-20",
+      "family": "WDCHT",
+      "label": "文道潮黑体",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-21",
+      "family": "AR PL KaitiM GB",
+      "label": "文鼎ＰＬ简中楷",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-22",
+      "family": "ZiZhiQuXiMaiTi",
+      "label": "字制区喜脉体",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-23",
+      "family": "LXGW WenKai Light",
+      "label": "霞鹜文楷 Light",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-24",
+      "family": "也字工厂小石头",
+      "label": "也字工厂小石头",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-25",
+      "family": "YRDZST-Semibold",
+      "label": "杨任东竹石体-Semibold",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-26",
+      "family": "YouSheBiaoTiHei",
+      "label": "优设标题黑",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-27",
+      "family": "GenYoMin JP SemiBold",
+      "label": "GenYoMin JP SemiBold",
+      "face": 0,
+      "source": "local"
+    },
+    {
+      "id": "font-28",
+      "family": "Moon Stars Kai Light",
+      "label": "月星楷 Light",
+      "face": 0,
+      "source": "local"
+    }
+  ],
+  "orderedNames": [
+    "阿里普惠体",
+    "东方大楷",
+    "方正粗黑宋简体",
+    "方正书宋简体",
+    "黑体",
+    "猴尊宋体",
+    "胡晓波男神体",
+    "江城律动宋",
+    "江城斜黑体",
+    "江西拙楷",
+    "荆南波波黑",
+    "庞门正道标题体免费版",
+    "泼墨体",
+    "三极行楷简体",
+    "思源黑体",
+    "思源宋体",
+    "王汉宗粗楷体简",
+    "王汉宗中仿宋简",
+    "王汉宗中魏碑简",
+    "文道潮黑体",
+    "文鼎PL简中楷",
+    "喜脉体",
+    "霞鹜文楷",
+    "小石头体",
+    "杨任东竹石体",
+    "优设标题黑",
+    "源样明体",
+    "月星楷"
+  ]
+}

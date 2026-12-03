@@ -1,13 +1,11 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
+const {fonts,orderedNames}=require('./fixtures/title-font-catalog.json');
 
 test('标题目录对照真实28项观察，显示名称不改变ID及family',async()=>{
  const {titleFontCatalog}=await import('../src/title-font-catalog.mjs');
- const fonts=JSON.parse(fs.readFileSync('evidence/validation/title-font-catalog/local-font-catalog-before.json'));
- const observed=JSON.parse(fs.readFileSync('evidence/validation/title-font-catalog/observed-font-order.json'));
  const before=JSON.stringify(fonts),rows=titleFontCatalog(fonts);
- assert.deepEqual(rows.map(f=>f.label),observed.orderedNames);
+ assert.deepEqual(rows.map(f=>f.label),orderedNames);
  assert.deepEqual(rows.map(f=>[f.id,f.family]),fonts.map(f=>[f.id,f.family]));
  assert.equal(JSON.stringify(fonts),before);
 });

@@ -16,8 +16,8 @@ test('旧字号配置重启可用，损坏字号修复为舒适且保留任务�
 
 test('四档字体与独立原软件证据一致，旧配置及非法配置有明确回退',async()=>{
   const {fontPresets,normalizeFontSize,applyTypography}=await import('../src/typography.mjs');
-  const evidence=JSON.parse(fs.readFileSync(path.resolve('evidence/reference/font-presets-evidence.json'),'utf8'));
-  assert.deepEqual(fontPresets,evidence.presets);
+  const expectedPresets=require('./fixtures/typography-presets.json');
+  assert.deepEqual(fontPresets,expectedPresets);
   assert.equal(normalizeFontSize('comfortable'),'comfortable');assert.equal(normalizeFontSize('large'),'large');assert.equal(normalizeFontSize('unknown'),'comfortable');
   const properties={},root={style:{setProperty:(key,value)=>properties[key]=value},dataset:{}};
   applyTypography('large',root);assert.equal(properties['--app-font-size-body'],'18px');assert.equal(properties['--app-font-size-page-title'],'32px');assert.equal(root.dataset.fontSize,'large');
