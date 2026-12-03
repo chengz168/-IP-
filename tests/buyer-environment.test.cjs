@@ -102,3 +102,7 @@ test('买家错误保留中文可执行提示，过滤路径堆栈和纯技术�
  for(const value of [undefined,'ENOENT','读取失败 C:\\私有目录\\model.bin','读取失败 \\\\server\\secret','失败\n    at private (main.cjs:23:1)','失败 Traceback:']){const message=buyerErrorMessage(value);assert.match(message,/请检查/);assert(!/C:|server|Traceback|ENOENT|main.cjs/.test(message));}
  assert.equal(buyerErrorMessage('第一行\n请重试'),'第一行 请重试');
 });
+
+test('向导按 VoiceStudio 地址、模型和音色报告配音服务状态',async()=>{
+ const input=fixture(),provider=input.store.data.settings.provider;Object.assign(provider,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900',voiceStudioModel:'omnivoice',voiceStudioVoice:'voice-c'});let checked={ready:true};input.providers.localVoiceStudio=()=>({check:async(config,ctx)=>{assert.equal(config,provider);assert(ctx.signal instanceof AbortSignal);return checked;}});let item=async()=>(await buyerEnvironment(input)).items.find(row=>row.id==='tts');let result=await item();assert.equal(result.status,'ready');assert.equal(result.inferenceVerified,false);checked={ready:false};result=await item();assert.equal(result.status,'missing');assert.match(result.guide,/VoiceStudio/);
+});

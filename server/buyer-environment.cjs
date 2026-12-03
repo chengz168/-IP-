@@ -73,6 +73,10 @@ async function buyerEnvironment({store,providers,media,localEnvironment,subtitle
   try{providers.localAsr().options();add('asr','文字识别','ready','本地 Whisper 解释器与模型文件预检通过；尚未验证本次识别。',asrGuide);}catch{missing('asr','文字识别',asrGuide);}
  }else missing('asr','文字识别','去设置 → 模型设置 → 语音识别，填写云端服务或本地模型；云端配置需实际识别验证。');
  if(p.ttsProtocol==='indextts-local')worker('tts','配音','indextts','去设置 → 模型设置 → 配音，填写已有 IndexTTS 环境目录。');
+  else if(p.ttsProtocol==='voicestudio-local'){
+   const guide='去设置 → 模型设置 → 语音合成方式，检查 VoiceStudio 服务地址、模型和音色。';
+   try{const checked=await providers.localVoiceStudio().check(p,{signal:AbortSignal.timeout(3000)});if(checked.ready)add('tts','配音','ready','VoiceStudio 服务已连接，已设置模型和音色。请试听实际合成效果。',guide);else missing('tts','配音',guide,'VoiceStudio 服务未就绪，请启动服务并核对模型和音色设置。');}catch{missing('tts','配音',guide,'VoiceStudio 配置无法检查，请核对本地服务地址。');}
+  }
  else if(p.ttsProtocol==='windows'){
   try{const voices=await new(require('./windows-speech.cjs').WindowsSpeech)(store,media).voices();add('tts','配音',voices?.length?'ready':'missing',voices?.length?'已查到系统语音，可在生成时选用；尚未验证本次配音。':'未查到系统语音，请在系统中安装语音包。','去设置 → 模型设置 → 配音，选择系统配音或已有本地模型。');}catch{missing('tts','配音','去设置 → 模型设置 → 配音，检查系统语音或填写本地模型目录。');}
  }else missing('tts','配音','去设置 → 模型设置 → 配音，配置云端服务或已有本地模型；云端配音需实际生成验证。');

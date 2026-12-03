@@ -33,3 +33,9 @@ test('模型发现服务未提供音色接口时不伪造音色列表',async t=>
   const f=fixture(t),discovery=new (require('../server/model-discovery.cjs').ModelDiscovery)(f.provider);f.provider.localVoiceStudio=()=>({discover:async()=>({status:'ready',models:['m1'],voices:[],voicesAvailable:false,issues:['VoiceStudio 未提供 /voices 音色发现接口，请手动填写音色 ID']})});
   const result=await discovery.discover({requestId:'vs-test',capability:'tts',provider:f.provider.config()});assert.equal(result.status,'ready');assert.deepEqual(result.models.map(item=>item.id),['m1']);assert.deepEqual(result.voices,[]);assert.equal(result.voicesAvailable,false);
 });
+
+test('兼容 VoiceStudio OpenAI 模型、真实音色详情和仅已安装根目录模型',async t=>{
+  const f=fixture(t),engine=f.provider.localVoiceStudio();engine.health=async()=>({connected:true});
+  engine.json=async url=>{if(url.endsWith('/v1/models'))return {data:[{id:'tts-1',voicestudio:{kind:'tts'}},{id:'whisper-1',voicestudio:{kind:'stt'}},{id:'omnivoice',voicestudio:{kind:'tts'}},{id:'pytorch-whisper',voicestudio:{kind:'stt'}}]};if(url.endsWith('/models'))return {models:[{id:'uninstalled',role:'TTS',installed:false}]};if(url.endsWith('/v1/audio/voices'))return {engines:[{id:'omnivoice'}],voices:[{voice_id:'voice-c',name:'超级IP C参考女声'}]};if(url.endsWith('/engines'))return {tts:{active:'omnivoice',backends:[{id:'omnivoice'}]}};const error=new Error('不存在');error.httpStatus=404;throw error;};
+  const result=await engine.discover(f.provider.config());assert.deepEqual(result.models,['tts-1','omnivoice']);assert.deepEqual(result.voices,['voice-c']);assert.deepEqual(result.voiceDetails,[{id:'voice-c',name:'超级IP C参考女声'}]);assert.deepEqual(result.engines,['omnivoice']);
+});

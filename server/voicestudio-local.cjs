@@ -15,8 +15,8 @@ function responseFormat(value){const format=String(value||'wav').trim().toLowerC
 function timeoutMs(value){const seconds=Number(value??120);if(!Number.isFinite(seconds)||seconds<5||seconds>1800)throw Error('VoiceStudio 超时需为5至1800秒');return Math.round(seconds*1000);}
 function sha256(file){return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
 function text(value,max=500){return typeof value==='string'?value.trim().slice(0,max):'';}
-function listRows(value){if(Array.isArray(value))return value;for(const key of ['data','models','engines','voices','items'])if(Array.isArray(value?.[key]))return value[key];return null;}
-function rowId(row){return typeof row==='string'?row:text(row?.id||row?.name||row?.voice||row?.model);}
+function listRows(value,kind=''){if(Array.isArray(value))return value;const keys=kind==='voices'?['voices','data','items']:['data','models','engines','items'];for(const key of keys)if(Array.isArray(value?.[key]))return value[key];if(kind==='engines'){const rows=Object.values(value||{}).flatMap(family=>Array.isArray(family?.backends)?family.backends:[]);return rows.length?rows:null;}return null;}
+function rowId(row){return typeof row==='string'?text(row):text(row?.id||row?.model_id||row?.voice_id||row?.engine_id||row?.backend_id||row?.voice||row?.model||row?.name);}
 function summarize(value){if(typeof value==='string')return value.slice(0,500);if(value&&typeof value==='object')return JSON.stringify(value).slice(0,1000);return '';}
 
 class VoiceStudioLocal{
@@ -39,10 +39,11 @@ class VoiceStudioLocal{
   async json(url,ctx={},timeout){const response=await this.request(url,{},ctx,timeout);try{return await response.json();}catch{throw Error('VoiceStudio 没有返回有效 JSON');}}
   async health(config=this.config(),ctx={}){const settings=this.settings(config),data=await this.json(endpoint(settings.baseUrl,'/health'),ctx,settings.timeoutMs);return {connected:true,baseUrl:settings.baseUrl,health:data,checkedAt:new Date().toISOString()};}
   async discover(config=this.config(),ctx={}){
-    const settings=this.settings(config),root=rootUrl(settings.baseUrl),result={baseUrl:settings.baseUrl,status:'unavailable',models:[],voices:[],voicesAvailable:false,engines:[],checkedAt:new Date().toISOString(),issues:[]};
+    const settings=this.settings(config),root=rootUrl(settings.baseUrl),result={baseUrl:settings.baseUrl,status:'unavailable',models:[],voices:[],voiceDetails:[],voicesAvailable:false,engines:[],checkedAt:new Date().toISOString(),issues:[]};
     await this.health(config,ctx);
-    for(const [kind,pathName] of [['models','/models'],['engines','/engines']]){try{const data=await this.json(root+pathName,ctx,settings.timeoutMs),rows=listRows(data);if(rows===null)result.issues.push('VoiceStudio '+pathName+' 返回结构无法识别');else result[kind]=rows.map(rowId).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i);}catch(error){if(error.httpStatus!==404)result.issues.push(error.message);}}
-    try{const data=await this.json(root+'/voices',ctx,settings.timeoutMs),rows=listRows(data);if(rows===null)result.issues.push('VoiceStudio /voices 返回结构无法识别');else{result.voices=rows.map(rowId).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i);result.voicesAvailable=true;}}catch(error){if(error.httpStatus!==404)result.issues.push(error.message);else result.issues.push('VoiceStudio 未提供 /voices 音色发现接口，请手动填写音色 ID');}
+    // 优先使用 OpenAI 兼容接口，避免根路径目录混入未安装模型。
+    for(const [kind,paths] of [['models',['/v1/models','/models']],['engines',['/engines','/v1/engines']]]){let found=false;for(const pathName of paths){try{const data=await this.json(root+pathName,ctx,settings.timeoutMs),rows=listRows(data,kind);if(rows===null){if(!found)result.issues.push('VoiceStudio '+pathName+' 返回结构无法识别');continue;}const usable=kind==='models'?rows.filter(row=>{const role=text(row?.voicestudio?.kind||row?.role).toLowerCase();return(!role||role==='tts')&&row?.installed!==false;}):rows;result[kind].push(...usable.map(rowId).filter(Boolean));found=true;break;}catch(error){if(error.httpStatus!==404&&!found)result.issues.push(error.message);}}result[kind]=result[kind].filter((value,index,all)=>all.indexOf(value)===index);}
+    let voiceFound=false;for(const pathName of ['/v1/audio/voices','/v1/voices','/voices']){try{const data=await this.json(root+pathName,ctx,settings.timeoutMs),rows=listRows(data,'voices');if(rows===null){if(!voiceFound)result.issues.push('VoiceStudio '+pathName+' 返回结构无法识别');continue;}const seen=new Set();for(const row of rows){const id=rowId(row);if(!id||seen.has(id))continue;seen.add(id);result.voices.push(id);result.voiceDetails.push({id,name:text(row?.name||row?.display_name)||id});}voiceFound=true;break;}catch(error){if(error.httpStatus!==404&&!voiceFound)result.issues.push(error.message);}}if(voiceFound)result.voicesAvailable=true;else result.issues.push('VoiceStudio 未返回可用的音色列表，请手动填写音色 ID');
     result.status=result.issues.some(issue=>/未启动|不可用|HTTP [45]/.test(issue))?'unavailable':'ready';return result;
   }
   async check(config=this.config(),ctx={}){
