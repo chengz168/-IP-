@@ -95,9 +95,9 @@
 .video-result-name{flex:none;max-width:100%;margin-top:10px;color:var(--muted);font-size:var(--app-font-size-caption);font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.5}
 @media(max-width:1200px){.video-shot-summary{flex-wrap:wrap}.video-shot-summary>div{flex-basis:100%}}
 
-/* 低窗口只滚动配置字段，保留模式、生成按钮和已有视频入口的可见空间。 */
+/* 低窗口保留配置区及预览的操作空间，不足时在创作区滚动。 */
 @container video-stage (max-height:650px){
-  .video-columns{flex:1 1 0;min-height:0}
+  .video-columns{flex:1 1 0;min-height:360px}
   .video-config{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:12px}
   .video-config>.card-heading,.video-config>.segmented,.video-config>.primary{flex-shrink:0}
   .video-config>.card-heading{margin-bottom:10px}
