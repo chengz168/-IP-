@@ -22,6 +22,36 @@ const paths=Object.freeze({
   asrPythonPath:path.join(modelRoot,'whisper','.venv','Scripts','python.exe')
 });
 
+// 复用本机已经安装的媒体工具；模型和运行时仍统一放在 E 盘。
+const mediaToolCandidates=process.platform==='win32'?[
+  {
+    ffmpeg:'F:\\Software\\视频工厂\\resources\\app.asar.unpacked\\node_modules\\ffmpeg-static\\ffmpeg.exe',
+    ffprobe:'F:\\Software\\视频工厂\\resources\\app.asar.unpacked\\node_modules\\@ffprobe-installer\\win32-x64\\ffprobe.exe'
+  },
+  {
+    ffmpeg:'F:\\Software\\jianyangzhuanyeban\\11.9.1.14906\\ffmpeg.exe',
+    ffprobe:'F:\\Software\\jianyangzhuanyeban\\11.9.1.14906\\ffprobe.exe'
+  }
+]:[];
+
+function existingMediaTools(){
+  const fs=require('node:fs');
+  return mediaToolCandidates.find(item=>fs.existsSync(item.ffmpeg)&&fs.existsSync(item.ffprobe))||null;
+}
+
+function remapMediaTools(settings={}){
+  const next={...settings};
+  const currentFfmpeg=typeof next.ffmpegPath==='string'?next.ffmpegPath.trim():'';
+  const currentFfprobe=typeof next.ffprobePath==='string'?next.ffprobePath.trim():'';
+  // 有效自定义路径优先；空路径或历史失效路径才使用本机已安装工具。
+  const tools=existingMediaTools();
+  if(tools){
+    if(!currentFfmpeg||!require('node:fs').existsSync(currentFfmpeg))next.ffmpegPath=tools.ffmpeg;
+    if(!currentFfprobe||!require('node:fs').existsSync(currentFfprobe))next.ffprobePath=tools.ffprobe;
+  }
+  return next;
+}
+
 const legacyRoots=[
   ['D:/AI-Runtimes/super-ip',modelRoot.replaceAll('\\','/')],
   ['D:\\AI-Runtimes\\super-ip',modelRoot],
@@ -49,4 +79,4 @@ function remapProviderPaths(provider={}){
 
 function defaultProviderPaths(){return {indexttsHome:paths.indexttsHome,musetalkHome:paths.musetalkHome,voiceDesignHome:paths.voiceDesignHome,portraitPython:path.join(paths.voiceDesignHome,'.venv','Scripts','python.exe'),portraitModel:paths.portraitModel,asrModelPath:paths.whisperHome,asrPythonPath:paths.asrPythonPath,extractPackagePath:paths.extractPackagePath};}
 
-module.exports={paths,modelRoot,defaultProviderPaths,remapModelPath,remapProviderPaths};
+module.exports={paths,modelRoot,defaultProviderPaths,remapModelPath,remapProviderPaths,existingMediaTools,remapMediaTools};
