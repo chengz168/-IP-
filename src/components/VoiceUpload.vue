@@ -1,5 +1,5 @@
 <script setup>
-import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue';
+import {computed,inject,ref,watch} from 'vue';
 import Modal from './Modal.vue';
 import I from './Icon.vue';
 import VoiceSampleEditor from './VoiceSampleEditor.vue';
@@ -9,11 +9,8 @@ const emit=defineEmits(['close','saved']);
 const {state,draft,busy,workflowLocked,save,refresh,notify,act}=inject('studio');
 const localReference=computed(()=>state.value?.settings?.provider?.ttsProtocol==='indextts-local');
 const sampleNotice=computed(()=>localReference.value?'样本将作为本地声音生成的参考，无需为每个声音单独训练。视频会先提取音轨；请先检查本地模型环境，并试听生成效果。':'仅保存声音样本，尚未训练克隆音色。视频将先提取音轨；系统配音仍使用本机安装的音色。');
-const taskId=draft.value.id,name=ref(''),sample=ref(null),error=ref(''),selecting=ref(false),saving=ref(false),dragging=ref(false),overlay=ref({}),sampleEditor=ref(null),sampleReady=ref(false);
+const taskId=draft.value.id,name=ref(''),sample=ref(null),error=ref(''),selecting=ref(false),saving=ref(false),dragging=ref(false),sampleEditor=ref(null),sampleReady=ref(false);
 const maxBytes=maxVoiceBytes,locked=computed(()=>selecting.value||saving.value||!!busy.value||workflowLocked.value);
-let observer;
-function position(){const stage=document.querySelector('.stage-2');if(!stage)return;const rect=stage.getBoundingClientRect(),margin=parseFloat(getComputedStyle(stage).marginRight)||0;overlay.value={left:rect.left+'px',top:rect.top+'px',right:(innerWidth-rect.right-margin)+'px',bottom:(innerHeight-rect.bottom)+'px'};}
-function close(){if(!saving.value&&!selecting.value)emit('close');}
 const validate=validateVoiceFile;
 async function choose(){if(locked.value)return;selecting.value=true;error.value='';try{const files=await pickFiles('audio',{multiple:false,maxSize:maxBytes});if(files[0]){validate(files[0]);sample.value=files[0];await refresh();}}catch(e){error.value=e.message;}finally{selecting.value=false;}}
 function dragOver(event){if(event.dataTransfer)event.dataTransfer.dropEffect=locked.value?'none':'copy';dragging.value=!locked.value;}
@@ -23,11 +20,9 @@ async function confirm(){if(locked.value)return;if(!name.value.trim()||name.valu
  try{await save();const result=await act('保存声音样本',async()=>{try{const clip=await sampleEditor.value.materialize();if(draft.value.id!==taskId)throw Error('当前任务已变化，本次裁剪未保存为声音资源');return await call('importVoiceSample',{id:taskId,name:name.value.trim(),sampleId:clip.id});}catch(e){failure=e;throw e;}});if(!result)throw failure||new Error('声音样本未保存，请检查执行记录');await refresh();notify(localReference.value?'所选声音片段已保存，可用作本地配音参考，请试听生成效果':'所选声音片段已保存，尚未训练克隆音色','success');emit('saved',result.resource);emit('close');}catch(e){error.value=e.message;}finally{saving.value=false;}
 }
 watch(()=>[draft.value.id,workflowLocked.value],()=>{if(!saving.value&&(draft.value.id!==taskId||workflowLocked.value))emit('close');});
-onMounted(()=>{position();window.addEventListener('resize',position);const stage=document.querySelector('.stage-2');if(stage){observer=new ResizeObserver(position);observer.observe(stage);}});
-onBeforeUnmount(()=>{observer?.disconnect();window.removeEventListener('resize',position);});
 </script>
 <template>
- <Modal title="上传声音" variant="voice-upload" :backdrop-style="overlay" @close="close">
+ <Modal title="上传声音" variant="voice-upload" :close-disabled="saving||selecting" @close="emit('close')">
   <template #header-actions><span class="voice-upload-eyebrow">UPLOAD VOICE</span><p>上传一段音频或视频，保存为可试听的声音样本。</p></template>
   <div class="voice-upload-grid">
    <div class="voice-upload-source" :class="{dragging}" @dragenter.prevent.stop="dragOver" @dragover.prevent.stop="dragOver" @dragleave.prevent.stop="dragLeave" @drop.prevent.stop="drop">
