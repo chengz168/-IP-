@@ -158,3 +158,30 @@ test('模型返回空发布标题时，子任务和自动流程都失败并保�
  assert.equal(run.failureOutput.promptExpertReview.reviewReceipt.status,'reviewed');
  assert.equal(f.service.store.draft(f.draft.id).publish.title,'');
 });
+
+test('发布初稿或审核缺少调用凭证时，正文可供人工检查，审计保留待核对状态',async t=>{
+ for(const missingRole of ['copy','review']){
+  await t.test(missingRole,async t=>{
+   const f=fixture(t);await configure(f);
+   const calls=installProvider(t);
+   const text=f.service.providers.text.bind(f.service.providers);
+   f.service.providers.text=async(...args)=>{
+    const result=await text(...args);
+    if(args[3]?.role===missingRole)delete result.modelExecution;
+    return result;
+   };
+   const job=await startReadyWorkflow(f);
+   const run=f.service.store.data.runs.find(item=>item.type==='publish-metadata');
+   assert.equal(job.status,'awaiting_publish',job.error);
+   assert.equal(run.status,'succeeded');
+   assert.equal(run.output.copyReview.originalText,metadata);
+   const review=run.output.promptExpertReview;
+   assert.equal(review[missingRole==='copy'?'executionReceipt':'reviewReceipt'],undefined);
+   assert(review.qualityGate.needs.includes('待确认模型真实执行'));
+   assert.equal(review.qualityGate.evidence.modelExecuted,false);
+   assert.equal(f.service.store.draft(f.draft.id).publish.title,'发布标题');
+   assert.equal(f.service.store.data.publishRecords.length,0);
+   assert.equal(calls.length,2);
+  });
+ }
+});

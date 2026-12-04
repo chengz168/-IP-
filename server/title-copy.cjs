@@ -5,6 +5,9 @@ const {textRoleConfig}=require('./text-model-routing.mjs');
 
 const hash=text=>createHash('sha256').update(text).digest('hex');
 const compilerVersion='publication-copy-v1';
+const hasDigest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value);
+const hasCallReceipt=receipt=>Boolean(receipt?.model?.trim()&&receipt.protocol?.trim()&&
+ hasDigest(receipt.requestHash)&&hasDigest(receipt.promptHash));
 
 async function generatePublicationCopy(providers,ctx,{stage,source,system,user,schema,settings,model,assertCurrent}){
  const config=providers.config?.()||{};
@@ -24,12 +27,15 @@ async function generatePublicationCopy(providers,ctx,{stage,source,system,user,s
   });
   if(result.modelExecution?.phase==='returned'&&typeof result.text==='string'&&result.text.trim()){
    const execution=result.modelExecution;
-   promptExpertReview=reviewPromptExpert(initialReview,{modelExecuted:true,outputTextHash:hash(result.text),manualReview:false});
-   promptExpertReview.executionReceipt={
+   const receipt={
     model:execution.returnedModel||execution.requestedModel||execution.model,protocol:execution.protocol,
     requestId:execution.requestId||'',requestHash:execution.requestHash||'',
     promptHash:execution.promptSource?.promptHash||'',outputTextHash:hash(result.text)
    };
+   if(hasCallReceipt(receipt)){
+    promptExpertReview=reviewPromptExpert(initialReview,{modelExecuted:true,outputTextHash:receipt.outputTextHash,manualReview:false});
+    promptExpertReview.executionReceipt=receipt;
+   }
    ctx.checkpoint?.({promptExpertReview});
   }
   assertCurrent?.();
@@ -38,14 +44,17 @@ async function generatePublicationCopy(providers,ctx,{stage,source,system,user,s
    promptAudit:{...promptAudit,stage:promptAudit.stage+'-review'}
   });
   const review=audited.copyReview;
-  if(review?.status==='reviewed'&&review.promptHash){
-   promptExpertReview=reviewPromptExpert(promptExpertReview,{
-    modelExecuted:!!promptExpertReview.executionReceipt,outputTextHash:hash(audited.text),manualReview:false
-   });
-   promptExpertReview.reviewReceipt={
+  if(review?.status==='reviewed'){
+   const receipt={
     status:review.status,model:review.model,protocol:review.protocol,requestId:review.requestId,
     requestHash:review.requestHash,promptHash:review.promptHash,outputTextHash:hash(audited.text)
    };
+   const reviewVerified=hasCallReceipt(receipt);
+   promptExpertReview=reviewPromptExpert(promptExpertReview,{
+    modelExecuted:!!promptExpertReview.executionReceipt&&reviewVerified,
+    outputTextHash:receipt.outputTextHash,manualReview:false
+   });
+   if(reviewVerified)promptExpertReview.reviewReceipt=receipt;
   }
   return {...audited,promptCompilation,promptExpertReview};
  }catch(error){
