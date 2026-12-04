@@ -6,7 +6,8 @@ import {call,mediaUrl,pickFiles} from '../api';
 const {state,draft,busy,act,refresh,notify,showDialog}=inject('studio');
 const search=ref(''),category=ref('全部素材'),filter=ref('all'),page=ref(1),selected=ref([]),detail=ref(null),preview=ref(null),editing=ref(false),description=ref(''),detailError=ref(''),saving=ref(false),deleting=ref([]),newCategory=ref(false),categoryName=ref('');
 const wizard=ref(0),uploadCategory=ref(''),uploadIds=ref([]),descriptions=ref({}),uploadErrors=ref({}),processing=ref(false),stopped=ref(false),importing=ref(false),activeAsset=ref('');
-let mounted=true;onUnmounted(()=>{mounted=false;stopped.value=true;});
+let mounted=true, detailRequest=0;
+onUnmounted(()=>{mounted=false;stopped.value=true;});
 const library=computed(()=>state.value.assets.filter(a=>['image','video'].includes(a.type)));
 const filtered=computed(()=>library.value.filter(a=>(category.value==='全部素材'||a.category===category.value)&&(filter.value==='all'||a.type===filter.value)&&[a.name,a.description,...(a.tags||[])].join(' ').toLowerCase().includes(search.value.toLowerCase())));
 const pages=computed(()=>Math.max(1,Math.ceil(filtered.value.length/12))),visible=computed(()=>filtered.value.slice((page.value-1)*12,page.value*12)),uploads=computed(()=>uploadIds.value.map(id=>state.value.assets.find(a=>a.id===id)).filter(Boolean));
@@ -26,13 +27,30 @@ const status=a=>a.description?.trim()?'已标记':'未标记';
 const errorText=e=>String(e.message||e).replace(/^Error invoking remote method '[^']+': Error: /,'');
 function toggle(id){selected.value=selected.value.includes(id)?selected.value.filter(x=>x!==id):[...selected.value,id];}
 function selectAll(){selected.value=visible.value.every(a=>selected.value.includes(a.id))?selected.value.filter(id=>!visible.value.some(a=>a.id===id)):[...new Set([...selected.value,...visible.value.map(a=>a.id)])];}
-async function openDetail(a){try{detail.value=await call('materialDetail',{assetId:a.id});description.value=detail.value.description||'';editing.value=false;detailError.value='';}catch(e){notify(errorText(e),'error');}}
+function closeDetail(){
+ detailRequest++;
+ detail.value=null;
+}
+async function openDetail(a){
+ const request=++detailRequest;
+ try{
+  const opened=await call('materialDetail',{assetId:a.id});
+  if(!mounted||request!==detailRequest)return;
+  detail.value=opened;
+  description.value=opened.description||'';
+  editing.value=false;
+  detailError.value='';
+ }catch(e){
+  if(mounted&&request===detailRequest)notify(errorText(e),'error');
+ }
+}
 async function saveDescription(){
  const current=detail.value,submitted=description.value;
  if(!current||saving.value)return;
+ const request=detailRequest;
  saving.value=true;
  detailError.value='';
- const sameDetail=()=>mounted&&detail.value===current;
+ const sameDetail=()=>mounted&&request===detailRequest&&detail.value===current;
  try{
   await call('updateAsset',{id:current.id,description:submitted});
   if(mounted)notify('素材描述已保存','success');
@@ -58,17 +76,28 @@ async function saveDescription(){
  }finally{saving.value=false;}
 }
 async function analyze(a){
- const initial=descriptions.value[a.id]??a.description??'',detailInitial=detail.value?.id===a.id?description.value:null;
+ const initial=descriptions.value[a.id]??a.description??'';
+ const detailInitial=detail.value?.id===a.id?description.value:null;
  const result=await act('素材视觉标记',async()=>{
   const result=await call('analyzeMaterial',{id:draft.value.id,assetId:a.id});
   if(!mounted)return result;
   const changed=(descriptions.value[a.id]??a.description??'')!==initial||(detailInitial!==null&&detail.value?.id===a.id&&description.value!==detailInitial);
   if(result.stale||changed){notify('描述已编辑，模型结果保留在执行记录，未覆盖当前内容');return {...result,stale:true};}
-  await call('applyMaterialAnalysis',{runId:result.runId});descriptions.value[a.id]=result.description;
-  if(detail.value?.id===a.id){detail.value=await call('materialDetail',{assetId:a.id});description.value=detail.value.description;}
+  await call('applyMaterialAnalysis',{runId:result.runId});
+  if(!mounted)return result;
+  if((descriptions.value[a.id]??a.description??'')===initial)descriptions.value[a.id]=result.description;
+  const current=detail.value, request=detailRequest;
+  if(current?.id===a.id){
+   const updated=await call('materialDetail',{assetId:a.id});
+   // 视觉标记只刷新发起读取时的详情，保留用户正在编辑的文字。
+   if(mounted&&request===detailRequest&&detail.value===current){
+    detail.value=updated;
+    if(!editing.value)description.value=updated.description||'';
+   }
+  }
   return result;
  });
- if(result&&!result.stale){delete uploadErrors.value[a.id];notify('素材标记已保存，向量化尚未完成','success');}
+ if(mounted&&result&&!result.stale){delete uploadErrors.value[a.id];notify('素材标记已保存，向量化尚未完成','success');}
  return result;
 }
 async function stop(){stopped.value=true;try{if(analysisRun.value)await call('cancelRun',{id:analysisRun.value.id});await refresh();}catch(e){notify(errorText(e),'error');}}
@@ -93,7 +122,7 @@ async function next(){
 }
 async function finish(){saving.value=true;try{for(const a of uploads.value)await call('updateAsset',{id:a.id,description:descriptions.value[a.id]??a.description??'',category:uploadCategory.value});await refresh();wizard.value=0;showDialog('素材已保存','已保存 '+uploads.value.length+' 项素材及描述。向量化未完成，不能用于向量自动匹配。');}catch(e){notify(errorText(e),'error');}finally{saving.value=false;}}
 async function createCategory(){const name=categoryName.value.trim();if(!name)return;const r=await act('新建分类',()=>call('addCategory',{name}));if(r){if(wizard.value)uploadCategory.value=name;else category.value=name;newCategory.value=false;categoryName.value='';}}
-async function remove(){const failures=[];for(const a of deleting.value){try{await call('deleteAsset',{id:a.id});selected.value=selected.value.filter(id=>id!==a.id);if(detail.value?.id===a.id)detail.value=null;}catch(e){failures.push(a.name+'：'+errorText(e));}}deleting.value=[];await refresh();if(failures.length)showDialog('部分素材未删除',failures.join('\n'));else notify('素材已删除','success');}
+async function remove(){const failures=[];for(const a of deleting.value){try{await call('deleteAsset',{id:a.id});selected.value=selected.value.filter(id=>id!==a.id);if(detail.value?.id===a.id)closeDetail();}catch(e){failures.push(a.name+'：'+errorText(e));}}deleting.value=[];await refresh();if(failures.length)showDialog('部分素材未删除',failures.join('\n'));else notify('素材已删除','success');}
 async function reveal(){try{if(window.studio?.revealAsset)await window.studio.revealAsset(detail.value.id);else notify('文件位置：'+detail.value.path);}catch(e){notify(errorText(e),'error');}}
 </script>
 <template>
@@ -118,7 +147,7 @@ async function reveal(){try{if(window.studio?.revealAsset)await window.studio.re
   </article>
  </template>
 </section>
-<Modal v-if="detail" title="素材详情" variant="material-detail" @close="detail=null"><section class="material-info"><header><I name="File" :size="16"/><h3>基本信息</h3></header><dl><dt>文件名</dt><dd class="full">{{detail.name}}</dd><dt>文件路径</dt><dd class="full"><code>{{detail.path}}</code></dd><dt>文件大小</dt><dd>{{size(detail)}}</dd><dt>视频时长</dt><dd>{{detail.type==='video'?duration(detail):'图片'}}</dd><dt>上传时间</dt><dd>{{new Date(detail.createdAt).toLocaleString('zh-CN',{hour12:false})}}</dd><dt>状态</dt><dd><span class="material-status">{{status(detail)}}</span></dd><dt>所属分类</dt><dd class="full"><span class="material-code">{{detail.category}}</span></dd><dt>素材ID</dt><dd class="full"><code class="material-code">{{detail.id}}</code></dd><dt>向量ID</dt><dd class="full"><span class="material-code">未向量化</span><button class="text-button" @click="showDialog('向量化未配置','当前没有已验证的嵌入模型服务。描述已经保存，向量索引与自动语义混剪尚未完成。')">向量化</button></dd></dl></section><section class="material-detail-description"><header><h3><I name="FileText" :size="16"/>{{detail.type==='video'?'视频描述':'图片描述'}}</h3><div><button v-if="!editing" class="text-button" @click="editing=true;description=detail.description||''"><I name="PencilLine" :size="16"/>修改</button><template v-else><button class="text-button" :disabled="saving" @click="editing=false;description=detail.description||''">取消</button><button class="text-button" :disabled="saving" @click="saveDescription">保存</button></template></div></header><template v-if="editing"><textarea v-model="description" aria-label="编辑素材描述" maxlength="500"></textarea><small class="material-count">{{description.length}} / 500</small></template><p v-else class="material-description-full">{{detail.description||'尚未标记，可使用已有视觉模型分析或手动填写。'}}</p><p v-if="detailError" class="material-error">{{detailError}}</p><div class="material-analysis-tools"><button :disabled="!!busy" @click="analyze(detail)">{{detail.description?'重新分析画面':'AI标记画面'}}</button><span v-if="detail.descriptionSource==='manual'" class="hint">手动编辑</span><span v-else-if="detail.analysis" class="hint">{{detail.analysis.frameCount}} 张采样 · {{detail.analysis.model}}</span></div></section><template #footer><button class="primary" @click="reveal"><I name="FolderOpen" :size="16"/>打开文件位置</button><button :disabled="!!busy" @click="deleting=[detail]"><I name="Trash2" :size="16"/>删除素材</button><button @click="detail=null">关闭</button></template></Modal>
+<Modal v-if="detail" title="素材详情" variant="material-detail" @close="closeDetail"><section class="material-info"><header><I name="File" :size="16"/><h3>基本信息</h3></header><dl><dt>文件名</dt><dd class="full">{{detail.name}}</dd><dt>文件路径</dt><dd class="full"><code>{{detail.path}}</code></dd><dt>文件大小</dt><dd>{{size(detail)}}</dd><dt>视频时长</dt><dd>{{detail.type==='video'?duration(detail):'图片'}}</dd><dt>上传时间</dt><dd>{{new Date(detail.createdAt).toLocaleString('zh-CN',{hour12:false})}}</dd><dt>状态</dt><dd><span class="material-status">{{status(detail)}}</span></dd><dt>所属分类</dt><dd class="full"><span class="material-code">{{detail.category}}</span></dd><dt>素材ID</dt><dd class="full"><code class="material-code">{{detail.id}}</code></dd><dt>向量ID</dt><dd class="full"><span class="material-code">未向量化</span><button class="text-button" @click="showDialog('向量化未配置','当前没有已验证的嵌入模型服务。描述已经保存，向量索引与自动语义混剪尚未完成。')">向量化</button></dd></dl></section><section class="material-detail-description"><header><h3><I name="FileText" :size="16"/>{{detail.type==='video'?'视频描述':'图片描述'}}</h3><div><button v-if="!editing" class="text-button" @click="editing=true;description=detail.description||''"><I name="PencilLine" :size="16"/>修改</button><template v-else><button class="text-button" :disabled="saving" @click="editing=false;description=detail.description||''">取消</button><button class="text-button" :disabled="saving" @click="saveDescription">保存</button></template></div></header><template v-if="editing"><textarea v-model="description" aria-label="编辑素材描述" maxlength="500"></textarea><small class="material-count">{{description.length}} / 500</small></template><p v-else class="material-description-full">{{detail.description||'尚未标记，可使用已有视觉模型分析或手动填写。'}}</p><p v-if="detailError" class="material-error">{{detailError}}</p><div class="material-analysis-tools"><button :disabled="!!busy" @click="analyze(detail)">{{detail.description?'重新分析画面':'AI标记画面'}}</button><span v-if="detail.descriptionSource==='manual'" class="hint">手动编辑</span><span v-else-if="detail.analysis" class="hint">{{detail.analysis.frameCount}} 张采样 · {{detail.analysis.model}}</span></div></section><template #footer><button class="primary" @click="reveal"><I name="FolderOpen" :size="16"/>打开文件位置</button><button :disabled="!!busy" @click="deleting=[detail]"><I name="Trash2" :size="16"/>删除素材</button><button @click="closeDetail">关闭</button></template></Modal>
 <Modal v-if="newCategory" title="新建分类" variant="resource" @close="newCategory=false"><label>分类名称<input v-model="categoryName" aria-label="分类名称" maxlength="30" @keyup.enter="createCategory"/></label><template #footer><button @click="newCategory=false">取消</button><button class="primary" :disabled="!!busy||!categoryName.trim()" @click="createCategory">确定</button></template></Modal>
 <Modal v-if="preview" :title="preview.name" wide @close="preview=null"><video v-if="preview.type==='video'" class="material-preview-player" :src="mediaUrl(preview.id)" controls autoplay/><img v-else class="material-preview-player" :src="mediaUrl(preview.id)" alt="素材预览"/></Modal>
 <Modal v-if="deleting.length" title="确认删除素材" @close="deleting=[]"><p>删除选中的 {{deleting.length}} 项素材？被任务引用的素材需要先解除引用。</p><template #footer><button @click="deleting=[]">取消</button><button class="danger-button" @click="remove">删除</button></template></Modal>

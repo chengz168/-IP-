@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=require('@vue/compiler-sfc');
 
-function fixture({refresh=async()=>{}}={}){
+function fixture({refresh=async()=>{},respond=async()=>{}}={}){
  const filename=path.resolve(__dirname,'../src/components/MaterialLibrary.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename}),state=vue.ref({assets:Array.from({length:26},(_,index)=>({id:'asset-'+index,name:'素材'+index,type:index%2?'image':'video',category:'测试分类',description:'素材描述',tags:[]})),runs:[],categories:['全部素材','测试分类']}),calls=[];
  const notifications=[],studio={state,draft:vue.ref({id:'draft'}),busy:vue.ref(''),act:async(_,work)=>work(),refresh,notify(message,type){notifications.push({message,type});},showDialog(){}};
- const code=sfc.compileScript(descriptor,{id:'material-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return'),names=['computed','inject','onUnmounted','ref','watch','I','Modal','call','mediaUrl','pickFiles','window'],values=[vue.computed,()=>studio,()=>{},vue.ref,vue.watch,{},{},async(action,payload)=>calls.push({action,payload}),id=>id,async()=>[],{studio:{}}],scope=vue.effectScope(),component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({}, {expose(){}}));
+ const code=sfc.compileScript(descriptor,{id:'material-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return'),names=['computed','inject','onUnmounted','ref','watch','I','Modal','call','mediaUrl','pickFiles','window'],values=[vue.computed,()=>studio,vue.onScopeDispose,vue.ref,vue.watch,{},{},async(action,payload)=>{calls.push({action,payload});return respond(action,payload);},id=>id,async()=>[],{studio:{}}],scope=vue.effectScope(),component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({}, {expose(){}}));
  return {vm,state,calls,notifications,descriptor,filename,dispose:()=>scope.stop()};
 }
 
@@ -61,6 +61,75 @@ test('素材详情保存使用固定快照，关闭详情后不读取空对象',
   assert.equal(f.vm.saving.value, false);
  } finally {
   release();
+  f.dispose();
+ }
+});
+
+test('素材详情乱序回包只显示最新选择，关闭和卸载后丢弃旧结果', async () => {
+ const pending = [];
+ const f = fixture({respond: (_, payload) => new Promise((resolve, reject) => pending.push({payload, resolve, reject}))});
+ try {
+  const [a,b] = f.state.value.assets;
+  const first = f.vm.openDetail(a);
+  const second = f.vm.openDetail(b);
+  pending[1].resolve({...b,description:'B 的已保存描述'});
+  await second;
+  f.vm.editing.value = true;
+  f.vm.description.value = 'B 的未保存文字';
+  pending[0].resolve(a);
+  await first;
+  assert.equal(f.vm.detail.value.id, b.id);
+  assert.equal(f.vm.description.value, 'B 的未保存文字');
+  assert.equal(f.vm.editing.value, true);
+
+  const beforeClose = f.vm.openDetail(a);
+  f.vm.closeDetail();
+  pending[2].resolve(a);
+  await beforeClose;
+  assert.equal(f.vm.detail.value, null);
+
+  const beforeUnmount = f.vm.openDetail(a);
+  f.dispose();
+  pending[3].reject(Error('旧请求失败'));
+  await beforeUnmount;
+  assert.deepEqual(f.notifications, []);
+ } finally {
+  f.dispose();
+ }
+});
+
+test('视觉标记的详情刷新保留新一轮选择和刷新期间的手工编辑', async () => {
+ let release, started;
+ const f = fixture({respond: async (action, {assetId}) => {
+  if(action==='analyzeMaterial') return {runId:'mark',description:'模型描述'};
+  if(action==='materialDetail' && assetId==='asset-0'){
+   return new Promise(resolve => {
+    release=resolve;
+    started();
+   });
+  }
+  if(action==='materialDetail') return {id:assetId,description:'第二项描述'};
+ }});
+ try {
+  const [a,b] = f.state.value.assets;
+  for(const switchAsset of [true,false]){
+   f.vm.detail.value=a;
+   f.vm.description.value=a.description;
+   f.vm.editing.value=false;
+   const refreshing=new Promise(resolve=>{started=resolve;});
+   const marking=f.vm.analyze(a);
+   await refreshing;
+   if(switchAsset) await f.vm.openDetail(b);
+   f.vm.editing.value=true;
+   f.vm.description.value='还没保存的新文字';
+   release({...a,description:'模型描述'});
+   await marking;
+   assert.equal(f.vm.detail.value.id,switchAsset?b.id:a.id);
+   assert.equal(f.vm.description.value,'还没保存的新文字');
+   assert.equal(f.vm.editing.value,true);
+   if(!switchAsset)assert.equal(f.vm.detail.value.description,'模型描述');
+  }
+ } finally {
   f.dispose();
  }
 });
