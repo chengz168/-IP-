@@ -143,7 +143,10 @@ class VideoParserBrowser{
     let observed=[],firstMediaAt=0,identity;
     try{await loadPage(current,url,{signal});const deadline=Date.now()+mediaTimeoutMs;
       do{signal?.throwIfAborted();if(current.isDestroyed()||this.window!==current||generation!==this.generation)throw Error('解析窗口已关闭');const snapshot=await current.webContents.executeJavaScript(mediaSnapshot);observed=(Array.isArray(snapshot)?snapshot:[]).filter(isMediaUrl);const found=[...observed,...captured];if(found.length){firstMediaAt||=Date.now();const split=found.some(url=>/media-video|media-audio/.test(url)),paired=found.some(url=>/media-video/.test(url))&&found.some(url=>/media-audio/.test(url));if(!preferVideo||!split||paired||Date.now()-firstMediaAt>=3000)break;}await sleep(pollMs,undefined,{signal});}while(Date.now()<deadline);
-    }catch(error){if(signal?.aborted)throw Error('本地链接提取已取消');throw Error('抖音分享页加载失败：'+error.message);}finally{session.webRequest.onCompleted(filter,null);}
+    }catch(error){if(signal?.aborted)throw Error('本地链接提取已取消');throw Error('抖音分享页加载失败：'+error.message);}finally{
+      // Electron 的 webRequest 监听器用单独传入 null 清理；它不是 EventEmitter，不调用 removeListener。
+      session.webRequest.onCompleted(null);
+    }
     if(!this.window||this.window!==current||generation!==this.generation||current.isDestroyed())throw Error('解析窗口已关闭，请重新打开后重试');
     if(expectedProfileId){
       const {identitySnapshot,verifyIdentity,videoId}=require('./douyin-profile.cjs');

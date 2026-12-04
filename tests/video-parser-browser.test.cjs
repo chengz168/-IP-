@@ -54,18 +54,18 @@ test('后台创建即静音且跳过首页，重复打开复用窗口，关闭�
 });
 
 test('匿名页延迟产生currentSrc时继续轮询，不依赖媒体下载完成事件',async()=>{
- const win=windowFixture();let reads=0,listener;
+ const win=windowFixture();let reads=0,listener,calls=[];
  win.webContents.getURL=()=> 'https://www.douyin.com/video/123';win.webContents.getTitle=async()=> '真实测试标题';
- win.loadURL=async()=>{};win.webContents.session={webRequest:{onCompleted:(_filter,handler)=>{listener=handler;}},cookies:{get:async()=>[]}};
+ win.loadURL=async()=>{};win.webContents.session={webRequest:{onCompleted(...args){calls.push(args);listener=args.length===1?args[0]:args[1];},removeListener(){throw Error('不应调用 webRequest.removeListener');}},cookies:{get:async()=>[]}};
  const direct='https://v26-web.douyinvod.com/token/video/tos/file/?mime_type=video_mp4';
  win.webContents.executeJavaScript=async script=>{assert.match(script,/currentSrc/);return ++reads<3?[]:[direct,'https://douyinvod.com.attacker.test/video/not-media'];};
  const parser=new VideoParserBrowser({root:__dirname});parser.window=win;
- const result=await parser.prepare('https://www.douyin.com/video/123',{mediaTimeoutMs:200,pollMs:1});assert.equal(reads,3);assert.deepEqual(result.mediaUrls,[direct]);assert.equal(listener,null);assert.equal(result.cookieFile,'');
+ const result=await parser.prepare('https://www.douyin.com/video/123',{mediaTimeoutMs:200,pollMs:1});assert.equal(reads,3);assert.deepEqual(result.mediaUrls,[direct]);assert.equal(listener,null);assert.deepEqual(calls[1],[null]);assert.equal(result.cookieFile,'');
  assert.equal(isMediaUrl('blob:https://www.douyin.com/id'),false);assert.equal(isMediaUrl('https://fake-douyinvod.com/video/1'),false);
 });
 
 test('等待媒体期间取消立即退出并解绑采集器，不进入后备重复请求',async()=>{
- const win=windowFixture(),controller=new AbortController();let listener;win.loadURL=async()=>{};win.webContents.session={webRequest:{onCompleted:(_filter,handler)=>{listener=handler;}}};win.webContents.executeJavaScript=async()=>{controller.abort();return [];};const parser=new VideoParserBrowser({root:__dirname});parser.window=win;await assert.rejects(parser.prepare('https://www.douyin.com/video/123',{signal:controller.signal,mediaTimeoutMs:200,pollMs:1}),/已取消/);assert.equal(listener,null);
+ const win=windowFixture(),controller=new AbortController();let listener,calls=[];win.loadURL=async()=>{};win.webContents.session={webRequest:{onCompleted(...args){calls.push(args);listener=args.length===1?args[0]:args[1];},removeListener(){throw Error('不应调用 webRequest.removeListener');}}};win.webContents.executeJavaScript=async()=>{controller.abort();return [];};const parser=new VideoParserBrowser({root:__dirname});parser.window=win;await assert.rejects(parser.prepare('https://www.douyin.com/video/123',{signal:controller.signal,mediaTimeoutMs:200,pollMs:1}),/已取消/);assert.equal(listener,null);assert.deepEqual(calls[1],[null]);
 });
 
 test('参考分析等待同页延迟出现的独立音轨，不把先到达的视频当成无声片',async()=>{

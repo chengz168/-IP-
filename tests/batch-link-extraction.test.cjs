@@ -16,6 +16,13 @@ test('分享文本解析：单条、多行、同URL去hash去重，错误行保�
  assert.throws(()=>linkItems([{}]),/分享文本/);assert.throws(()=>linkItems(' \n '),/至少/);
 });
 
+test('批量视频提取会在入队前拦截账号主页与商品详情链接',()=>{
+ const rows=linkItems(['https://www.douyin.com/user/author','https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=123','https://www.douyin.com/video/123']);
+ assert.deepEqual(rows.map(row=>row.status),['failed','failed','queued']);
+ assert.match(rows[0].error,/账号主页链接/);
+ assert.match(rows[1].error,/商品详情链接/);
+});
+
 test('真实Store/Runtime串行调度，立即返回queued、逐条进度，普通失败继续，原稿和旧快照保存不丢结果',async t=>{
  let active=0,max=0;const calls=[];let f;f=fixture(t,async({sourceUrl},ctx)=>{active++;max=Math.max(max,active);calls.push(sourceUrl);ctx.progress(37,'实际边界进度');await tick();active--;if(sourceUrl.includes('/bad'))throw Error('页面不可访问');return {text:'本条正文 '+sourceUrl,evidence:{kind:'test-boundary'}};});
  const draft=f.store.draft(),before=structuredClone(draft);draft.sourceText='用户原稿';const stale=structuredClone(draft);
