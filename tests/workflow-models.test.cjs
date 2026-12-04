@@ -96,6 +96,26 @@ test('当前集合成模型历史只归属第四步，网感剪辑记录仍归�
  for(const step of [0,1,2,5,6])assert.deepEqual(stepModelHistory(s,d,step),[]);
 });
 
+test('第四步的早期拆镜、文案背景与旁白对齐记录仍可追溯',async()=>{
+ const {stepModelHistory}=await import('../src/workflow-models.mjs');
+ const s=fixture(),d=draft();
+ s.runs=[
+  ...Array.from({length:12},(_,index)=>({id:`video-${index}`,draftId:d.id,type:'story-video'})),
+  {id:'background',draftId:d.id,type:'avatar-background',output:{asset:{storyGeneration:{model:'z-image',protocol:'comfy'}}}},
+  {id:'alignment',draftId:d.id,type:'story-align-narration',checkpoint:{modelCalls:[{model:'whisper',protocol:'local-whisper'}]}},
+  {id:'initial',draftId:d.id,type:'story-split-shots',checkpoint:{modelCalls:[{model:'claude',protocol:'anthropic'}]}},
+  {id:'other',draftId:'another',type:'story-split-shots'}
+ ];
+ const history=stepModelHistory(s,d,3);
+ assert.equal(history.length,15);
+ assert.deepEqual(history.slice(-3).map(row=>[row.type,row.items[0].model]),[
+  ['生成文案背景','z-image'],
+  ['旁白时间对齐','whisper'],
+  ['拆分镜头','claude']
+ ]);
+ assert.deepEqual(stepModelHistory(s,d,4),[]);
+});
+
 test('关闭角色链明确说明未使用已填写角色，缺角色回退保留提示词指定模型',async()=>{
  const {configuredStepModels}=await import('../src/workflow-models.mjs'),s=fixture(),d=draft();
  s.settings.provider.textRoles={enabled:false,copy:{protocol:'compatible',baseUrl:'https://copy.example/v1',model:'selected-copy'}};

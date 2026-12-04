@@ -1,5 +1,5 @@
 <script setup>
-import {computed,inject,ref} from 'vue';
+import {computed,inject,ref,watch} from 'vue';
 import {configuredStepModels,stepModelHistory,modelStepNames} from '../workflow-models.mjs';
 import {promptExpertHistory} from '../prompt-expert-ui.mjs';
 import PromptExpertPanel from './PromptExpertPanel.vue';
@@ -8,6 +8,9 @@ const props=defineProps({step:{type:Number,default:null}});
 const {state,draft,navigate,notify,refresh}=inject('studio');
 const collapsed=ref(true),decisionBusy=ref('');
 const detailsRef=ref(null);
+const recentHistoryCount=12;
+const showFullHistory=ref({});
+watch(()=>draft.value?.id,()=>{showFullHistory.value={};});
 const preflightContracts={
   0:{stageLabel:'学习对标 / 来源解析',requirements:['登记来源事实和证据依据','识别内容类型与创作路线'],negative:['不得把推测写成原文事实','不得伪造无音轨视频台词']},
   1:{stageLabel:'改写文案',requirements:['保留已核对事实','按指定字数和输出格式改写'],negative:['不得新增未经确认的参数','不得覆盖系统提示词规则']},
@@ -108,10 +111,15 @@ async function promptExpertDecision({action,record}={}){
     </div>
    </dl>
    <details :key="draft.id+'-'+stage.step" class="workflow-model-history">
-    <summary>本任务调用记录<span>{{stage.history.length?'最近 '+stage.history.length+' 条':'暂无记录'}}</span></summary>
+    <summary>本任务调用记录<span>{{stage.history.length?'共 '+stage.history.length+' 条':'暂无记录'}}</span></summary>
     <p v-if="!stage.history.length">本步骤尚无执行记录。</p>
-    <ol v-else>
-     <li v-for="run in stage.history" :key="run.id">
+    <button v-if="stage.history.length>recentHistoryCount" type="button" class="text-button"
+     :aria-pressed="Boolean(showFullHistory[stage.step])"
+     @click="showFullHistory[stage.step]=!showFullHistory[stage.step]">
+     {{showFullHistory[stage.step]?'只看最近 '+recentHistoryCount+' 条':'查看更早的 '+(stage.history.length-recentHistoryCount)+' 条记录'}}
+    </button>
+    <ol v-if="stage.history.length">
+     <li v-for="run in (showFullHistory[stage.step]?stage.history:stage.history.slice(0,recentHistoryCount))" :key="run.id">
       <div class="workflow-model-run">
        <b>{{run.status}}</b><span>{{run.type}}</span><time>{{run.createdAt?new Date(run.createdAt).toLocaleString('zh-CN'):''}}</time>
       </div>
