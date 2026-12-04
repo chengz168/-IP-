@@ -22,3 +22,12 @@ test('明确的抖音作品引导到单视频入口，采集样本来源仍允�
  }
  assert.equal(profileShareLink('https://example.com/video/author'),'https://example.com/video/author');
 });
+
+test('单条视频入口会提前区分抖音主页和商品详情链接',()=>{
+ for(const url of ['https://www.douyin.com/user/author','https://www.douyin.com/profile/author','https://www.iesdouyin.com/share/user/author'])
+  assert.throws(()=>shareLink(url),/账号主页链接.*IP大脑/);
+ for(const url of ['https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=123','https://www.douyin.com/ecommerce/trade/detail/index.html?id=123'])
+  assert.throws(()=>shareLink(url),/商品详情链接.*商品宣传/);
+ assert.equal(shareLink('https://www.douyin.com/video/123'),'https://www.douyin.com/video/123');
+ assert.throws(()=>profileShareLink('https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=123'),/商品详情链接.*商品宣传/);
+});
