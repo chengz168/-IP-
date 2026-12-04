@@ -19,7 +19,8 @@ test('默认v1保留完整系统、schema、请求参数及原始翻译凭据',a
  const response=responseFor({prompt:'  One white low shoe cabinet, no plants.  '}),progress=[],ctx={progress:(...args)=>progress.push(args)};
  const providers={text:async(system,user,receivedCtx,options)=>{
   assert.equal(system,legacySystem);assert.deepEqual(JSON.parse(user),{source});assert.strictEqual(receivedCtx,ctx);
-  assert.deepEqual(options,{schema:{type:'object',properties:{prompt:{type:'string'}},required:['prompt'],additionalProperties:false},temperature:0,maxTokens:1600});
+  assert.deepEqual(options,{schema:{type:'object',properties:{prompt:{type:'string'}},required:['prompt'],additionalProperties:false},temperature:0,maxTokens:1600,
+   promptAudit:{stage:'image-translation',compilerVersion:'sdxl-translation-v1',presetInput:'translation-source',skills:[]}});
   return response;
  }};
  const result=await compileImagePrompt(providers,source,ctx);
@@ -55,7 +56,8 @@ test('v2使用严格双字段schema，保留中文来源、哈希和原始凭据
  const response=responseFor({prompt:'  '+english+'  ',negativePrompt:'  '+negativePrompt+'  '});
  const result=await compileImagePrompt({text:async(system,user,_ctx,options)=>{
   assert.deepEqual(JSON.parse(user),{source});
-  assert.deepEqual(options,{schema:{type:'object',properties:{prompt:{type:'string'},negativePrompt:{type:'string'}},required:['prompt','negativePrompt'],additionalProperties:false},temperature:0,maxTokens:1600});
+  assert.deepEqual(options,{schema:{type:'object',properties:{prompt:{type:'string'},negativePrompt:{type:'string'}},required:['prompt','negativePrompt'],additionalProperties:false},temperature:0,maxTokens:1600,
+   promptAudit:{stage:'image-translation',compilerVersion:'sdxl-translation-v2',presetInput:'translation-source',skills:[]}});
   assert.match(system,/完整入画/);assert.match(system,/门、柜和地板/);assert.match(system,/不能擅自追加闭柜/);assert.match(system,/空间容量描述不增加真实人物/);
   return response;
  }},source,{},pairOptions);

@@ -51,7 +51,7 @@ test('服务和桌面入口原样透传assetId，不需要新增IPC动作',()=>{
 });
 let fixtureId=0;
 async function uiFixture(t,options={}){
- const helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')},id='asset-ui-'+ ++fixtureId;
+ const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')},id='asset-ui-'+ ++fixtureId;
  const a=asset(),draft=vue.ref({id,confirmed:true,finalText:'当前文案',voice:{audioId:''},artifacts:{},story:{version:1,revision:2,sourceMode:'custom',sourceText:'当前文案',episodeCount:1,episodeDuration:30,narrationMode:'none',assets:[a,{...asset(),id:'asset-two',name:'另一个资产'}],episodes:[]}});
  const state=vue.ref({drafts:[draft.value],runs:[],assets:[],settings:{provider:{}}}),busy=vue.ref(''),workflowLocked=vue.ref(false),calls=[];
  const studio={draft,state,busy,workflowLocked,act:async(_,work)=>work(),refresh:async()=>{},notify:()=>{},navigate:()=>{},registerDraftFlusher:()=>()=>{}};
@@ -59,7 +59,7 @@ async function uiFixture(t,options={}){
  const source=sfc.compileScript(descriptor,{id:'asset-localization-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
  const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)];
  const values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},async(action,payload)=>{calls.push({action,payload});return options.call?options.call(action,payload):{translated:1,skipped:0};},id=>id,()=>1,()=>{},...Object.values(helpers)];
- const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech',...names,source)({},{},{},...values),vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));vm.assetScope.value='all';await vue.nextTick();
+ const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech','StorySplitHistory',...names,source)({},{},{},{},...values),vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));vm.assetScope.value='all';await vue.nextTick();
  t.after(()=>{scope.stop();helpers.storyUiDrafts.delete(id);});
  function attachTranslation(){const source=helpers.assetTranslationSource(vm.asset.value);draft.value.artifacts.shotTranslations={[source.id+':'+fingerprint(source)]:{shotId:source.id,sourceFingerprint:fingerprint(source),source:sourceOf(source),translation:translation()}};}
  return {vm,draft,state,busy,workflowLocked,calls,descriptor,filename,attachTranslation};

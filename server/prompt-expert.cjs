@@ -6,6 +6,7 @@ const PROMPT_EXPERT_VERSION='prompt-expert-v1';
 const PROMPT_COMPILATION_VERSION='prompt-compilation-v1';
 const STAGES=Object.freeze(['parse','rewrite','episodes','shots','assets','image','video','voice','edit','cover','metadata']);
 const MEDIA_STAGES=new Set(['image','video','voice','edit','cover']);
+const EDIT_TITLE_ROUTE='reference-viral-title-v840';
 const STATUS=Object.freeze(['proposed','ready','needs-review','accepted','rejected','stale']);
 
 // 阶段契约是系统规则；项目覆盖只能增加要求，不能删除或替换这些条目。
@@ -22,12 +23,16 @@ const STAGE_CONTRACTS=Object.freeze({
  cover:{label:'封面',requiredInputs:['title','visual'],requiredPromptSections:['标题安全区','主体层级'],metrics:['readability','subjectVisibility']},
  metadata:{label:'发布信息',requiredInputs:['title','description'],requiredPromptSections:['平台字段','事实边界'],metrics:['metadataCompleteness','factPreservation']}
 });
+const EDIT_TITLE_CONTRACT={requiredPromptSections:['目标语言','视频文案','主标题','副标题']};
+const isEditTitle=value=>value.stage==='edit'&&value.route===EDIT_TITLE_ROUTE;
 
 function assertStage(stage){if(typeof stage!=='string'||!STAGES.includes(stage))throw Error('提示词专家不支持阶段：'+String(stage));return stage;}
 function text(value,max=20000){if(value===undefined||value===null)return '';if(typeof value!=='string')throw Error('提示词字段必须是文本');const result=value.trim();if(result.length>max)throw Error('提示词字段过长');return result;}
 function list(value,max=64){if(value===undefined||value===null)return [];if(!Array.isArray(value))throw Error('提示词列表格式无效');const out=value.map(v=>text(v,500)).filter(Boolean);if(out.length>max)throw Error('提示词列表过长');return [...new Set(out)];}
 function stable(value){if(Array.isArray(value))return value.map(stable);if(value&&typeof value==='object'){return Object.keys(value).sort().reduce((out,key)=>{if(value[key]!==undefined)out[key]=stable(value[key]);return out;},{});}return value;}
 function hash(value){return crypto.createHash('sha256').update(JSON.stringify(stable(value))).digest('hex');}
+// 执行绑定哈希必须与媒体生成器对同一字符串采用完全相同的字节规则。
+function promptHash(value){return crypto.createHash('sha256').update(String(value??'')).digest('hex');}
 function safeModel(model){
  if(typeof model==='string')return {name:text(model,300)};
  if(!model||typeof model!=='object'||Array.isArray(model))return {name:''};
@@ -93,7 +98,7 @@ function normalizeInput(input={}){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('提示词专家输入格式无效');
  const stage=assertStage(input.stage),route=text(input.route||input.contentType||'general',200),model=safeModel(input.model||input.modelInfo),source=sourceSnapshot(input.sourceSnapshot||input.source||{}),systemPreset=systemSnapshot(input.systemPreset||{}),projectOverride=projectSnapshot(input.projectOverride||{}),prompt=promptSnapshot(input.prompt||input),compilerVersion=input.promptCompilerVersion===undefined?null:input.promptCompilerVersion;
  if(compilerVersion!==null&&typeof compilerVersion!=='string'&&typeof compilerVersion!=='number')throw Error('promptCompilerVersion格式无效');
- const requirements=STAGE_CONTRACTS[stage];
+ const requirements=isEditTitle({stage,route})?EDIT_TITLE_CONTRACT:STAGE_CONTRACTS[stage];
  const voicePromptExpert=stage==='voice'&&input.voicePromptExpert&&typeof input.voicePromptExpert==='object'&&!Array.isArray(input.voicePromptExpert)?structuredClone(input.voicePromptExpert):null;
  return {stage,route,model,source,systemPreset,projectOverride,prompt,compilerVersion,requirements,voicePromptExpert,requestedAt:text(input.requestedAt,100)||new Date().toISOString(),rollbackOf:text(input.rollbackOf,100)};
 }
@@ -139,11 +144,14 @@ function qualityGate(value,prompt,evidence={}){
  const hasOutput=!!(evidence.outputHash||evidence.outputSha256||evidence.mediaHash||evidence.outputTextHash);
  if(!hasOutput)needs.push('待登记真实输出哈希');
  if(evidence.modelExecuted!==true)needs.push('待确认模型真实执行');
- if(MEDIA_STAGES.has(value.stage)&&!Array.isArray(evidence.mediaChecks))needs.push('待完成实际媒体检查');
+ if(MEDIA_STAGES.has(value.stage)&&!isEditTitle(value)&&!Array.isArray(evidence.mediaChecks))needs.push('待完成实际媒体检查');
  if(Array.isArray(evidence.mediaChecks)){for(const row of evidence.mediaChecks){const passed=row===true||row?.passed===true;checks.push({id:'media:'+checks.length,label:row?.label||'媒体质量检查',passed,detail:passed?'':'媒体检查未通过'});if(!passed)issues.push(row?.detail||row?.label||'媒体质量检查未通过');}}
  if(evidence.manualReview===true)checks.push({id:'manual-review',label:'人工质量复核',passed:true});else needs.push('待人工质量复核');
  const passed=!issues.length&&!needs.length&&checks.every(row=>row.passed);
- const status=issues.length?'rejected':passed?'accepted':needs.length?'proposed':'needs-review';
+ // 生成前允许把提示词结构建议交给审核模型，真实阻断项和产物检查失败仍保留拒绝状态。
+ const failedMedia=Array.isArray(evidence.mediaChecks)&&evidence.mediaChecks.some(row=>row!==true&&row?.passed!==true);
+ const rejected=blockingIssues.length>0||failedMedia||hasOutput&&issues.length>0;
+ const status=rejected?'rejected':passed?'accepted':needs.length?'proposed':'needs-review';
  return {version:'prompt-quality-gate-v1',status,passed,qualityAccepted:passed,checks,issues,blockingIssues,blocking:blockingIssues.length>0,needs,evidence:{modelExecuted:evidence.modelExecuted===true,outputHash:evidence.outputHash||evidence.outputSha256||evidence.mediaHash||evidence.outputTextHash||'',manualReview:evidence.manualReview===true}};
 }
 function compilePromptExpert(input={}){
@@ -158,6 +166,32 @@ function reviewPromptExpert(record,evidence={}){
  const prompt=compileTextPrompt(value),gate=qualityGate(value,prompt,evidence),next={...structuredClone(record),prompt:{...prompt,compilerVersion:value.compilerVersion},qualityGate:gate,status:gate.status,stale:false,inputHash:promptFingerprint(value),reviewedAt:new Date().toISOString()};
  return next;
 }
+// 执行器可能在审核记录创建后才完成最终模型指令翻译；重新绑定时必须让编译凭据、审核记录和实际提交文本使用同一份提示词。
+function rebindPromptExpertPrompt(record,compiledPrompt){
+ if(!record||typeof record!=='object')throw Error('提示词专家记录无效');
+ if(typeof compiledPrompt!=='string'||!compiledPrompt.trim())throw Error('实际提交提示词不能为空');
+ const compilation=record.promptCompilation&&typeof record.promptCompilation==='object'?record.promptCompilation:record;
+ const source=record.sourceSnapshot||compilation.sourceSnapshot||{};
+ const original=record.prompt||compilation.prompt||{};
+ const inheritedNegative=new Set([...(record.systemPreset?.negative||compilation.systemPreset?.negative||[]),...(record.projectOverride?.negative||compilation.projectOverride?.negative||[])].filter(Boolean));
+ const rawNegative=String(original.negative||'').split(/\r?\n/u).map(item=>item.trim()).filter(item=>item&&!inheritedNegative.has(item)).join('\n');
+ const result=compilePromptExpert({
+  stage:record.stage||compilation.stage,
+  route:record.route||compilation.route,
+  model:record.model||compilation.model,
+  sourceSnapshot:source,
+  systemPreset:record.systemPreset||compilation.systemPreset,
+  projectOverride:record.projectOverride||compilation.projectOverride,
+  voicePromptExpert:record.voicePromptExpert||compilation.voicePromptExpert,
+  promptCompilerVersion:original.compilerVersion??compilation.promptCompilerVersion??null,
+  prompt:{system:original.system||'',user:original.user||'',negative:rawNegative,compiled:compiledPrompt}
+ });
+ const parentId=typeof record.id==='string'?record.id:'';
+ const executionBinding={version:'prompt-execution-binding-v1',compiledPrompt,compiledPromptHash:promptHash(compiledPrompt),sourceInputHash:record.inputHash||compilation.inputHash||''};
+ const promptCompilation={...result.promptCompilation,...(parentId?{reboundFrom:parentId}:{}),executionBinding};
+ const promptExpertReview={...result.promptExpertReview,promptCompilation,executionBinding,...(parentId?{reboundFrom:parentId}:{})};
+ return {promptCompilation,promptExpertReview};
+}
 function markPromptExpertStale(record,current){
  if(!record||typeof record!=='object')throw Error('提示词专家记录无效');
  const currentHash=promptFingerprint(current),stale=currentHash!==record.inputHash;
@@ -165,4 +199,47 @@ function markPromptExpertStale(record,current){
 }
 function rollbackPromptExpert(record,input={}){if(!record?.id)throw Error('缺少可回滚的提示词专家记录');return compilePromptExpert({...input,rollbackOf:record.id});}
 
-module.exports={PROMPT_EXPERT_VERSION,PROMPT_COMPILATION_VERSION,STAGES,STATUS,STAGE_CONTRACTS,MEDIA_STAGES,promptFingerprint,compilePromptExpert,reviewPromptExpert,qualityGate,markPromptExpertStale,rollbackPromptExpert,normalizeInput,safeModel};
+// 保留历史记录字段，实际调用使用审核角色配置。
+async function reviewWithClaudeExpert(providers,record,ctx={},options={}){
+ const {runClaudeExpertWorkflow}=require('./prompt-expert-claude.cjs');
+ const claudeResult=await runClaudeExpertWorkflow(providers,record.stage,record,ctx,{autoOptimize:options.autoOptimize!==false,autoApply:false});
+ return claudeResult;
+}
+
+function mergeClaudeReviewIntoQualityGate(record,claudeResult){
+ if(!record||typeof record!=='object')throw Error('提示词专家记录无效');
+ if(!claudeResult||!claudeResult.review)throw Error('Claude 审查结果无效');
+ const {claudeReviewToQualityGate}=require('./prompt-expert-claude.cjs');
+ const claudeGate=claudeReviewToQualityGate(claudeResult.review);
+ const originalGate=record.qualityGate||{};
+ const mergedChecks=[...(originalGate.checks||[]),...(claudeGate.checks||[])];
+ const mergedIssues=[...(originalGate.issues||[]),...(claudeGate.issues||[])];
+ const mergedBlockingIssues=[...(originalGate.blockingIssues||[]),...(claudeGate.blockingIssues||[])];
+ // Claude 只审查提示词本身，不能替代真实输出哈希、模型执行和人工复核；原门禁的待办必须保留。
+ const pendingNeeds=[...(originalGate.needs||[])];
+ const passed=!mergedIssues.length&&!pendingNeeds.length&&mergedChecks.every(row=>row.passed);
+ const status=mergedBlockingIssues.length||mergedIssues.length?'rejected':passed?'accepted':pendingNeeds.length?'proposed':'needs-review';
+ return {
+  ...structuredClone(record),
+  qualityGate:{
+   ...originalGate,
+   version:'prompt-quality-gate-with-claude-v1',
+   status,
+   passed,
+   qualityAccepted:passed,
+   checks:mergedChecks,
+   issues:mergedIssues,
+   blockingIssues:mergedBlockingIssues,
+   blocking:mergedBlockingIssues.length>0,
+   claudeExpert:claudeGate.claudeReview,
+   claudeScore:claudeGate.score
+  },
+  // 前端统一读取 model；后端历史字段 claudeModel 继续保留，兼容既有回执。
+  claudeReview:{...claudeResult.review,model:claudeResult.review.model||claudeResult.review.claudeModel||''},
+  claudeOptimization:claudeResult.optimization,
+  claudeRecommendation:claudeResult.recommendation,
+  reviewedAt:new Date().toISOString()
+ };
+}
+
+module.exports={PROMPT_EXPERT_VERSION,PROMPT_COMPILATION_VERSION,STAGES,STATUS,STAGE_CONTRACTS,MEDIA_STAGES,EDIT_TITLE_ROUTE,promptFingerprint,compilePromptExpert,reviewPromptExpert,rebindPromptExpertPrompt,qualityGate,markPromptExpertStale,rollbackPromptExpert,normalizeInput,safeModel,reviewWithClaudeExpert,mergeClaudeReviewIntoQualityGate};

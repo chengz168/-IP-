@@ -49,13 +49,18 @@ test('本地声音只接受已完成且提交一致的独立环境',t=>{
 });
 
 test('取消本地推理必须等真实子进程退出，取消后没有迟到文件',async t=>{
- const {root}=fixture(t),script=path.join(root,'delayed.cjs'),ready=path.join(root,'ready'),late=path.join(root,'late');
- fs.writeFileSync(script,"const fs=require('node:fs');fs.writeFileSync(process.argv[2],'ready');setTimeout(()=>fs.writeFileSync(process.argv[3],'late'),3000);");
+ const {root}=fixture(t),script=path.join(root,'delayed.cjs'),ready=path.join(root,'ready'),late=path.join(root,'late'),trigger=path.join(root,'after-cancel-trigger');
+ // 仅在取消返回后触发写入，独立验证是否还有后台进程。
+ fs.writeFileSync(script,"const fs=require('node:fs');fs.writeFileSync(process.argv[2],String(process.pid));setInterval(()=>{if(fs.existsSync(process.argv[4]))fs.writeFileSync(process.argv[3],'late');},20);");
  const controller=new AbortController();
- const pending=runInference(process.execPath,[],{signal:controller.signal},{commandArgs:[script,ready,late]});
+ const pending=runInference(process.execPath,[],{signal:controller.signal},{commandArgs:[script,ready,late,trigger]});
  const rejection=assert.rejects(pending,/已取消/);
  for(let i=0;!fs.existsSync(ready)&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,20));
  assert(fs.existsSync(ready),'子进程确实启动后才进行取消验证');controller.abort();await rejection;
+ const pid=Number(fs.readFileSync(ready,'utf8'));assert(Number.isInteger(pid)&&pid>0);
+ assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+ fs.writeFileSync(trigger,'取消已完成');
+ await new Promise(resolve=>setTimeout(resolve,100));
  assert.equal(fs.existsSync(late),false);
 });
 

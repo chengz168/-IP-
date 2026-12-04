@@ -1,4 +1,5 @@
 const fs=require('node:fs');
+const {videoRouteConfirmationReason}=require('./video-route-confirmation.mjs');
 
 // 只保存本次视频实际使用的配置、资源和文件属性，不记录认证信息。
 function fileStamp(asset){
@@ -7,7 +8,9 @@ function fileStamp(asset){
  return {assetId:asset.id,path:asset.path,type:asset.type,size:stat.size,mtimeMs:stat.mtimeMs};
 }
 function avatarContext(store,draft){
- const route=require('./video-routing.cjs').effectiveVideoRoute(draft);
+ const route=require('./video-routing.cjs').effectiveVideoRoute(draft,store.data);
+ const confirmation=videoRouteConfirmationReason(draft,route);
+ if(confirmation)throw Error(confirmation);
  if(['story','product'].includes(draft.video.mode)||route.policy==='auto'&&['story','product'].includes(route.mode))throw Error(`当前文案使用分镜创作或商品宣传，不能直接走人物口型生成；请先进入对应制作流程，或明确手动选择口播。判断依据：${route.reason}`);
  const avatarUrl=(store.data.settings.provider.avatarUrl||'').trim();
  const muse=store.data.settings.provider.avatarProtocol==='musetalk-local';

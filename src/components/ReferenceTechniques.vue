@@ -11,6 +11,7 @@ const locked=computed(()=>props.disabled||pending.value||loading.value||!!busy?.
 const currentVideo=computed(()=>data.value?.videos?.find(v=>v.runId===video.value));
 const statusName=status=>({candidate:'待成片验证 · 自动试用', 'user-reviewed':'已有用户成片反馈', 'needs-improvement':'用户反馈待改进'}[status]||'待确认');
 const phaseName=status=>({succeeded:'已返回结果',failed:'失败',cancelled:'已停止',running:'进行中',unknown:'结果待确认'}[status]||status);
+const modelPhaseName=phase=>({returned:'模型已返回',failed:'请求失败',cancelled:'请求已停止',requesting:'已发起请求'}[phase]||'结果待确认');
 const context=()=>JSON.stringify([draft.value.id,props.stage,props.runId]);
 const current=value=>alive&&value===context();
 function resetReview(){reviewing.value='';video.value='';note.value='';verdict.value='fail';}
@@ -59,7 +60,19 @@ onBeforeUnmount(()=>{alive=false;token++;changeToken++;emit('busy-change',false)
     <p>只接受存在该技能前序调用记录的真实视频。一次好评不会代表所有题材均已通过。</p><div><button type="button" :disabled="locked" @click="resetReview">取消</button><button class="primary" :disabled="locked||!currentVideo||note.trim().length<8||note.length>1000">保存反馈</button></div>
    </form>
   </article>
-  <details v-if="data?.history.length" class="techniques-history"><summary>本任务的实际调用记录</summary><article v-for="run in data.history" :key="run.id"><p>{{run.id}} · {{phaseName(run.status)}}</p><p>{{run.entries.map(e=>e.name+'（第 '+e.revision+' 版）').join('、')}}</p><p>{{run.applications.length?'已加入 '+run.applications.length+' 次文本规划请求':'仅匹配，尚无请求调用凭据'}}</p></article></details>
+  <details v-if="data?.history.length" class="techniques-history">
+   <summary>本任务的实际调用记录</summary>
+   <article v-for="run in data.history" :key="run.id">
+    <p>{{run.id}} · {{phaseName(run.status)}}</p>
+    <p>{{run.entries.map(e=>e.name+'（第 '+e.revision+' 版）').join('、')}}</p>
+    <template v-if="run.modelCalls?.length">
+     <p v-for="(call,index) in run.modelCalls" :key="index">
+      {{data.stages[call.referenceTechniques.stage]}} · {{call.returnedModel||call.model}} · {{modelPhaseName(call.phase)}}
+     </p>
+    </template>
+    <p v-else>{{run.applications.length?'历史记录有 '+run.applications.length+' 次技巧调用，缺少逐次回包凭据':'已匹配，尚无调用凭据'}}</p>
+   </article>
+  </details>
  </section>
 </template>
 <style scoped>

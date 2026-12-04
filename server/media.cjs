@@ -10,9 +10,48 @@ function parseSrt(text){return text.replace(/^\uFEFF/,'').trim().split(/\r?\n\s*
 const filterPath=p=>p.replace(/\\/g,'/').replace(/:/g,'\\:').replace(/'/g,"'\\''");
 function wrapTitle(text,maxUnits){const rows=[];for(const paragraph of String(text).split(/\r?\n/)){let line='',units=0;for(const ch of paragraph){const width=/[\u0000-\u007f]/.test(ch)?.6:1;if(units+width>maxUnits&&line){rows.push(line);line='';units=0;}line+=ch;units+=width;}if(line)rows.push(line);}return rows;}
 const {toAss}=require('./subtitles.cjs');
+const isExecutableFile=file=>{try{return typeof file==='string'&&fs.statSync(file).isFile()&&fs.statSync(file).size>0;}catch{return false;}};
+function binaryCandidates(name,configured,environmentVariable){
+ const candidates=[];
+ if(configured)candidates.push(configured);
+ if(environmentVariable)candidates.push(environmentVariable);
+ if(process.platform==='win32'){
+  candidates.push(
+   path.join(__dirname,'..','resources','ffmpeg',name+'.exe'),
+   path.join(process.env.ProgramFiles||'','FFmpeg','bin',name+'.exe'),
+   path.join('D:\\MiniMax Design\\current\\resources\\ffmpeg',name+'.exe'),
+   // 复用本机已安装的视频工厂媒体工具，避免必须手工填写路径。
+   name==='ffmpeg'
+    ? 'F:\\Software\\视频工厂\\resources\\app.asar.unpacked\\node_modules\\ffmpeg-static\\ffmpeg.exe'
+    : 'F:\\Software\\视频工厂\\resources\\app.asar.unpacked\\node_modules\\@ffprobe-installer\\win32-x64\\ffprobe.exe'
+  );
+ }else{
+  candidates.push(path.join(__dirname,'..','resources','ffmpeg',name));
+ }
+ return [...new Set(candidates.filter(Boolean))];
+}
+function resolveBinary(name,configured,environmentVariable){
+ const candidates=binaryCandidates(name,configured,environmentVariable);
+ return candidates.find(isExecutableFile)||'';
+}
 class Media{
   constructor(store){this.store=store;}
-  binaries(){const config=this.store.data.settings;let ffmpeg=config.ffmpegPath||process.env.FFMPEG_PATH;let ffprobe=config.ffprobePath||process.env.FFPROBE_PATH;if(!ffmpeg){try{ffmpeg=require('ffmpeg-static');}catch{ffmpeg='ffmpeg';}}if(!ffprobe){try{ffprobe=require('ffprobe-static').path;}catch{ffprobe='ffprobe';}}return {ffmpeg,ffprobe};}
+  binaries(){
+   const config=this.store.data.settings;
+   let ffmpeg=resolveBinary('ffmpeg',config.ffmpegPath,process.env.FFMPEG_PATH);
+   let ffprobe=resolveBinary('ffprobe',config.ffprobePath,process.env.FFPROBE_PATH);
+   if(!ffmpeg){try{const candidate=require('ffmpeg-static');if(isExecutableFile(candidate))ffmpeg=candidate;}catch{}}
+   if(!ffprobe){try{const candidate=require('ffprobe-static').path;if(isExecutableFile(candidate))ffprobe=candidate;}catch{}}
+   ffmpeg||='ffmpeg';ffprobe||='ffprobe';
+   return {
+    ffmpeg,
+    ffprobe,
+    configuredFfmpeg:config.ffmpegPath||'',
+    configuredFfprobe:config.ffprobePath||'',
+    ffmpegAutoDetected:Boolean(ffmpeg&&(!config.ffmpegPath||path.resolve(config.ffmpegPath)!==path.resolve(ffmpeg))),
+    ffprobeAutoDetected:Boolean(ffprobe&&(!config.ffprobePath||path.resolve(config.ffprobePath)!==path.resolve(ffprobe)))
+   };
+  }
   async probe(file){const {ffprobe}=this.binaries();let data;try{data=await runProcess(ffprobe,['-v','error','-show_format','-show_streams','-of','json',file]);}catch(e){if(e.code==='ENOENT')throw new Error('未找到FFprobe，请在设置中配置媒体工具路径');throw e;}const parsed=JSON.parse(data);if(!parsed.streams?.length)throw new Error('文件没有可解析的音视频流');return parsed;}
   async check(){const b=this.binaries();return {ffmpeg:(await runProcess(b.ffmpeg,['-version'])).split('\n')[0],ffprobe:(await runProcess(b.ffprobe,['-version'])).split('\n')[0]};}
   async render(draft,ctx){

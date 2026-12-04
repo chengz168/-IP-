@@ -39,6 +39,21 @@ test('没有真实输出和人工试听时不会标记声音质量通过',()=>{
  assert.match(out.qualityGate.needs.join(' '),/真实音频输出哈希/);
 });
 
+test('VoiceStudio 记录实际运行的本地模型与音色，不把节奏建议列为模型指令',()=>{
+ const out=buildVoicePromptExpert({
+  request:{text:'先看这里，等一下。',protocol:'voicestudio-local',model:'omnivoice',voice:'voice-c'},
+  voice:{profile:'old-profile',systemVoice:'旧系统音色'},
+  voiceProfile:{id:'old-profile',sampleId:'unused-sample'}
+ });
+ assert.equal(out.model.engine,'VoiceStudio');
+ assert.equal(out.model.name,'omnivoice');
+ assert.equal(out.voice.sourceKind,'voicestudio-voice-id');
+ assert.equal(out.voice.voiceId,'voice-c');
+ assert.deepEqual(out.sourceSnapshot.assetIds,[]);
+ assert.equal(out.applicationMode,'review-plan-only');
+ assert.equal(out.status,'configured');
+});
+
 test('真实输出、媒体检查和人工试听完成后才标记verified',()=>{
  const out=buildVoicePromptExpert({finalText:'你好，欢迎观看。',request:{protocol:'indextts-local',model:'IndexTTS-2.5'},provider:{ttsProtocol:'indextts-local'},voice:{profile:'v'},voiceProfile:{id:'v',sampleId:'s'},outputSha256:'a'.repeat(64),mediaChecks:[{passed:true}],manualReview:true});
  assert.equal(out.status,'verified');

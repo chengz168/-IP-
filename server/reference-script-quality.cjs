@@ -4,6 +4,33 @@ const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).dige
 const normalize=value=>String(value||'').normalize('NFKC').replace(/\s+/gu,'').toLowerCase();
 const unknown=/(?:不确定|待核实|待确认|待核对|未核实|未确认|未经核实|尚未确认|无法确认|不能确认|尚不明确)/u;
 
+function uncertainTranscriptTokens(text,analysis={}){
+ const source=normalize(text);
+ const explicit=Array.isArray(analysis.uncertainTranscriptTokens)?analysis.uncertainTranscriptTokens:[];
+ const historical=[];
+ for(const note of Array.isArray(analysis.uncertainties)?analysis.uncertainties:[]){
+  if(typeof note!=='string'||!/转写|转录|识别|听错/u.test(note))continue;
+  // 旧报告可找回成对标注中的原词，猜测的改法不能成为事实。
+  for(const match of note.matchAll(/['"“「‘]([^'"”」’\r\n]{1,60})['"”」’]\s*(?:可能|疑似|也许|或许|应当|应该)(?:为|是|系|听成|识别为)\s*['"“「‘]/gu))historical.push(match[1]);
+ }
+ return [...new Set([...explicit,...historical].filter(token=>typeof token==='string').map(token=>token.trim()).filter(token=>token&&token.length<=60&&source.includes(normalize(token))))].slice(0,60);
+}
+
+function removeUncertainSegments(segments,tokens,separator){
+ const normalized=segments.map(normalize),source=normalized.join(''),ranges=[];
+ for(const token of tokens){
+  const term=normalize(token);
+  for(let index=source.indexOf(term);index>=0;index=source.indexOf(term,index+1))ranges.push([index,index+term.length]);
+ }
+ let start=0;
+ return segments.filter((_,index)=>{
+  const end=start+normalized[index].length;
+  const keep=!ranges.some(([left,right])=>left<end&&right>start);
+  start=end;
+  return keep;
+ }).join(separator).trim();
+}
+
 // 只输出固定的制作方法标签，不把模型观察中的商品实体、参数或效果复制为创作事实。
 function portableStructure(analysis={}){
  const methods=[
@@ -22,9 +49,19 @@ function portableStructure(analysis={}){
 }
 
 function factBasis(report={},review=null){
- const transcript=typeof report.transcript?.text==='string'?report.transcript.text:'';
+ const original=typeof report.transcript?.text==='string'?report.transcript.text:'';
+ const tokens=uncertainTranscriptTokens(original,report.analysis);
+ const alignedSegments=Array.isArray(report.transcript?.segments)&&report.transcript.segments.length>1
+  &&report.transcript.segments.every(row=>typeof row?.text==='string'&&row.text.trim())
+  &&report.transcript.segments.map(row=>row.text).join('')===original
+  ?report.transcript.segments.map(row=>row.text):[];
+ const transcript=tokens.length
+  ?(alignedSegments.length
+   ?removeUncertainSegments(alignedSegments,tokens,'\n')
+   :removeUncertainSegments(original.split(/(?<=[。！？!?；;\n])/u),tokens,''))
+  :original;
  const facts=review?.facts?structuredClone(review.facts):[];
- const value={version:'reference-script-facts-v1',transcript,confirmedVisualFacts:facts,visualFactsReviewSha256:review?.reviewSha256||''};
+ const value={version:tokens.length?'reference-script-facts-v2':'reference-script-facts-v1',transcript,confirmedVisualFacts:facts,visualFactsReviewSha256:review?.reviewSha256||'',...(tokens.length?{uncertainTranscriptTokens:tokens}:{})};
  return {...value,sha256:hash(value)};
 }
 
@@ -43,7 +80,7 @@ function assertFactBasis(basis){
 function scriptContext(report,review,{brief,targetWords}={}){
  const basis=factBasis(report,review);
  return {basis,user:{brief,referenceStructure:portableStructure(report.analysis),
-  sourceTranscript:{text:basis.transcript,basis:'原始转写中的来源陈述，不是独立检验结论；疑似识别错误不得自行补全。'},
+  sourceTranscript:{text:basis.transcript,basis:'仅保留未标记识别疑点的转写语句。这些语句属于来源陈述，不是独立检验结论。疑似识别错误不得自行补全。'},
   confirmedVisualFacts:basis.confirmedVisualFacts,
   factPolicy:{allowedSources:['sourceTranscript.text','confirmedVisualFacts中明确且已核对的字段'],
    unverifiedVisualEvidence:report.visual?.status==='succeeded'&&!!report.visual.observations?.length,
@@ -69,6 +106,9 @@ function isQualified(text,index,length){
  if(unknown.test(local))return true;
  // 当前分句明确提出问题时不当作肯定断言，别处的反问不能为前面的断言免责。
  if(/是否|能否|是不是|有无|请问/u.test(local)||/^[^，,。！？!?；;\n]*[?？]/u.test(text.slice(index+length)))return true;
+ // “粘不粘盆”是观察问题，只免除这个问题对应的“不粘”，其他性能断言照常检查。
+ const matched=text.slice(index,index+length);
+ if((matched==='不粘'||matched==='不粘锅')&&context.before.endsWith('粘'))return true;
  if(/(?:不能|不可|不得|不要|不应|尚不能|无法|不)\s*(?:直接)?\s*(?:宣称|断言|保证|承诺|认定|声称)/u.test(context.before))return true;
  if(/(?:不是|并非|不属于|不代表|并不|未能证明|不能证明|无法证明)\s*(?:具有|具备|属于)?\s*$/u.test(context.before))return true;
  // 镜头设计的否定边界不是对商品耐用性的宣传，例如“画面保持产品不变形”。
@@ -137,6 +177,10 @@ function supportsFact(item,text,facts){
 
 function assessScript(text,basis){
  const normalized=String(text||'').normalize('NFKC'),facts=(basis?.confirmedVisualFacts||[]).filter(fact=>typeof fact?.name==='string'&&fact.name.trim()&&affirmative(fact.name)),seen=new Set(),issues=[];
+ for(const token of basis?.uncertainTranscriptTokens||[]){
+  if(!normalize(normalized).includes(normalize(token)))continue;
+  issues.push({type:'transcript-uncertain',claim:token,message:'“'+token+'”是待核对的原始转写，无法作为创作稿用词。'});
+ }
  for(const item of claims(normalized)){
   const key=item.type+':'+item.key+':'+sentenceAt(normalized,item.index).start;
   if(supportsTranscript(item,normalized,basis)||supportsFact(item,normalized,facts)||seen.has(key))continue;seen.add(key);
@@ -148,8 +192,8 @@ function assessScript(text,basis){
 
 function assertScriptQuality(text,basis){
  const quality=assessScript(text,basis);
- if(quality.issues.length){const error=Error('创作稿存在未核实的参数或性能，未选用该结果：'+quality.issues.map(row=>row.claim).join('、'));error.evidence={scriptQuality:quality};throw error;}
+ if(quality.issues.length){const error=Error((quality.issues.some(row=>row.type==='transcript-uncertain')?'创作稿含待核对的原始转写或未核实事实':'创作稿存在未核实的参数或性能')+'，未选用该结果：'+quality.issues.map(row=>row.claim).join('、'));error.evidence={scriptQuality:quality};throw error;}
  return quality;
 }
 
-module.exports={portableStructure,factBasis,hasFactBasis,assertFactBasis,scriptContext,assessScript,assertScriptQuality};
+module.exports={portableStructure,factBasis,hasFactBasis,assertFactBasis,scriptContext,assessScript,assertScriptQuality,uncertainTranscriptTokens};

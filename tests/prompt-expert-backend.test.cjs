@@ -75,6 +75,16 @@ test('失效审查不能被采用，跨任务运行记录不能决策',async t=>
   await assert.rejects(stale.service.invoke('promptExpertDecision',{id:other.id,runId:stale.run.id,decision:'reject'}),/不属于当前任务/);
 });
 
+test('审查带有失效标记时，即使历史状态未更新也不能采用',async t=>{
+  const f=fixture(t);
+  f.review.stale=true;
+  const before=structuredClone(f.run);
+  await assert.rejects(f.service.invoke('promptExpertDecision',{
+    id:f.draft.id,runId:f.run.id,reviewId:f.review.id,action:'accept'
+  }),/已失效/);
+  assert.deepEqual(f.run,before);
+});
+
 test('提示词专家决策写盘失败会完整回滚',async t=>{
   const f=fixture(t),before=structuredClone(f.run),save=f.service.store.save;
   f.service.store.save=()=>{throw new Error('测试写盘失败');};

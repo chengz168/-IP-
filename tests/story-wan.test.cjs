@@ -49,7 +49,8 @@ test('画外旁白与后期配音、第三步既有配音及真实自动预设�
  const {resolveCreativePreset,creativePresetPrompt}=await import('../server/creative-presets.mjs');
  const route=resolveCreativePreset({tab:'story',story:{sourceText:'厨师讲解商品操作，提供口播教程。'},creativePreset:{mode:'auto'}},'video');
  const preset=creativePresetPrompt(route),original='C为画外旁白，人物只允许手部或胸部以下，不能让男讲解员对口型。';
- assert.match(preset,/建议制作链路：[^\n]*配音/);
+ assert.match(preset,/类型未确认，不据此推断旁白、出镜、配音或人物口型/);
+ assert.doesNotMatch(preset,/建议制作链路：[^\n]*配音/);
  const productSound='旁白使用第三步完整配音，镜头只要低环境声，不产生对白或背景音乐。';
  for(const patch of [{storyInstructions:original},{prompt:input.prompt+preset,creativePreset:route},{style:'建议链路：文案→配音→剪辑。'},{approvedProductDesign:{sound:productSound},productIntroduction:{version:1}},{sound:'旁白已单独配音，后期加入。'},{sound:'Narration is already recorded and will be added separately.'}])assert.doesNotThrow(()=>validateWanInput({...input,...patch}));
  assert.doesNotThrow(()=>wanGraph({input:{...input,storyInstructions:original},image:'first.png',prompt:input.prompt+preset+'\n'+original}));

@@ -7,7 +7,7 @@ async function fixture(options={}){
  const call=async(action,payload)=>{calls.push({action,payload});if(options.call)return options.call(action,payload,state);if(action==='saveLocalEnvironment')state.value.settings.localEnvironment=structuredClone(payload.settings);return {status:'ready',checking:false,services:[]};};
  const studio={state,refresh:options.refresh||(async()=>{})};
  const code=sfc.compileScript(descriptor,{id:'local-environment-test'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
- const names=['computed','inject','ref','watch','I','call',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.ref,vue.watch,{},call,...Object.values(helpers)],scope=vue.effectScope();
+ const names=['computed','inject','ref','watch','I','call','ModelManagementPanel',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.ref,vue.watch,{},call,{},...Object.values(helpers)],scope=vue.effectScope();
  const component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({configure:options.configure!==false},{expose(){},emit(){}}));
  return {vm,state,calls,descriptor,filename,dispose:()=>scope.stop()};
 }
@@ -72,9 +72,9 @@ test('真实 App 在检查中及时轮询、空闲时低频只读刷新，并能
 
 test('真实模型设置保存不把旧启动配置快照写回专用配置',async()=>{
  const filename=path.resolve(__dirname,'../src/views/SettingsView.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename});
- const modules=await Promise.all([import('../src/provider-key-drafts.mjs'),import('../src/model-settings.mjs'),import('../src/typography.mjs'),import('../src/release-ui.mjs')]),helpers=Object.assign({ActivationDialog:{},CreativeLearning:{}},...modules),calls=[];
+ const modules=await Promise.all([import('../src/provider-key-drafts.mjs'),import('../src/model-settings.mjs'),import('../src/model-center.mjs'),import('../src/typography.mjs'),import('../src/release-ui.mjs')]),helpers=Object.assign({ActivationDialog:{},CreativeLearning:{}},...modules),calls=[];
  const state=vue.ref({settings:{provider:{},localEnvironment:{autoStart:true,comfyRoot:'D:/Old'}},drafts:[],assets:[],runs:[]}),studio={state,busy:vue.ref(''),act:async(_,work)=>work(),notify(){},showDialog(){},refresh:async()=>{}};
- const names=['computed','inject','ref','watch','onBeforeUnmount','I','call','Modal','PromptManager','ModelPicker','CapabilityKeys','LocalEnvironment','window',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.ref,vue.watch,()=>{},{},async(action,payload)=>{calls.push({action,payload});return true;},{},{},{},{},{},{studio:{}},...Object.values(helpers)];
+ const names=['computed','inject','ref','watch','onBeforeUnmount','I','call','Modal','PromptManager','ModelPicker','ModelManagementPanel','CapabilityKeys','LocalEnvironment','window',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.ref,vue.watch,()=>{},{},async(action,payload)=>{calls.push({action,payload});return true;},{},{},{},{},{},{},{studio:{}},...Object.values(helpers)];
  const code=sfc.compileScript(descriptor,{id:'environment-settings-test'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return'),scope=vue.effectScope(),component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({initialTab:'models'}, {expose(){}}));
  try{assert.equal(vm.tab.value,'models');state.value.settings.localEnvironment.comfyRoot='E:/Fresh';await vm.save();assert.equal(calls[0].action,'saveSettings');assert(!Object.hasOwn(calls[0].payload,'localEnvironment'));assert(calls[0].payload.provider);assert.equal(state.value.settings.localEnvironment.comfyRoot,'E:/Fresh');}finally{scope.stop();}
 });

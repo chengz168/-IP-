@@ -72,6 +72,29 @@ test('真实文本请求注入候选及版本，法务、取证和图像视频�
  assert.match(message,/对标制作技巧候选/);assert.match(message,/当前要求、事实/);assert.ok(message.includes(entry.id));assert.equal(run.techniqueLearning.snapshot.entries[0].revision,1);assert.equal(run.techniqueLearning.applications[0].channel,'text-planning-request');assert.equal(run.checkpoint.modelCalls[0].model,'isolated-local-model');
  for(const type of ['legal','translate','title','reference-analysis','story-image','story-video','story-compose']){await plan(f,type);assert.equal(f.s.requests.at(-1).messages[1].content,'继续创作',type);}
 });
+test('独立新任务分别记录携带技巧的成功与失败请求，普通请求不计入技巧调用',async t=>{
+ const f=fixture(t),{entry}=await learn(f);
+ const draft=await f.s.invoke('newDraft');
+ Object.assign(draft,{sourceText:'家庭路由器安装教程：准备网线，按步骤连接路由器，打开手机设置，最后检查网络是否连通。'});
+ let attempts=0;
+ const originalRequest=f.s.providers.request;
+ f.s.providers.request=async(...args)=>{
+  if(++attempts===1)throw Error('隔离模型未响应');
+  return originalRequest(...args);
+ };
+ await f.s.runtime.run('rewrite',draft.id,{},async ctx=>{
+  await assert.rejects(f.realText('约束','发起第一次创作',ctx),/未响应/);
+  await f.realText('约束','执行普通文本任务',{...ctx,techniqueLearning:undefined});
+  return f.realText('约束','重新发起创作',ctx);
+ });
+ const {history}=await f.s.invoke('referenceTechniquesState',{id:draft.id,stage:'rewrite'});
+ assert.equal(history.length,1);
+ assert.equal(history[0].applications.length,2);
+ assert.deepEqual(history[0].modelCalls.map(({phase,model,returnedModel,referenceTechniques})=>({phase,model,returnedModel,referenceTechniques})),[
+  {phase:'failed',model:'isolated-local-model',returnedModel:undefined,referenceTechniques:{stage:'rewrite',entries:[{id:entry.id,revision:entry.revision}]}},
+  {phase:'returned',model:'isolated-local-model',returnedModel:'returned-local-model',referenceTechniques:{stage:'rewrite',entries:[{id:entry.id,revision:entry.revision}]}}
+ ]);
+});
 test('停用仅影响新任务，旧调用的候选内容和版本保持冻结',async t=>{
  const f=fixture(t),{entry}=await learn(f),run=await plan(f),original=structuredClone(run.techniqueLearning);
  await f.s.invoke('updateReferenceTechniques',{revision:f.s.store.data.referenceTechniques.revision,enabled:false});await plan(f);assert.doesNotMatch(f.s.requests.at(-1).messages[1].content,/对标制作技巧候选/);assert.deepEqual(run.techniqueLearning,original);
@@ -87,6 +110,22 @@ test('没有视频产物或没有该技巧先前调用的任务不能反馈通�
  const f=fixture(t),{entry}=await learn(f),v=video(f);await assert.rejects(review(f,entry,v.run,v.asset),/调用记录/);
  await plan(f);v.run.createdAt='2000-01-01T00:00:00.000Z';await assert.rejects(review(f,entry,v.run,v.asset),/调用记录/);
  v.run.createdAt='2099-01-01T00:00:00.000Z';v.asset.type='image';await assert.rejects(review(f,entry,v.run,v.asset),/真实视频/);
+});
+test('携带技巧的请求失败后，普通请求成功不能给该技巧登记成片反馈',async t=>{
+ const f=fixture(t),{entry}=await learn(f);
+ const request=f.s.providers.request;
+ let attempts=0;
+ f.s.providers.request=async(...args)=>{
+  if(++attempts===1)throw Error('隔离模型未响应');
+  return request(...args);
+ };
+ await f.s.runtime.run('rewrite',f.d.id,{},async ctx=>{
+  await assert.rejects(f.realText('约束','发起带技巧的创作',ctx),/未响应/);
+  return f.realText('约束','使用普通创作请求',{...ctx,techniqueLearning:undefined});
+ });
+ const v=video(f);
+ await assert.rejects(review(f,entry,v.run,v.asset),/成功调用记录/);
+ assert.deepEqual(f.s.store.data.referenceTechniques.entries[0].feedback,[]);
 });
 test('反馈保留具体技能版本与前序任务，用户通过不等于模型训练完成',async t=>{
  const f=fixture(t),{entry}=await learn(f),applied=await plan(f),v=video(f),state=await review(f,entry,v.run,v.asset);

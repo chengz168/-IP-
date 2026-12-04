@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {
  PROMPT_EXPERT_VERSION,PROMPT_COMPILATION_VERSION,STAGES,STAGE_CONTRACTS,
- compilePromptExpert,reviewPromptExpert,qualityGate,markPromptExpertStale,rollbackPromptExpert,
+ compilePromptExpert,reviewPromptExpert,rebindPromptExpertPrompt,qualityGate,markPromptExpertStale,rollbackPromptExpert,
  promptFingerprint
 }=require('../server/prompt-expert.cjs');
 
@@ -65,6 +65,23 @@ test('媒体阶段缺来源、缺模型或缺负面约束时不能标记为质�
  assert.match(missingNegative.promptExpertReview.qualityGate.issues.join(' '),/负面约束/);
 });
 
+test('生成前的结构建议进入模型审核，阻断项和失败媒体检查仍拒绝',()=>{
+ const {assertPromptExpertTransition}=require('../server/prompt-expert-bridge.cjs');
+ const compiled=compilePromptExpert(input({
+  stage:'rewrite',
+  prompt:{system:'使用自然口语。',user:'请编辑这段文案。'}
+ }));
+ const review={...compiled.promptExpertReview,promptCompilation:compiled.promptCompilation};
+ assert.equal(review.qualityGate.blocking,false);
+ assert(review.qualityGate.issues.some(issue=>issue.includes('输出格式')));
+ assert.doesNotThrow(()=>assertPromptExpertTransition(review,{phase:'generation'}));
+ assert.throws(()=>assertPromptExpertTransition(review,{phase:'acceptance'}),/质量门禁/);
+ const video=compilePromptExpert(input()).promptExpertReview;
+ const failed=reviewPromptExpert(video,{modelExecuted:true,outputSha256:'b'.repeat(64),mediaChecks:[{label:'主体连续',passed:false}],manualReview:true});
+ assert.equal(failed.status,'rejected');
+ assert.equal(failed.qualityGate.passed,false);
+});
+
 test('真实模型、输出哈希、媒体检查和人工复核全部完成后才能通过质量门禁',()=>{
  const base=compilePromptExpert(input()).promptExpertReview;
  const reviewed=reviewPromptExpert(base,{modelExecuted:true,outputSha256:'b'.repeat(64),mediaChecks:[{label:'主体连续',passed:true},{label:'时长',passed:true}],manualReview:true});
@@ -102,4 +119,16 @@ test('仅结构编译不会冒充真实模型执行或人工内容质量通过',
  assert.equal(gate.passed,false);
  assert.equal(gate.qualityAccepted,false);
  assert.match(gate.needs.join(' '),/真实输出哈希|模型真实执行|人工质量复核/);
+});
+
+test('最终执行提示词重绑定后审核记录与实际模型文本保持一致',()=>{
+ const base=compilePromptExpert(input());
+ const final='For the target video, at 0.00 seconds, establish the referenced subject.\n\nintegrated_multimodal_description: one continuous shot with one visible action.\n\noverall_soundscape: natural ambience only.\n\nnon_diegetic_music: N/A';
+ const rebound=rebindPromptExpertPrompt(base.promptExpertReview,final);
+ assert.equal(rebound.promptCompilation.executionBinding.compiledPrompt,final);
+ assert.equal(rebound.promptExpertReview.executionBinding.compiledPrompt,final);
+ assert.match(rebound.promptExpertReview.prompt.compiled,/integrated_multimodal_description/);
+ assert.equal(rebound.promptCompilation.executionBinding.compiledPromptHash.length,64);
+ assert.equal(rebound.promptExpertReview.promptCompilation.executionBinding.compiledPromptHash.length,64);
+ assert.equal(rebound.promptExpertReview.status,'proposed');
 });

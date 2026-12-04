@@ -48,8 +48,9 @@ test('取消与超时只取消对应发现请求，成功结束后不再取消',
 
 test('模型声明三态如实展示，不按名称猜能力，显式不支持不可选',async()=>{
  const {discoveryModels}=await load();
- const models=discoveryModels({models:[{id:'vision-amazing',capabilities:{vision:'unknown'},availability:'listed'},{id:'actual',capabilities:{vision:'supported'},capabilityEvidence:'ollama-show',availability:'listed'},{id:'text',capabilities:{vision:'unsupported'},availability:'listed'}]},'vision');
+ const models=discoveryModels({models:[{id:'vision-amazing',capabilities:{vision:'unknown'},availability:'listed'},{id:'actual',version:'2.6',capabilities:{vision:'supported'},capabilityEvidence:'ollama-show',availability:'listed'},{id:'text',capabilities:{vision:'unsupported'},availability:'listed'}]},'vision');
  assert.match(models[0].detail,/视觉能力未确认/);assert.match(models[1].detail,/服务声明支持视觉/);assert.equal(models[2].disabled,true);
+ assert.equal(models[1].version,'2.6');
  assert(models.every(m=>m.detail.includes('未验证生成')));
 });
 

@@ -67,7 +67,7 @@ test('不存在的集或镜头和非法参数返回业务错误，无模型与�
 
 // 执行真实组件的 setup，验证阅读译稿不会通过双向绑定污染原始设计。
 async function uiFixture(){
- const fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=require('@vue/compiler-sfc'),helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')};
+ const fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=require('@vue/compiler-sfc'),helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  const f=fixture(),draft=vue.ref({...f.draft,product:{},language:'中文',voice:{audioId:''},story:{version:1,revision:4,sourceMode:'custom',sourceText:'已有文案',episodeCount:1,episodeDuration:30,narrationMode:'none',assets:[],episodes:f.draft.story.episodes}});
  for(const shot of draft.value.story.episodes[0].shots)shot.assetIds=[];
  helpers.storyUiDrafts.delete(draft.value.id);
@@ -75,7 +75,7 @@ async function uiFixture(){
  const studio={draft,state,busy:vue.ref(''),workflowLocked:vue.ref(false),act:async(_,work)=>work(),refresh:async()=>{},notify:()=>{},navigate:()=>{},registerDraftFlusher:()=>()=>{}};
  const filename=path.resolve(__dirname,'../src/components/StoryStudio.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename}),compiled=sfc.compileScript(descriptor,{id:'localization-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
  const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},async(action,payload)=>{calls.push({action,payload});return {translated:0,skipped:2};},id=>id,()=>1,()=>{},...Object.values(helpers)];
- const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech',...names,compiled)({},{},{},...values),vm=scope.run(()=>component.setup({productMode:true},{expose(){}}));await vue.nextTick();
+ const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech','StorySplitHistory',...names,compiled)({},{},{},{},...values),vm=scope.run(()=>component.setup({productMode:true},{expose(){}}));await vue.nextTick();
  return {vm,draft,calls,dispose:()=>scope.stop()};
 }
 test('组件仅显示独立中文译稿，不改原字段，不误标为未保存；显式编辑才复制译稿',async()=>{

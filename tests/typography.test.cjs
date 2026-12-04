@@ -44,3 +44,14 @@ test('字号写盘失败时恢复内存和旧文件',async t=>{
   await assert.rejects(service.invoke('saveAppearance',{fontSize:'large'}),/模拟磁盘写入失败/);
   assert.deepEqual(service.store.data,before);assert.equal(fs.readFileSync(service.store.file,'utf8'),saved);
 });
+
+test('主题清单供设置与服务端共用，主题即时保存并在重启后保留',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'superip-theme-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const {themeOptions}=await import('../src/themes.mjs');
+  const service=createService(root),before=structuredClone(service.store.data),result=await service.invoke('saveAppearance',{theme:'forest'});
+  assert.deepEqual(themeOptions.map(([id])=>id),require('../server/themes.json').map(([id])=>id));
+  assert.equal(result.theme,'forest');assert.equal(service.store.data.settings.theme,'forest');
+  const expected=structuredClone(before);expected.settings.theme='forest';assert.deepEqual(service.store.data,expected);
+  assert.equal(new Store(root).data.settings.theme,'forest');
+  await assert.rejects(service.invoke('saveAppearance',{theme:'unknown'}),/界面主题无效/);
+});

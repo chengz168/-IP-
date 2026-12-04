@@ -30,3 +30,45 @@ test('环境检查经真实服务动作返回实际状态，桌面桥仅转发�
  let bridge;const calls=[];vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../electron/preload.cjs'),'utf8'),{require:()=>({contextBridge:{exposeInMainWorld:(_name,value)=>bridge=value},ipcRenderer:{invoke:async(...args)=>{calls.push(args);return report;}}})});
  for(const action of ['ensureLocalEnvironment','saveLocalEnvironment'])await bridge.invoke(action,{settings:{autoStart:true}});assert.equal(calls.length,2);assert.deepEqual(calls.map(row=>row[1]),['ensureLocalEnvironment','saveLocalEnvironment']);await assert.rejects(bridge.invoke('executeShell',{command:'任意命令'}),/不支持/);
 });
+
+test('环境状态检查先等待本地服务启动，避免把启动中的ComfyUI误报为缺失',async t=>{
+ let starts=0;
+ const report={status:'ready',checking:false,services:[{id:'comfy',status:'ready',message:'服务已就绪'}]};
+ const manager={enabled:true,state:()=>report,start:async()=>{starts++;return report;},close(){}};
+ const service=fixture(t,{localEnvironment:manager});
+ service.providers.test=async()=>({models:[]});
+ const result=await service.invoke('environmentStatus');
+ assert.equal(starts,1);
+ assert.equal(result.items.find(item=>item.id==='avatar')?.status,'missing');
+});
+
+test('本地文本角色链会纳入 Ollama 环境发现，不回退检查旧云端默认地址',async t=>{
+ const service=fixture(t);
+ service.store.data.settings.provider={
+  ...service.store.data.settings.provider,
+  baseUrl:'https://ark.example.invalid/api/v3',
+  textProtocol:'compatible',
+  textRoles:{
+   enabled:true,
+   copy:{protocol:'ollama',baseUrl:'http://127.0.0.1:11434/v1',model:'qwen3.5:9b-q4_K_M'},
+   review:{protocol:'ollama',baseUrl:'http://127.0.0.1:11434/v1',model:'qwen3.5:9b-q4_K_M'},
+   reasoning:{protocol:'ollama',baseUrl:'http://127.0.0.1:11434/v1',model:'qwen3.8:27b'}
+  }
+ };
+ const urls=service.localEnvironment.descriptors().filter(item=>item.kind==='ollama').map(item=>item.baseUrl);
+ assert.deepEqual(urls,['http://127.0.0.1:11434']);
+});
+
+test('视觉模型地址为空时不把远程默认文本地址登记成 Ollama',async t=>{
+ const service=fixture(t);
+ service.store.data.settings.provider={
+  ...service.store.data.settings.provider,
+  baseUrl:'https://ark.example.invalid/api/v3',
+  textProtocol:'compatible',
+  visionProtocol:'ollama',
+  visionBaseUrl:'',
+  textRoles:{enabled:true,copy:{protocol:'compatible',baseUrl:'https://ark.example.invalid/api/v3',model:'copy'},review:{protocol:'compatible',baseUrl:'https://review.example.invalid/v1',model:'review'},reasoning:{protocol:'anthropic',baseUrl:'https://reasoning.example.invalid/v1',model:'reasoning'}}
+ };
+ const descriptors=service.localEnvironment.descriptors().filter(item=>item.kind==='ollama');
+ assert.deepEqual(descriptors.map(item=>item.baseUrl),['http://127.0.0.1:11434']);
+});

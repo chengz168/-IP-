@@ -1,6 +1,6 @@
 import {githubProductionSkillCatalog,resolveGithubProductionSkills} from './github-production-skills.mjs';
 // 从已核实来源适配中文规则，不执行第三方脚本或复制上游节点契约。
-export const productionSkillsVersion='2026-11-23.1';
+export const productionSkillsVersion='2026-12-02.1';
 export const creativeStageNames={topic:'选题',script:'文案',rewrite:'改写',episodes:'拆集',shots:'分镜',assets:'资产提取',image:'图片',video:'视频',voice:'配音',subtitles:'字幕',compose:'剪辑合成',review:'交付复核'};
 const origin={project:'视频工厂',revision:'815f29ff9a17e89c68e9c7a479237a5ba56e2b32',files:['src/storage/production-skills.js','src/storage/production-resources.js','src/storage/skills-store.js'],usage:'项目内制作方法的中文适配；未复制上游输出字段，不执行外部代码。'};
 const skill=(id,name,description,stages,rules,sourceIds=[],typeIds=[],execution='prompt')=>({id,name,description,stages,rules,sourceIds,typeIds,execution,version:productionSkillsVersion,origin});
@@ -21,5 +21,36 @@ const skills=[
  skill('delivery-proof','制作证据与交付复核','分别审查技术规格与内容质量，列出未检查项。',['review'],['分别核对内容完整、角色服装、道具动作、非预期文字、声音字幕与技术规格。没有实际看图、看视频或听音的项目必须标未检查，文件存在和请求成功不能代表作品质量通过。保留人工确认，不自动发布。'],['builtin-production-quality-evidence','builtin-production-delivery-proof'],[],'checklist')
 ];
 skills[0].stageRules={topic:['标题是一句明确的选题；开头钩子只写一句可直接说给观众的话，不写“资料提到”“模型”“创作要求”等后台说明。人设角度用一句简短制作方向，不能自称助手或把人设解释写成旁白。不虚构“很多同事问我”“我亲测”等经历。']};
+skills.find(item=>item.id==='audience-hook').randomGroup='hook';
+skills.find(item=>item.id==='script-continuity').randomGroup='retention';
+skills.find(item=>item.id==='video-motion').randomGroup='direction';
 export function productionSkillCatalog(){return [...structuredClone(skills),...githubProductionSkillCatalog()];}
-export function resolveProductionSkills(stage,typeId){return [...structuredClone(skills).filter(s=>s.execution==='prompt'&&s.stages.includes(stage)&&(!s.typeIds.length||s.typeIds.includes(typeId))).map(s=>({...s,rules:[...s.rules,...(s.stageRules?.[stage]||[])]})),...resolveGithubProductionSkills(stage,typeId)];}
+const seedFrom=value=>{
+ let seed=2166136261;
+ for(const char of String(value??'')){seed^=char.charCodeAt(0);seed=Math.imul(seed,16777619);}
+ return seed>>>0;
+};
+const nextRandom=state=>(state*1664525+1013904223)>>>0;
+function selectRandomCompatibleSkills(skills,seed){
+ const groups=new Map(),ungrouped=[];
+ skills.forEach((skill,index)=>{
+  const group=skill.randomGroup;
+  if(!group)ungrouped.push({skill,index});
+  else if(!groups.has(group))groups.set(group,[]);
+  if(group)groups.get(group).push({skill,index});
+ });
+ let state=seedFrom(seed),chosen=[...ungrouped];
+ for(const options of groups.values()){
+  state=nextRandom(state);
+  chosen.push(options[state%options.length]);
+ }
+ return chosen.sort((a,b)=>a.index-b.index).map(item=>item.skill);
+}
+export function resolveProductionSkills(stage,typeId,options={}){
+ const base=structuredClone(skills).filter(s=>s.execution==='prompt'&&s.stages.includes(stage)&&(!s.typeIds.length||s.typeIds.includes(typeId))).map(s=>({...s,rules:[...s.rules,...(s.stageRules?.[stage]||[])]}));
+ const external=resolveGithubProductionSkills(stage,typeId,{includeRandom:options.skillSelection==='random'});
+ const all=[...base,...external];
+ return options.skillSelection==='random'
+  ?selectRandomCompatibleSkills(all,options.skillSeed??stage+':'+typeId)
+  :all;
+}

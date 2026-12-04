@@ -23,6 +23,7 @@ class WindowsSpeech{
       await runProcess('powershell.exe',['-NoProfile','-NonInteractive','-Command',speakScript],{signal:ctx.signal,env:{...process.env,SUPERIP_SPEECH_JOB:job}});
       await runProcess(this.media.binaries().ffmpeg,['-y','-i',raw,'-af','atempo='+speed,'-c:a','pcm_s16le',output],{signal:ctx.signal});
       const probe=await this.media.probe(output),duration=speechDuration(probe);
+      await ctx.validateSpeechAudio?.(output,duration);
       ctx.signal?.throwIfAborted();return this.store.addAsset(output,{origin:'windows-speech',name:'系统朗读-'+voice+'.wav',duration,speech:{engine:'windows',systemVoice:voice,speed,textLength:input.text.length,request:speechEvidence(request)}});
     }catch(error){fs.rmSync(output,{force:true});throw error;}finally{fs.rmSync(temp,{recursive:true,force:true});}
   }

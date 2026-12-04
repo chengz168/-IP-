@@ -1,25 +1,31 @@
 /* 创作工作台统一层：不覆盖字幕、封面和画面预览内的内容样式。 */
 :root {
   --bg:#151922;--panel:#1c222d;--surface:#202733;--border:#384251;
-  --muted:#abb6c7;--accent:#93b6ff;--blue:#416ee5;--purple:#7397ee;
+  --muted:#abb6c7;--text:#edf2fa;--accent:#93b6ff;--blue:#416ee5;--purple:#7397ee;
+  --accent-strong:var(--blue);
   --studio-selected:#273858;--studio-hover:#2a3443;--control-height:38px;
+  --panel-soft:var(--surface);--card-bg:var(--panel);
+  --text-primary:var(--text);--text-secondary:var(--muted);--text-muted:var(--muted);
+  --primary:var(--accent);
+  --action-start:color-mix(in srgb,var(--accent) 77%,var(--accent-strong));
+  --action-end:var(--accent);--on-action:#111827;
+  --danger:#df6874;--danger-text:#ffc4cb;--warning:#f0c783;--success:#91dfba;
   color-scheme:dark;
 }
-body{font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;background:var(--bg)}
+body{font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
 button,input,textarea,select{font-family:inherit}
-button{min-height:36px;border-color:var(--border);background:#252e3c;border-radius:7px;line-height:1.45}
-button:hover{background:var(--studio-hover);border-color:#65758c}
+button{min-height:36px;border-color:var(--border);background:var(--surface);color:var(--text);border-radius:7px;line-height:1.45}
+button:hover{background:var(--studio-hover);border-color:var(--accent)}
 button:disabled{opacity:.48}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #a8c7ff;outline-offset:3px}
-input,textarea,select{border-color:var(--border);background:#171d27;color:#edf2fa;border-radius:7px}
-input::placeholder,textarea::placeholder{color:#96a2b6}
-input[type=checkbox]:checked{background:#416ee5}
-input[type=range]{accent-color:#88aaff}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+input,textarea,select{border-color:var(--border);background:var(--surface);color:var(--text);border-radius:7px}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+input[type=checkbox]:checked{background:var(--accent-strong)}
+input[type=range]{accent-color:var(--accent)}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:#526078;border:2px solid var(--bg);border-radius:8px}
 ::-webkit-scrollbar-track{background:var(--bg)}
 .studio-app{min-width:0;background:var(--bg)}
-.studio-app[data-theme=midnight]{--bg:#131c2b;--panel:#1b293c;--surface:#22324a;--border:#405674}
 .studio-app>.titlebar{height:54px;padding-left:18px;gap:16px;background:var(--panel);border-bottom:1px solid var(--border)}
 .studio-app .brand{gap:10px;font-size:18px;white-space:nowrap}
 .studio-app .brand-symbol{width:30px;height:30px;border-radius:8px;background:#345bc0;border:0;box-shadow:none;color:#fff}
@@ -34,12 +40,61 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .user-button{order:2;font-size:12px;gap:8px;padding:4px 8px;background:transparent}
 .studio-app .avatar{width:26px;height:26px;background:#364563}
 .studio-app .window-actions{order:3;margin:0;height:54px}
-.studio-app .window-actions button{width:40px;min-height:0;height:54px}
+.studio-app .window-actions > button {
+  width: 40px;
+  min-height: 0;
+  height: 54px;
+  background: transparent;
+  color: var(--muted);
+}
+.studio-app .window-actions > button:hover {
+  background: var(--studio-hover);
+  color: var(--text);
+}
+.studio-app .window-actions > button:active {
+  background: var(--studio-selected);
+  color: var(--text);
+}
+.studio-app .window-actions > button.close:hover {
+  background: #b63a4a;
+  color: #fff;
+}
+.studio-app .window-actions > button.close:active {
+  background: #9e2d3d;
+  color: #fff;
+}
+.studio-app .window-actions > button:focus-visible {
+  outline-offset: -3px;
+}
 .studio-workspace{display:flex;flex:1;min-height:0;min-width:0}
-.workspace-navigation{width:176px;flex:0 0 176px;display:flex;flex-direction:column;padding:18px 12px 12px;border-right:1px solid var(--border);background:var(--panel);overflow-y:auto;gap:20px}
-.workspace-navigation .workspace-new{width:100%;min-height:40px;font-size:14px;flex:none}
-.workspace-navigation>nav{display:flex;flex-direction:column;gap:20px}
-.workspace-nav-group h2{font-size:12px;color:#a4b1c6;letter-spacing:.04em;line-height:20px;padding:0 12px;margin:0 0 6px;font-weight:500}
+.workspace-menu{position:relative;order:2;display:flex;align-items:center;gap:6px;flex:none;-webkit-app-region:no-drag}
+.theme-switcher{position:relative;order:1;flex:none;-webkit-app-region:no-drag}
+.studio-app .theme-switch-button{min-height:36px;padding:5px 9px;gap:7px;border-color:var(--border);background:var(--surface);color:var(--text);font-size:12px}
+.studio-app .theme-switch-button:hover{background:var(--studio-hover);border-color:var(--accent)}
+.theme-switch-panel{position:absolute;top:calc(100% + 8px);right:0;z-index:410;width:280px;max-height:min(70dvh,520px);overflow:auto;padding:7px;border:1px solid var(--border);border-radius:10px;background:var(--panel);box-shadow:0 12px 32px #0006}
+.studio-app .theme-switch-panel>button{display:flex;width:100%;justify-content:flex-start;gap:10px;min-height:52px;padding:7px;border:1px solid transparent;background:transparent;text-align:left;color:var(--text)}
+.studio-app .theme-switch-panel>button:hover,.studio-app .theme-switch-panel>button.selected{background:var(--studio-selected);border-color:var(--accent)}
+.theme-swatch{width:26px;height:26px;flex:none;border:2px solid color-mix(in srgb,var(--accent) 72%,white);border-radius:8px;background:linear-gradient(135deg,var(--swatch-bg),var(--swatch-accent))}
+.theme-swatch[data-theme-swatch="default"]{--swatch-bg:#202733;--swatch-accent:#7397ee}
+.theme-swatch[data-theme-swatch="midnight"]{--swatch-bg:#142238;--swatch-accent:#8fc4ff}
+.theme-swatch[data-theme-swatch="aurora"]{--swatch-bg:#172b31;--swatch-accent:#7ee6dc}
+.theme-swatch[data-theme-swatch="graphite"]{--swatch-bg:#222529;--swatch-accent:#d0d7df}
+.theme-swatch[data-theme-swatch="light"]{--swatch-bg:#f5f7fa;--swatch-accent:#356ad9}
+.theme-swatch[data-theme-swatch="high-contrast"]{--swatch-bg:#111417;--swatch-accent:#b9d6ff}
+.theme-swatch[data-theme-swatch="sand"]{--swatch-bg:#312a22;--swatch-accent:#e4b66e}
+.theme-swatch[data-theme-swatch="forest"]{--swatch-bg:#172a24;--swatch-accent:#79c99a}
+.theme-swatch[data-theme-swatch="rose"]{--swatch-bg:#30232a;--swatch-accent:#e99bb7}
+.theme-swatch[data-theme-swatch="violet"]{--swatch-bg:#282238;--swatch-accent:#b99af2}
+.theme-option-copy{display:grid;gap:2px;min-width:0;flex:1}
+.theme-option-copy strong{font-size:13px}
+.theme-option-copy small{font-size:11px;color:var(--muted)}
+.studio-app .workspace-menu>.user-button{margin:0;min-height:38px;white-space:nowrap;border:1px solid transparent;color:inherit}
+.studio-app .workspace-menu>.user-button:hover,.studio-app .workspace-menu>.user-button.menu-open{background:var(--studio-hover);border-color:var(--border)}
+.workspace-menu-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:400;width:min(264px,calc(100vw - 24px));max-height:calc(100dvh - 78px);display:flex;flex-direction:column;gap:14px;overflow:auto;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);box-shadow:0 12px 32px #0005;-webkit-app-region:no-drag}
+.workspace-menu-panel :is(button,section){flex-shrink:0}
+.workspace-current-icon{margin-left:auto;color:var(--accent)}
+.workspace-menu-panel .workspace-new{width:100%;min-height:40px;font-size:14px;flex:none}
+.workspace-nav-group h2{font-size:12px;color:var(--muted);letter-spacing:.04em;line-height:20px;padding:0 12px;margin:0 0 6px;font-weight:500}
 .workspace-nav-group>button{width:100%;justify-content:flex-start;min-height:40px;padding:9px 12px;gap:10px;border:1px solid transparent;background:transparent;color:#c2ccdc;font-size:14px;margin:3px 0;white-space:nowrap}
 .workspace-nav-group>button:hover{background:var(--studio-hover)}
 .workspace-nav-group>button.selected{background:var(--studio-selected);border-color:#426093;color:#dbe8ff}
@@ -60,11 +115,10 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .voice-models>button.active,.studio-app .voice-preset-toolbar button.active{background:var(--studio-selected);color:#dce9ff}
 .studio-app .voice-config .pill{background:#283b5c;border-color:#526f9f;border-radius:7px}
 .studio-app .voice-preset-card.selected{border-color:#6388cb;background:var(--studio-selected)}
-.workflow-step-navigation{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:0 0 16px;margin-bottom:16px;border-bottom:1px solid var(--border);flex:none}
-.workflow-step-navigation>button{position:relative;min-width:0;min-height:62px;padding:8px 18px 8px 10px;gap:9px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;text-align:left;justify-content:flex-start;border-radius:8px;transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease,transform .18s ease}
-/* 为长箭头保留独立空间，避免遮住步骤名称和状态；图形不依赖字体。 */
-.workflow-step-navigation>button:not(:last-child){padding-right:36px}
-.workflow-step-navigation>button:not(:last-child)::after{content:'';position:absolute;right:3px;top:50%;transform:translateY(-50%);width:26px;height:12px;background:var(--muted);clip-path:polygon(0 42%,77% 42%,62% 12%,68% 0,100% 50%,68% 100%,62% 88%,77% 58%,0 58%);pointer-events:none}
+.workflow-step-navigation{--workflow-step-gap:24px;--workflow-step-arrow:20px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0 var(--workflow-step-gap);padding:0 0 16px;margin-bottom:16px;border-bottom:1px solid var(--border);flex:none}
+.workflow-step-navigation>button{position:relative;min-width:0;min-height:62px;padding:8px 10px;gap:9px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;text-align:left;justify-content:flex-start;border-radius:8px;transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease,transform .18s ease}
+/* 箭头置于步骤按钮之间的留白中，避免进入按钮背景和文案区域。 */
+.workflow-step-navigation>button:not(:last-child)::after{content:'';position:absolute;right:calc((var(--workflow-step-gap) + var(--workflow-step-arrow)) / -2);top:50%;transform:translateY(-50%);width:var(--workflow-step-arrow);height:12px;background:var(--muted);clip-path:polygon(0 42%,77% 42%,62% 12%,68% 0,100% 50%,68% 100%,62% 88%,77% 58%,0 58%);pointer-events:none}
 .workflow-step-navigation>button:hover{background:var(--surface);color:#dce7f8}
 .workflow-step-navigation>button.active{background:linear-gradient(180deg,color-mix(in srgb,var(--studio-selected) 88%,white 12%),var(--studio-selected));border-color:color-mix(in srgb,var(--accent) 48%,var(--border));color:#e0ebff;box-shadow:0 5px 10px #0003,inset 0 1px 0 #ffffff26,inset 0 -2px 0 color-mix(in srgb,var(--accent) 70%,#3156a0);transform:translateY(-1px)}
 .workflow-step-number{display:inline-flex;align-items:center;justify-content:center;width:31px;height:31px;flex:none;border:2px solid #526078;border-radius:50%;font-size:16px;font-weight:800;line-height:1;background:linear-gradient(145deg,#2b3547,#151c28);box-shadow:inset 0 2px 2px #ffffff12,inset 0 -3px 4px #0006,0 2px 4px #0004}
@@ -101,7 +155,22 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .workflow-footer>.progress-track{display:none}
 .studio-app .footer-actions{height:auto;min-height:42px;gap:12px}
 .studio-app .footer-actions>.step-status{min-width:0;flex:1;font-size:13px}
-.studio-app .footer-actions .step-status small{max-width:40ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.studio-app .footer-actions .step-status small:not(.next-blocked-reason){max-width:40ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.studio-app .footer-actions .step-status:has(.next-blocked-reason){
+ height:auto;
+ min-height:38px;
+ flex-wrap:wrap;
+ row-gap:3px;
+ overflow:visible;
+}
+.studio-app .footer-actions .step-status .next-blocked-reason{
+ flex:1 1 100%;
+ padding-inline-start:14px;
+ overflow:visible;
+ overflow-wrap:anywhere;
+ white-space:normal;
+ line-height:1.45;
+}
 .studio-app .previous,.studio-app .next{min-width:96px;min-height:40px;font-size:14px}
 .studio-app .rewrite-controls{align-items:end;flex-wrap:wrap;gap:12px}
 .studio-app .rewrite-config h3{margin-bottom:12px}
@@ -140,7 +209,7 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .settings-heading h2{font-size:22px;line-height:30px;margin-bottom:6px}
 .studio-app .settings-heading p{font-size:13px;line-height:1.65;color:var(--muted)}
 .studio-app .settings-body{padding:20px 24px}
-.studio-app .settings-body :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){border-color:var(--border);background:#171d27}
+.studio-app .settings-body :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){border-color:var(--border);background:var(--surface);color:var(--text)}
 .studio-app .settings-body :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select){height:38px}
 .studio-app .settings-form-section{border-color:var(--border);padding-bottom:20px;margin-bottom:20px}
 .studio-app .settings-body .hint{color:var(--muted);font-size:13px}
@@ -166,7 +235,7 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .story-creation-nav{padding:14px;border-color:var(--border);background:var(--panel);border-radius:10px}
 .studio-app .story-creation-heading{margin-bottom:10px;font-size:13px}
 .studio-app .story-creation-steps{gap:22px}
-.studio-app .story-creation-steps button{min-height:94px;padding:12px;background:#202a3a;border-color:var(--border)}
+.studio-app .story-creation-steps button{min-height:94px;padding-block:12px;background:#202a3a;border-color:var(--border)}
 .studio-app .story-creation-steps button.current{background:var(--studio-selected);border-color:#6388cb;box-shadow:inset 0 0 0 1px #6388cb}
 .studio-app .story-creation-steps button.current .story-step-number{background:#416ee5;border-color:#7da4ff}
 .studio-app .story-step-copy>strong{font-size:14px}
@@ -178,15 +247,18 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .video-route-note button{min-height:32px;font-size:12px;padding:5px 10px}
 .studio-app .step-status{border:0;background:transparent;box-shadow:none}
 .studio-app .footer-actions .step-status{justify-content:flex-start}
-.studio-app .enhanced-toast{position:fixed;bottom:22px;left:calc(50% + 88px);transform:translate(-50%,10px);z-index:1200;box-shadow:0 10px 32px #0005;max-width:min(680px,calc(100vw - 230px));min-width:0}
+.studio-app .enhanced-toast{position:fixed;bottom:22px;left:50%;transform:translate(-50%,10px);z-index:1200;box-shadow:0 10px 32px #0005;max-width:min(680px,calc(100vw - 48px));min-width:0}
 .studio-app .enhanced-toast.visible{transform:translate(-50%,0)}
+/* 将提示放在内容区右下方，给顶部环境操作和底部步骤说明留出空间。 */
+.studio-app:has(.next-blocked-reason) .enhanced-toast{inset:auto 24px 122px auto;transform:translateY(10px)}
+.studio-app:has(.next-blocked-reason) .enhanced-toast.visible{transform:translateY(0)}
 .modal-backdrop{padding:24px;background:#080e18b8;backdrop-filter:blur(3px)}
-.modal{background:#1d2634;border-color:#4b5c76;border-radius:12px;box-shadow:0 18px 64px #0007;max-height:calc(100dvh - 48px)}
-.modal>header{padding:18px 22px;min-height:64px;border-color:#3b4960}
+.modal{background:var(--panel);color:var(--text);border-color:var(--border);border-radius:12px;box-shadow:0 18px 64px #0007;max-height:calc(100dvh - 48px)}
+.modal>header{padding:18px 22px;min-height:64px;border-color:var(--border)}
 .modal>header h2{font-size:20px}
 .modal>.modal-body{padding:20px 22px;overflow:auto;scrollbar-gutter:stable}
-.modal>footer{padding:14px 22px;gap:10px;border-color:#3b4960}
-.modal input:not([type=checkbox]):not([type=radio]):not([type=range]),.modal select,.modal textarea{background:#161e2a;border-color:#4b5c76}
+.modal>footer{padding:14px 22px;gap:10px;border-color:var(--border)}
+.modal input:not([type=checkbox]):not([type=radio]):not([type=range]),.modal select,.modal textarea{background:var(--surface);border-color:var(--border);color:var(--text)}
 .modal>header>.icon-button{min-width:32px;min-height:32px}
 /* 资源及任务页继续使用同一套表面和操作色，长表格在自身范围滚动。 */
 .studio-app :is(.studio-form-panel,.resource-card,.asset-card){background:var(--panel);border-color:var(--border);border-radius:10px}
@@ -228,14 +300,26 @@ input[type=range]{accent-color:#88aaff}
 .studio-app .task-title-actions>button,.studio-app .task-filterbar>.search{border-color:#526889}
 .studio-app .task-filterbar>.search{background:#171d27}
 /* 工作台主题：统一背景、面板、边框、文字和步骤导航。 */
-.studio-app[data-theme="default"]{--bg:#151922;--panel:#1c222d;--surface:#202733;--border:#384251;--muted:#abb6c7;--accent:#93b6ff;--blue:#416ee5;--purple:#7397ee;--studio-selected:#273858;--studio-hover:#2a3443;color-scheme:dark}
-.studio-app[data-theme="midnight"]{--bg:#0e1726;--panel:#142238;--surface:#192b45;--border:#385679;--muted:#9db2cc;--accent:#8fc4ff;--blue:#3978e8;--purple:#6f9cff;--studio-selected:#203e68;--studio-hover:#274d78;color-scheme:dark}
-.studio-app[data-theme="aurora"]{--bg:#111b24;--panel:#172b31;--surface:#1c353c;--border:#3d6870;--muted:#a8c3c7;--accent:#7ee6dc;--blue:#2d9fb0;--purple:#9e7cf3;--studio-selected:#234d57;--studio-hover:#2d5f68;color-scheme:dark}
-.studio-app[data-theme="graphite"]{--bg:#17191c;--panel:#222529;--surface:#2a2e33;--border:#4b535c;--muted:#b0b7bf;--accent:#d0d7df;--blue:#687f99;--purple:#9b8fae;--studio-selected:#39434e;--studio-hover:#454d56;color-scheme:dark}
-.studio-app[data-theme="light"]{--bg:#eef2f6;--panel:#ffffff;--surface:#f5f7fa;--border:#cbd5e1;--muted:#58677a;--accent:#315fc5;--blue:#356ad9;--purple:#7358c9;--studio-selected:#dce8ff;--studio-hover:#e8eef8;color-scheme:light;color:#172033}
-.studio-app[data-theme="high-contrast"]{--bg:#050607;--panel:#111417;--surface:#1b2024;--border:#77818c;--muted:#d1d9e2;--accent:#b9d6ff;--blue:#4e8cff;--purple:#d3a7ff;--studio-selected:#263e64;--studio-hover:#354b6d;color-scheme:dark}
-.studio-app[data-theme="light"] .workspace-navigation,.studio-app[data-theme="light"] .titlebar{background:var(--panel);color:#172033}
-.studio-app[data-theme="light"] .workspace-navigation{border-color:var(--border)}
+:root[data-theme="default"]{--bg:#151922;--panel:#1c222d;--surface:#202733;--border:#384251;--muted:#abb6c7;--text:#edf2fa;--accent:#93b6ff;--accent-strong:#416ee5;--blue:#416ee5;--purple:#7397ee;--studio-selected:#273858;--studio-hover:#2a3443;color-scheme:dark}
+:root[data-theme="midnight"]{--bg:#0e1726;--panel:#142238;--surface:#192b45;--border:#385679;--muted:#9db2cc;--text:#e7f0ff;--accent:#8fc4ff;--accent-strong:#3978e8;--blue:#3978e8;--purple:#6f9cff;--studio-selected:#203e68;--studio-hover:#274d78;color-scheme:dark}
+:root[data-theme="aurora"]{--bg:#111b24;--panel:#172b31;--surface:#1c353c;--border:#3d6870;--muted:#a8c3c7;--text:#e5f5f2;--accent:#7ee6dc;--accent-strong:#2d9f91;--blue:#2d9fb0;--purple:#7ee6dc;--studio-selected:#234d57;--studio-hover:#2d5f68;color-scheme:dark}
+:root[data-theme="graphite"]{--bg:#17191c;--panel:#222529;--surface:#2a2e33;--border:#4b535c;--muted:#b0b7bf;--text:#edf0f3;--accent:#d0d7df;--accent-strong:#687f99;--blue:#687f99;--purple:#9b8fae;--studio-selected:#39434e;--studio-hover:#454d56;color-scheme:dark}
+:root[data-theme="light"]{--bg:#eef2f6;--panel:#ffffff;--surface:#f5f7fa;--border:#cbd5e1;--muted:#58677a;--text:#172033;--accent:#315fc5;--accent-strong:#356ad9;--blue:#356ad9;--purple:#7358c9;--studio-selected:#dce8ff;--studio-hover:#e8eef8;color-scheme:light;color:#172033}
+:root[data-theme="high-contrast"]{--bg:#050607;--panel:#111417;--surface:#1b2024;--border:#77818c;--muted:#d1d9e2;--text:#ffffff;--accent:#b9d6ff;--accent-strong:#4e8cff;--blue:#4e8cff;--purple:#d3a7ff;--studio-selected:#263e64;--studio-hover:#354b6d;color-scheme:dark}
+:root[data-theme="sand"]{--bg:#201d19;--panel:#2a2621;--surface:#342e26;--border:#594d3d;--muted:#c5b8a3;--text:#f5eee3;--accent:#e4b66e;--accent-strong:#b88337;--blue:#b88337;--purple:#d3a36a;--studio-selected:#4a3c2b;--studio-hover:#514333;color-scheme:dark}
+:root[data-theme="forest"]{--bg:#151e1a;--panel:#1c2922;--surface:#22352a;--border:#3d5e49;--muted:#a9c0b0;--text:#e8f4eb;--accent:#79c99a;--accent-strong:#359767;--blue:#359767;--purple:#79c99a;--studio-selected:#274838;--studio-hover:#305441;color-scheme:dark}
+:root[data-theme="rose"]{--bg:#211a1e;--panel:#2b2227;--surface:#382a31;--border:#614553;--muted:#c7aeba;--text:#f7edf2;--accent:#e99bb7;--accent-strong:#bd6285;--blue:#bd6285;--purple:#d982a4;--studio-selected:#4c3040;--studio-hover:#56384a;color-scheme:dark}
+:root[data-theme="violet"]{--bg:#1a1722;--panel:#24202f;--surface:#302a3e;--border:#52466d;--muted:#b9b0ca;--text:#f1ecfa;--accent:#b99af2;--accent-strong:#805acb;--blue:#805acb;--purple:#b99af2;--studio-selected:#3d3154;--studio-hover:#493b61;color-scheme:dark}
+:root[data-theme="light"] {
+  --action-start:var(--accent-strong);
+  --on-action:#fff;
+  --danger:#a72c42;
+  --danger-text:#952039;
+  --warning:#795015;
+  --success:#176044;
+}
+.studio-app[data-theme="light"] .workspace-menu-panel,.studio-app[data-theme="light"] .titlebar{background:var(--panel);color:#172033}
+.studio-app[data-theme="light"] .workspace-menu-panel{border-color:var(--border)}
 .studio-app[data-theme="light"] .workspace-nav-group>button{color:#425168}
 .studio-app[data-theme="light"] .workspace-nav-group>button.selected{color:#1f3f82;background:var(--studio-selected);border-color:#8caef0}
 .studio-app[data-theme="light"] :is(input,textarea,select){background:#fff;color:#172033;border-color:var(--border)}
@@ -245,36 +329,325 @@ input[type=range]{accent-color:#88aaff}
 .studio-app[data-theme="light"] .workflow-step-copy small{color:#65758b}
 .studio-app[data-theme="light"] .workflow-step-navigation>button.active{color:#17356d;box-shadow:inset 0 -2px 0 #4f7fe5}
 .studio-app[data-theme="light"] .workflow-step-navigation>button.active .workflow-step-number{color:#fff}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.active{background:linear-gradient(180deg,#e9f0ff,#dce8ff);border-color:#9bb7ed;box-shadow:inset 0 1px 0 #fff,inset 0 -2px 0 #9bb7ed,0 2px 6px #315fc51a}
+.studio-app[data-theme="light"] .brain-profile,.studio-app[data-theme="light"] .brain-copy-card,.studio-app[data-theme="light"] .brain-analysis-summary,.studio-app[data-theme="light"] .brain-video-selection{background:var(--surface);border-color:var(--border)}
+.studio-app[data-theme="light"] .brain-profile.selected,.studio-app[data-theme="light"] .brain-copy-card.selected{background:linear-gradient(145deg,#f3f7ff,#e8efff);border-color:#8caef0;box-shadow:inset 0 0 0 1px #315fc51a}
 .studio-app[data-theme="light"] .studio-form-body :is(input,textarea,select){background:#fff;color:#172033}
 .studio-app[data-theme="light"] .task-table .draft-task-table td:last-child{background:var(--panel)}
 @media(max-width:1230px){
- .workspace-navigation{width:154px;flex-basis:154px;padding:16px 8px 10px}
  .studio-workspace>main{padding:16px}
+ .workflow-step-navigation{--workflow-step-gap:12px;--workflow-step-arrow:10px}
  .workflow-step-navigation>button{font-size:12px;padding:7px 13px 7px 4px;gap:5px}
- .workflow-step-navigation>button:not(:last-child){padding-right:28px}
- .workflow-step-navigation>button:not(:last-child)::after{width:20px;height:10px}
+ .workflow-step-navigation>button:not(:last-child)::after{height:10px}
  .workflow-step-number{width:27px;height:27px;font-size:14px}
  .workflow-step-copy strong{font-size:12px}
  .workflow-step-copy small{font-size:10px}
  .studio-app .stage-body{padding-right:6px}
  .studio-app .titlebar{gap:12px}
- .studio-app .user-button{display:none}
  .workspace-task-context>strong{max-width:320px}
  .studio-app .settings-layout{grid-template-columns:170px minmax(0,1fr)}
  .studio-app .settings-heading,.studio-app .settings-body{padding-left:20px;padding-right:20px}
- .studio-app .enhanced-toast{left:calc(50% + 77px)}
 }
 @media(max-width:1000px){
- .workspace-navigation{width:142px;flex-basis:142px}
  .workspace-nav-group>button{font-size:13px;padding-left:9px;gap:8px}
  .workflow-step-navigation>button{flex-direction:column;white-space:normal;align-items:center;text-align:center;padding:6px 4px 7px}
- .workflow-step-navigation>button:not(:last-child){padding-right:4px}
- .workflow-step-navigation>button:not(:last-child)::after{right:-10px;top:14px;transform:none}
+ .workflow-step-navigation{--workflow-step-arrow:12px}
+ .workflow-step-navigation>button:not(:last-child)::after{height:9px}
  .workflow-step-copy strong,.workflow-step-copy small{max-width:100%;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
  .studio-app .main-tabs button{flex:1 1 25%}
- .studio-app .footer-actions .step-status small{display:none}
+ .studio-app .footer-actions .step-status small:not(.next-blocked-reason){display:none}
  .workspace-task-context>span{display:none}
 }
 @media(prefers-reduced-motion:reduce){
  *,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}
+}
+/* 统一状态色与主题强调色，避免各页面残留独立的紫色按钮和选中态。 */
+.studio-app :is(a,.brain-analysis-section blockquote,.brain-analysis-section blockquote p,.brain-video-evidence summary){color:var(--accent)}
+.studio-app :is(button,input,textarea,select):focus-visible{outline-color:var(--accent)}
+.studio-app .primary,.studio-app .workflow-step-navigation>button.active,.studio-app .voice-studio .voice-generate,.studio-app .voice-audition,.studio-app .video-config>.primary,.studio-app .video-config>.segmented>button.active,.studio-app .voice-config>.full,.studio-app .asset-main-toolbar>.primary,.studio-app .asset-content>.empty-state>.primary,.studio-app .accounts-page .account-main-toolbar>.primary,.studio-app .resource-modal .primary{background:linear-gradient(110deg,var(--accent-strong),var(--accent));border-color:transparent;color:#fff}
+.studio-app :is(.workflow-step-navigation>button.active,.edit-nav-item.active,.voice-preset-card.selected,.brain-profile.selected,.brain-copy-card.selected,.brain-topic-list>button:hover,.brain-source-tabs button.active,.category-nav>button.active,.asset-card.selected,.resource-card.selected){border-color:var(--accent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 20%,transparent)}
+.studio-app :is(.workflow-step-navigation>button.active .workflow-step-number,.brain-profile-icon,.brain-topic-list>button>span,.category-count,.brand-symbol,.avatar){background:linear-gradient(135deg,var(--accent-strong),var(--accent))}
+.studio-app :is(.brain-profile.selected,.brain-copy-card.selected,.brain-topic-list>button:hover,.brain-source-tabs button.active,.video-config>.segmented>button.active,.voice-config>.full,.voice-models>button.active,.voice-preset-toolbar button.active,.voice-config .pill,.voice-preset-card.selected,.settings-nav button.active,.category-nav>button.active){background-color:var(--studio-selected);color:var(--text)}
+.studio-app :is(.workflow-step-navigation>button.active,.workflow-step-navigation>button:not(:last-child)::after,.steps:before,.progress-track>div,.mini-progress span){background-color:var(--accent)}
+.studio-app ::-webkit-scrollbar-thumb{background:var(--accent)}
+.studio-app :is(.brain-profile.selected,.brain-copy-card.selected,.brain-topic-list>button:hover,.brain-source-tabs button.active,.settings-nav button.active,.category-nav>button.active,.settings-footer,.prompt-card,.asset-main-toolbar,.asset-content,.category-nav,.asset-content-heading,.resource-modal,.resource-modal>header,.resource-modal>footer,.resource-modal :is(input,select,textarea)){border-color:var(--border)}
+.studio-app :is(.brain-profile,.brain-copy-card,.brain-analysis-summary,.brain-video-selection,.resource-modal,.settings-body .prompt-card,.asset-main-toolbar,.assets-page .category-nav,.assets-page .asset-content){background-color:var(--panel)}
+.studio-app :is(.brain-profile-summary,.brain-copy-card p,.brain-analysis-summary p,.brain-analysis-section ul,.brain-video-selection small,.workspace-nav-group>button){color:var(--muted)}
+.studio-app .steps:before{background:linear-gradient(var(--accent),color-mix(in srgb,var(--accent) 35%,transparent) 80%,transparent)}
+.studio-app .progress-track>div{background:linear-gradient(90deg,var(--accent-strong),var(--accent))}
+.studio-app :is(.legacy-strip button.active,.title-templates>button.active,.layer-card.active,.settings-nav button.active,.category-nav>button.active,.asset-main-toolbar button,.resource-modal>footer button){border-color:var(--accent)}
+.studio-app :is(.brain-run-control,.layer-card.active,.settings-nav button.active,.legacy-strip button.active){background:var(--studio-selected);color:var(--text)}
+.studio-app .brain-run-control{border-color:var(--border)}
+.studio-app .brain-topic-list em,.studio-app .asset-content-heading small{color:var(--accent)}
+.studio-app .stat-grid article{background:linear-gradient(120deg,color-mix(in srgb,var(--accent) 14%,transparent),var(--panel))}
+.studio-app .resource-visual{background:radial-gradient(ellipse at center,color-mix(in srgb,var(--accent) 23%,transparent),var(--surface));color:var(--accent)}
+.studio-app .stage-0>.brain-columns>.card{background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 8%,var(--panel)),var(--panel));border:1px solid var(--border)}
+.studio-app .brain-studio .study-modes>button.active{background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 20%,var(--studio-selected)),color-mix(in srgb,var(--accent) 6%,var(--panel)));border-color:var(--accent);color:var(--text)}
+.studio-app .workspace-nav-group>button.selected{background:var(--studio-selected);border-color:var(--accent);color:var(--text)}
+.studio-app[data-theme="light"] :is(.brain-profile,.brain-copy-card,.brain-analysis-summary,.brain-video-selection,.resource-modal,.settings-body .prompt-card,.asset-main-toolbar,.assets-page .category-nav,.assets-page .asset-content){color:var(--text)}
+.studio-app[data-theme="light"] :is(.brain-copy-card p,.brain-analysis-summary p,.brain-analysis-section ul,.brain-video-selection small){color:#425168}
+.studio-app[data-theme="light"] .theme-switch-button{color:var(--text)}
+/* 主题色在工作台外层统一设置，公共控件也从同一组变量取值。 */
+.studio-app{color:var(--text)}
+.studio-app>.titlebar{color:var(--text)}
+.studio-app button:not(.close){color:var(--text);border-color:var(--border)}
+.studio-app button:not(:where(.window-actions > button)):not(.close):not(.primary):not(.next):not(.voice-generate):not(.voice-audition):not(.theme-switch-button):not(.active):not(.selected):not(.current){background-color:var(--surface)}
+.studio-app button:not(.close):not(:disabled):hover{border-color:var(--accent)}
+.studio-app :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select){background:var(--surface);border-color:var(--border);color:var(--text)}
+.studio-app input[type=checkbox]{accent-color:var(--accent-strong)}
+.studio-app input[type=checkbox]:checked{background:var(--accent-strong)}
+.studio-app :is(.workspace-nav-group>button.selected,.edit-nav-item.active,.voice-models>button.active,.voice-preset-toolbar button.active,.voice-preset-card.selected,.segmented button.active,.settings-nav button.active,.settings-choice button.active,.category-nav>button.active,.story-creation-step.active,.story-creation-steps button.current,.legacy-strip button.active,.title-templates>button.active,.layer-card.active){background-color:var(--studio-selected);border-color:var(--accent);color:var(--text)}
+.studio-app :is(.workflow-step-navigation>button.active,.workflow-step-navigation>button:not(:last-child)::after,.steps:before,.progress-track>div,.mini-progress span){background-color:var(--accent)}
+.studio-app .workflow-step-navigation>button.active{color:var(--text)}
+.studio-app .workflow-step-navigation>button.active .workflow-step-number{background:linear-gradient(145deg,var(--accent-strong),var(--accent));border-color:var(--accent);color:#fff}
+.studio-app .workflow-step-navigation>button.active .workflow-step-copy small{color:var(--text)}
+.studio-app .workspace-nav-group>button{color:var(--muted)}
+.studio-app .workspace-nav-group>button.selected{color:var(--text)}
+.studio-app .voice-studio :is(.voice-generate,.voice-audition),.studio-app .edit-source-actions>button.primary,.studio-app .studio-form-body>.full,.studio-app .studio-form-body>div>.primary,.studio-app .task-row-actions>.primary{background:linear-gradient(110deg,var(--accent-strong),var(--accent));border-color:transparent;color:#fff}
+.studio-app :is(.primary,.next,.voice-generate,.voice-audition){color:#fff}
+.studio-app :is(.voice-config .pill,.task-mode-badge,.material-status){background:var(--studio-selected);border-color:var(--accent);color:var(--text)}
+.studio-app .titlebar .brand-symbol,.studio-app .titlebar .avatar{background:linear-gradient(135deg,var(--accent-strong),var(--accent));color:#fff}
+.studio-app .theme-switch-button{background:var(--surface);border-color:var(--border);color:var(--text)}
+.studio-app .theme-switch-button:hover{background:var(--studio-hover);border-color:var(--accent)}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.active{color:#17356d}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.active .workflow-step-copy small{color:#315078}
+.studio-app[data-theme="light"] .workspace-nav-group>button.selected{color:#1f3f82}
+.studio-app[data-theme="light"] .workflow-step-number{background:linear-gradient(145deg,#e5ebf4,#cbd5e1);border-color:#aebaca;color:#334155}
+/* 主题光效跟随强调色；只强调可操作和已选状态，避免整页泛光影响阅读。 */
+.studio-app{--theme-glow:color-mix(in srgb,var(--accent) 24%,transparent);--theme-glow-strong:color-mix(in srgb,var(--accent) 38%,transparent)}
+.studio-app .theme-switch-button{background:linear-gradient(135deg,var(--surface),color-mix(in srgb,var(--accent) 12%,var(--surface)));box-shadow:0 0 16px var(--theme-glow)}
+.studio-app .theme-switch-button:hover,.studio-app .theme-switch-panel>button.selected{box-shadow:0 0 18px var(--theme-glow-strong)}
+.studio-app :is(.primary,.voice-studio .voice-generate,.voice-audition,.video-config>.primary,.voice-config>.full,.asset-main-toolbar>.primary,.asset-content>.empty-state>.primary,.accounts-page .account-main-toolbar>.primary,.resource-modal .primary){box-shadow:0 5px 18px var(--theme-glow)}
+.studio-app :is(.workflow-step-navigation>button.active,.edit-nav-item.active,.voice-preset-card.selected,.brain-profile.selected,.brain-copy-card.selected,.brain-topic-list>button:hover,.brain-source-tabs button.active,.category-nav>button.active,.asset-card.selected,.resource-card.selected){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 26%,transparent),0 0 16px var(--theme-glow)}
+.studio-app .workflow-step-navigation>button.active .workflow-step-number{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent),0 0 14px var(--theme-glow-strong)}
+/* 发布区域使用当前主题表面色与正文色，防止浅色主题继续套用深色卡片。 */
+.studio-app .publish-columns>.card{background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 5%,var(--panel)),var(--panel));border-color:var(--border)}
+.studio-app :is(.publish-video,.publish-copy,.publish-account-heading,.publish-accounts,.publish-mode){background:color-mix(in srgb,var(--accent) 4%,var(--surface));border-color:var(--border);color:var(--text);box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text) 5%,transparent)}
+.studio-app .publish-source,.studio-app .publish-copy-fields>label,.studio-app .publish-account-heading,.studio-app .publish-mode{color:var(--muted)}
+.studio-app .publish-source strong,.studio-app .publish-account-card-main>b{color:var(--text)}
+.studio-app .publish-video>.media-preview{background:var(--bg);border-color:var(--border);box-shadow:0 12px 28px color-mix(in srgb,var(--bg) 25%,transparent)}
+.studio-app .publish-video>.media-preview video{background:var(--bg)}
+.studio-app .publish-account-card{background:var(--panel);border-color:var(--border);color:var(--text)}
+.studio-app .publish-account-card:not(:disabled):hover{background:var(--studio-hover);border-color:var(--accent)}
+.studio-app .publish-account-card.selected{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 21%,var(--panel)),color-mix(in srgb,var(--accent-strong) 18%,var(--panel)));border-color:var(--accent);box-shadow:0 0 16px var(--theme-glow)}
+.studio-app .publish-account-card-main>small,.studio-app .publish-account-empty .text-button{color:var(--muted)}
+.studio-app .publish-account-check{background:var(--surface);border-color:var(--border)}
+.studio-app .publish-mode>.segmented{background:var(--panel);border-color:var(--border)}
+.studio-app .publish-mode>.segmented>button.active{background:linear-gradient(110deg,var(--accent-strong),var(--accent));color:#fff;box-shadow:0 0 14px var(--theme-glow)}
+.studio-app[data-theme="light"]{--theme-glow:color-mix(in srgb,var(--accent) 13%,transparent);--theme-glow-strong:color-mix(in srgb,var(--accent) 20%,transparent)}
+.studio-app[data-theme="light"] .publish-account-card.selected{color:#17356d}
+.studio-app[data-theme="light"] .publish-account-card-main>small{color:#536277}
+/* 学习页控件改用当前主题的描边和选中色，去掉浅色主题中的黑色重边。 */
+.studio-app .main-tabs{gap:6px;padding:5px;background:color-mix(in srgb,var(--accent) 5%,var(--surface));border:1px solid var(--border);border-radius:12px}
+.studio-app .main-tabs button{min-height:38px;border:1px solid transparent;border-radius:8px;color:var(--muted);transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease}
+.studio-app .main-tabs button.active{background:linear-gradient(120deg,color-mix(in srgb,var(--accent-strong) 16%,var(--panel)),color-mix(in srgb,var(--accent) 9%,var(--panel)));border-color:color-mix(in srgb,var(--accent) 48%,var(--border));color:var(--text);box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text) 24%,transparent),0 2px 8px var(--theme-glow)}
+.studio-app .extraction-panel .link-input{background:color-mix(in srgb,var(--accent) 5%,var(--surface));border:1px solid var(--border);border-radius:12px;box-shadow:inset 0 1px 2px color-mix(in srgb,var(--bg) 10%,transparent)}
+.studio-app .extraction-panel .link-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--theme-glow)}
+.studio-app .extraction-panel .link-input>svg{color:var(--muted)}
+.studio-app .extraction-panel .link-input input{background:var(--panel);border-color:transparent;border-radius:8px}
+.studio-app .extraction-panel .link-input input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.studio-app .footer-actions>.next{background:linear-gradient(115deg,var(--accent-strong),var(--accent));border:1px solid transparent;border-radius:12px;box-shadow:0 4px 14px var(--theme-glow);transition:transform .18s ease,box-shadow .18s ease,filter .18s ease}
+.studio-app .footer-actions>.next:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 6px 20px var(--theme-glow-strong);filter:brightness(1.04)}
+.studio-app .footer-actions>.next:disabled{background:color-mix(in srgb,var(--accent) 28%,var(--surface));border-color:var(--border);color:var(--muted);box-shadow:none;opacity:1}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.pending .workflow-step-number{background:linear-gradient(145deg,#f8fafc,#e2e8f0);border-color:#b8c5d5;color:#334155;box-shadow:inset 0 1px 0 #fff,0 1px 3px #1720331a}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.completed .workflow-step-number{background:linear-gradient(145deg,#e8f7f0,#ccebdd);border-color:#76b99a;color:#176044;box-shadow:inset 0 1px 0 #fff,0 1px 3px #1760441a}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.active .workflow-step-number{background:linear-gradient(145deg,#4c7de2,#315fc5);border-color:#8eaff0;color:#fff;box-shadow:0 0 0 3px #315fc51c,0 3px 8px #315fc533}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.pending{color:#536277}
+.studio-app[data-theme="light"] .workflow-step-navigation>button.pending .workflow-step-copy small{color:#718096}
+.studio-app[data-theme="light"] .main-tabs button.active{color:#1d3e78}
+
+/* 面板、浮层和常规控件沿用当前主题，媒体画面与模板预览保留自身颜色。 */
+.studio-app :is(.segmented,.settings-choice,.task-table th,.task-table .draft-task-table th:last-child,
+                .task-filterbar>.search,.material-library .asset-main-toolbar>.search,
+                .extraction-panel .upload-zone,.studio-dropzone) {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+.studio-app :is(.settings-body,.studio-form-body) :is(input:not([type=checkbox],[type=radio],[type=range],[type=color]),select,textarea) {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+.studio-app :is(.reference-script-tabs,.upload-tabs,.legacy-strip) > button.active {
+  background: var(--studio-selected);
+  color: var(--text);
+  border-color: var(--accent);
+}
+.studio-app :is(.hint,.page-title + p,.workflow-step-copy small,.voice-preset-intro,.voice-preset-toolbar>span,
+                .voice-preset-card>p,.voice-preset-footer-note,.voice-engine-summary-head span,.voice-engine-summary-grid small,
+                .story-intro p,.story-help,.story-step-copy>small,.story-creation-heading>span,.story-creation-footer p,
+                .video-mode-toolbar>p,.video-shot-summary>div,.video-local-entry,.shot-label,.shot-total,
+                .cover-layer-heading>strong,.cover-toggle-row,.cover-gradient-directions,
+                .task-list-empty,.task-stage-card>p,.task-stage-time,.task-stage-runs,.task-detail-note,
+                .help-page p,.help-page ol,.extraction-item-url,.extraction-item-status) {
+  color: var(--muted);
+}
+.studio-app :is(.extraction-panel .upload-zone small,.voice-engine-note,.voice-studio>.voice-copy>.hint,
+                .empty-media.media-preview-error,.word-count,.studio-form-panel>header p,.studio-dropzone>small,
+                .counted-input>span,.material-pagination,.task-pagination,.stat-grid article>span,
+                .publish-account-heading>span,.publish-tags-field>label,.empty-state p,.empty-state h3,
+                .story-flow-context>p,.story-flow-next p,.story-completion-details>summary,.story-batch-toolbar>p,
+                .story-flow-stages button>small,.story-episode-nav small,.story-asset-nav small,.story-shot-list>button>span) {
+  color: var(--muted);
+}
+.studio-app :is(.material-page-number,.activation-status strong,.story-batch-toolbar>span,
+                .task-page .stat-grid>article:nth-child(1)>strong,.task-page .stat-grid>article>.task-stat-icon) {
+  color: var(--accent);
+}
+.studio-app :is(.task-page .stat-grid>article:nth-child(2)>strong,.story-flow-next small) {color:var(--warning)}
+.studio-app .task-page .stat-grid>article:nth-child(3)>strong {color:var(--success)}
+.studio-app :is(.required,.task-page .stat-grid>article:nth-child(4)>strong){color:var(--danger-text)}
+.studio-app :is(.legacy-card,.legacy-card>header,.legacy-card .audio.media-preview,
+                .legacy-modes,.environment-services li,.activation-status) {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--text);
+}
+.studio-app .legacy-card>header>span{background:var(--studio-selected);color:var(--text)}
+.studio-app :is(.extraction-panel .upload-zone strong,.story-flow-stages button>span,.category-nav>button span:first-child) {
+  color: var(--text);
+}
+.studio-app .story-flow-stages button.complete {
+  background: color-mix(in srgb,var(--success) 9%,var(--surface));
+  border-color: color-mix(in srgb,var(--success) 35%,var(--border));
+}
+.studio-app .story-flow-stages button.current{background:var(--studio-selected);border-color:var(--accent)}
+.studio-app .product-studio{--product-accent:var(--accent);--product-surface:var(--surface)}
+:is(.studio-app,.modal[role="dialog"]) :is(.environment-services li,.task-detail-section,.task-stage-card,
+                                        .task-information-grid>dt,.task-information-grid code,.task-detail-modal>footer) {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+:is(.studio-app,.modal[role="dialog"]) .environment-service-status{color:var(--muted)}
+:is(.studio-app,.modal[role="dialog"]) [data-status=ready] .environment-service-status{color:var(--success)}
+:is(.studio-app,.modal[role="dialog"]) [data-status=failed] .environment-service-status{color:var(--danger-text)}
+:is(.studio-app,.modal[role="dialog"]) :is([data-status=starting],[data-status=checking]) .environment-service-status{color:var(--accent)}
+.studio-app :is(.model-origin.local,.model-save-status.is-ready,.settings-body .is-ready){color:var(--success)}
+.studio-app .model-origin.local{background:color-mix(in srgb,var(--success) 10%,var(--surface))}
+.studio-app .model-origin.cloud{color:var(--accent);background:var(--studio-selected)}
+.studio-app .task-status-badge.failed {
+  background: color-mix(in srgb,var(--danger) 10%,var(--panel));
+  border-color: color-mix(in srgb,var(--danger) 40%,var(--border));
+  color: var(--danger-text);
+}
+.studio-app :is(.voice-copy-editor>.word-count,.voice-preset-title>span,.voice-engine-status,
+                .extraction-item-number,.story-step-number,.task-step-badge,.task-status-badge.running,
+                .video-shot-summary>.pill) {
+  background: var(--studio-selected);
+  border-color: var(--border);
+  color: var(--text);
+}
+.studio-app :is(.extraction-result-text summary,.voice-advanced-toggle,.voice-preset-status,
+                .story-step-copy>em,.story-prompt-details>summary,.story-candidate details>summary,.story-status,
+                .task-progress,.cover-source-label>button) {
+  color: var(--accent);
+}
+.studio-app .category-nav>button.active:before{background:var(--accent)}
+.studio-app .workflow-step-navigation>button:not(.active) .workflow-step-number {
+  background: linear-gradient(145deg,var(--surface),var(--panel));
+  border-color: var(--border);
+  color: var(--muted);
+  box-shadow: inset 0 1px 0 color-mix(in srgb,var(--text) 12%,transparent),0 2px 4px #0002;
+}
+.studio-app .workflow-step-navigation>button.completed:not(.active) .workflow-step-number {
+  background: var(--studio-selected);
+  color: var(--text);
+}
+.studio-app .footer-actions .step-status.ready{color:var(--text)}
+.studio-app .footer-actions .step-status.ready>span{background:var(--success);box-shadow:0 0 9px color-mix(in srgb,var(--success) 32%,transparent)}
+.studio-app:not([data-theme="light"]) .workflow-step-navigation>button.active {
+  background: linear-gradient(115deg,var(--action-start),var(--action-end));
+  color: var(--on-action);
+}
+.studio-app:not([data-theme="light"]) .workflow-step-navigation>button.active .workflow-step-copy small {
+  color: var(--on-action);
+}
+.studio-app:not([data-theme="light"]) .workflow-step-navigation>button.active .workflow-step-number {
+  background: color-mix(in srgb,var(--on-action) 10%,var(--accent));
+  border-color: color-mix(in srgb,var(--on-action) 25%,var(--accent));
+  color: var(--on-action);
+}
+.studio-app :is(.rewrite-prompt-note,.story-prompt-details,.story-candidate,.story-shot-list>button:not(.active),
+                .voice-advanced-grid>div,.shot-row,.shot-duration,.video-result-content,.cover-toggle-row button,
+                .title-option .segmented,.title-seconds>span,.title-template-card,.title-custom .title-style-group,
+                .bgm-panel .ant-segmented,.bgm-panel .library,.edit-preview-modes,.task-detail-section,
+                .task-stage-card,.task-information-grid>dt,.task-information-grid code,.task-detail-modal>footer) {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+.studio-app .extraction-panel progress::-webkit-progress-bar{background:var(--surface)}
+.studio-app .extraction-panel progress::-webkit-progress-value,.studio-app .task-progress-track>i {
+  background: linear-gradient(90deg,var(--accent-strong),var(--accent));
+}
+.studio-app :is(.cover-layer-list>button.active,.cover-source-modes>button.active,.cover-toggle-row button.active,
+                .title-template-card.active,.title-custom .title-style-group.enabled,.bgm-panel .bgm-item.active,
+                .bgm-panel .ant-segmented-item-selected,.bgm-panel .ant-segmented-thumb,
+                .story-studio button.active,.story-creation-steps button.current,
+                .story-creation-steps button.current .story-step-number) {
+  background: var(--studio-selected);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.studio-app :is(.edit-nav-item,.edit-preview-actions>button,.edit-preview-modes>button,
+                .cover-editor-full label,.cover-range-value>input[type=number],.cover-property-card h4>label,
+                .story-studio label,.story-step-copy>strong,.story-script-label>textarea[readonly],
+                .voice-emotion .studio-select-trigger,.voice-advanced-grid output,.voice-advanced-grid label>span,
+                .voice-engine-summary-grid,.video-driver-field .card-heading>small,
+                .bgm-panel .bgm-item,.bgm-panel .ant-collapse .ant-collapse-header,
+                .bgm-panel .ant-collapse .ant-collapse-content,.title-font-picker .ant-select-selection-item,
+                .title-font-picker .ant-select-arrow,.title-style-toggles .ant-checkbox-wrapper) {
+  color: var(--text);
+}
+.studio-app :is(.bgm-panel .upload-row>.ant-input,.title-font-picker .ant-select-selector,
+                .story-script-label>textarea[readonly],.voice-copy-editor>.large-text) {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+.studio-app :is(input,textarea,.ant-input)::placeholder{color:var(--muted)}
+.studio-app :is(.extraction-notice,.extraction-unknown,.product-notice,.product-warnings,
+                .story-notice.warning,.edit-preview-dirty,.creative-profile-warning,.creative-content-profile-warning,
+                .creative-presets-error,.creative-presets-warning,.environment-reminder) {
+  background: color-mix(in srgb,var(--warning) 9%,var(--panel));
+  border-color: color-mix(in srgb,var(--warning) 45%,var(--border));
+  color: var(--warning);
+}
+.studio-app :is(.extraction-error,.product-error,.story-notice.error,.reference-stop,.shot-error,.cover-error) {
+  background: color-mix(in srgb,var(--danger) 12%,var(--panel));
+  border-color: color-mix(in srgb,var(--danger) 45%,var(--border));
+  color: var(--danger-text);
+}
+.studio-app :is(.is-succeeded .extraction-item-status,.creative-content-profile-confidence[data-confidence="high"],
+                .workspace-task-context>small:not(.save-error)){color:var(--success)}
+.studio-app :is(.is-failed .extraction-item-status,.voice-engine-reason,.driver-audio-error,
+                .workspace-task-context>.save-error,.bgm-error,.task-stage-error){color:var(--danger-text)}
+.studio-app :is(.reference-report-header span.is-stale,.voice-preview-stale,.extraction-summary>strong,
+                .task-attention,.environment-reminder strong,.environment-reminder span,.environment-reminder p){color:var(--text)}
+.modal[role="dialog"],.video-shots-modal,.task-detail-modal,.title-font-dropdown.ant-select-dropdown {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--text);
+}
+.title-font-dropdown.ant-select-dropdown :is(.ant-select-item,.ant-select-item-option-content,.ant-empty-description){color:var(--text)}
+.title-font-dropdown.ant-select-dropdown .ant-select-item-option-active{background:var(--studio-hover)}
+.title-font-dropdown.ant-select-dropdown .ant-select-item-option-selected{background:var(--studio-selected)}
+.modal[role="dialog"] button:not(.primary,.close) {
+  background-color: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+.modal[role="dialog"] button:not(.primary,.close):not(:disabled):hover {
+  background-color: var(--studio-hover);
+  border-color: var(--accent);
+}
+/* 实心按钮使用与渐变底色成对的前景色。 */
+:is(.studio-app,.modal[role="dialog"]) button:is(.primary,.next,.voice-generate,.voice-audition,
+  .video-result-open,.shot-confirm,.shot-add,.edit-preview-open,.audio-wave-btn):not(:disabled),
+.studio-app .bgm-panel .upload-row>.ant-btn:not(:disabled) {
+  background: linear-gradient(115deg,var(--action-start),var(--action-end));
+  border-color: transparent;
+  color: var(--on-action);
 }

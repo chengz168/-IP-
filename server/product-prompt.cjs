@@ -2,6 +2,7 @@ const fs=require('node:fs'),crypto=require('node:crypto');
 const {hash,MOTION_SCOPE_COMPILER_VERSION}=require('./story-contract.cjs');
 const {resolveCreativePreset,creativePresetPrompt}=require('./creative-presets.mjs');
 const productModelPolicy='Use only the current approved scene, action and camera requirements. Preserve the visible product identity and structure.';
+const motionTranslationVersion='motion-translation-v2';
 
 // 中文镜头方案供用户审核，英文生成指令仅供模型编译层使用。
 const shotDesignRules=`所有面向用户的text、stage、sellingPoint、evidence、visual、action、camera、sound必须使用简体中文（品牌、型号和PP等参数保留原文），不要输出英文句子。videoPrompt是内部模型指令，用具体英文完整表达同一镜头的画面、动作、景别、光线与时间变化，不能追加中文方案里没有的行为或卖点。
@@ -148,13 +149,19 @@ async function compileProductMotion(providers,input,ctx){
  // 按冻结配方能力准备翻译副本；原声音要求仍保留在来源和能力门禁中。
  // 后期配音合同由执行层确定性加入，不能作为待译文本再由模型复述。
  const translationSource=externalVoiceover?Object.fromEntries(Object.entries(effectiveSource).filter(([key])=>key!=='sound')):silentWan?{...effectiveSource,sound:'当前配方输出无音轨画面，旁白由第三步配音在后期合成。'}:effectiveSource;
- const compilerSystem=system+(externalVoiceover?' 当前镜头使用外部画外音：只翻译已经过滤的视觉字段；不要恢复原生对白、声线、台词时间点或音乐音效，也不把声音来源合同改为画面内容。':'')+(silentWan?' 当前冻结Wan配方没有音轨，只编译视觉画面，不承诺环境声、金属声、音乐或对白；旁白在后期合成。':'')+creativePresetPrompt(input.creativePreset,{referenceMode:input.referenceMode});
+ const presetPrompt=creativePresetPrompt(input.creativePreset,{referenceMode:input.referenceMode});
+ const compilerSystem=system+(externalVoiceover?' 当前镜头使用外部画外音：只翻译已经过滤的视觉字段；不要恢复原生对白、声线、台词时间点或音乐音效，也不把声音来源合同改为画面内容。':'')+(silentWan?' 当前冻结Wan配方没有音轨，只编译视觉画面，不承诺环境声、金属声、音乐或对白；旁白在后期合成。':'')+presetPrompt;
+ const promptAudit={
+  stage:'motion-translation',compilerVersion:motionTranslationVersion,
+  skills:presetPrompt?(input.creativePreset.skills||[]).map(({id,version})=>({id,version})):[],
+  ...(presetPrompt?{presetInput:'direct'}:{})
+ };
  const user=JSON.stringify(translationSource),schema={type:'object',properties:{prompt:{type:'string'}},required:['prompt'],additionalProperties:false};
  const audioPolicy=externalVoiceover?'external-voiceover-replace-all':silentWan?'silent-narration-in-post':'source-requirements';
  ctx.progress(6,'正在将当前已保存镜头方案编译为模型指令');
  let response,value,translationStage='translation-request';
  try{
-  response=await providers.text(compilerSystem,user,ctx,{schema,temperature:0,maxTokens:1600,role:'reasoning'});ctx.signal?.throwIfAborted();translationStage='translation-parse';
+  response=await providers.text(compilerSystem,user,ctx,{schema,temperature:0,maxTokens:1600,role:'reasoning',promptAudit});ctx.signal?.throwIfAborted();translationStage='translation-parse';
   try{value=JSON.parse(response.text.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}catch{throw Error('镜头指令翻译格式无效，未提交视频生成');}
   translationStage='translation-validation';
   if(!value||Object.keys(value).length!==1||typeof value.prompt!=='string'||!value.prompt.trim()||value.prompt.length>7000||!/[a-z]{3,}/i.test(value.prompt))throw Error('镜头指令翻译无效，未提交视频生成');
@@ -176,4 +183,13 @@ async function compileProductMotion(providers,input,ctx){
   const compiledShotScope={version:explicitScope!==undefined?3:2,...(Number.isSafeInteger(input.currentShotNumber)&&input.currentShotNumber>0?{currentShotNumber:input.currentShotNumber}:{}),...(explicitScope!==undefined?{motionScopeCompilerVersion:MOTION_SCOPE_COMPILER_VERSION,videoExecutionScope:{sourceInstructionsSha256:projectedScope.scope.sourceInstructionsSha256,shotId:projectedScope.scope.shotId,clauses:projectedScope.scope.clauses,omitted:projectedScope.omitted}}:{}),omitted:appliedOmitted};
   return {...input,prompt:value.prompt.trim()+'\n\n'+sourcePrompt+(silentWan?'\nAudio capability: This frozen Wan recipe produces video without an audio track. Narration is added separately during post-production; do not promise native speech, music or sound effects.':''),storyInstructions:effectiveSource.storyInstructions??input.storyInstructions,executionStoryInstructions:effectiveSource.storyInstructions??input.storyInstructions,style:effectiveSource.style??input.style,instruction:input.productIntroduction?'':(externalVoiceover||resolution?effectiveSource.instruction:input.instruction)||'',promptCompilation:{source,sourceHash:hash(source),effectiveSource,effectiveSourceHash:hash(effectiveSource),shotScope:compiledShotScope,resolution:resolution?{version:1,...resolution}:null,translationSource,retainedSource,audioPolicy,...(externalVoiceover?{externalVoiceover}:{ }),retentionVersion:2,system:compilerSystem,response,creativePreset:input.creativePreset,qualityAccepted:false}};
 }
-module.exports={scriptSystem,shotDesignRules,chineseDesign,proposeProductShotDesign,productMotionTiming,compileProductMotion,productModelPolicy};
+function prepareMotionExecution(input){
+ // 商品介绍的创作预设由翻译模型读取；这里只登记直接拼入生成指令的预设。
+ const presetPrompt=input.productIntroduction?'':creativePresetPrompt(input.creativePreset,{referenceMode:input.referenceMode});
+ const skills=presetPrompt?(input.creativePreset.skills||[]).map(({id,version})=>({id,version})):[];
+ return {
+  ...input,prompt:input.prompt+presetPrompt,
+  videoPromptSource:{compilerVersion:input.promptCompilerVersion,skills,...(presetPrompt?{presetInput:'direct'}:{})}
+ };
+}
+module.exports={scriptSystem,shotDesignRules,chineseDesign,proposeProductShotDesign,productMotionTiming,compileProductMotion,prepareMotionExecution,productModelPolicy};

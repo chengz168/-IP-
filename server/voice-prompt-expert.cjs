@@ -41,6 +41,10 @@ function modelIdentity(input={}){
   if(protocol==='indextts-local')return {protocol,engine:'IndexTTS',name:'IndexTTS-2.5',revision:String(input.revision||'d9e41aac89fd00b3d71497fddb287b7f24613712'),version:'2.5',configured:true};
   if(protocol==='windows')return {protocol,engine:'Windows Speech',name:'本机系统语音',revision:'操作系统已安装语音',version:'系统版本待核验',configured:!!(request.systemVoice||input.systemVoice||provider.systemVoice)};
   if(protocol==='qwen-voice-design'||input.engine==='Qwen3-TTS VoiceDesign')return {protocol:protocol||'qwen-voice-design',engine:'Qwen3-TTS VoiceDesign',name:String(input.model||request.model||'Qwen3-TTS VoiceDesign'),revision:String(input.revision||''),version:String(input.version||''),configured:true};
+  if(protocol==='voicestudio-local'){
+    const name=text(request.model||provider.voiceStudioModel);
+    return {protocol,engine:'VoiceStudio',name,revision:'',version:'',configured:Boolean(name)};
+  }
   const name=String(request.model||input.model||provider.ttsModel||'').trim();
   return {protocol:protocol||'compatible',engine:'兼容语音服务',name,revision:String(input.revision||''),version:String(input.version||''),configured:!!name};
 }
@@ -48,6 +52,10 @@ function modelIdentity(input={}){
 function voiceIdentity(input={}){
   const voice=input.voice||{},profile=input.voiceProfile||{};
   const protocol=String(input.request?.protocol||input.protocol||'');
+  if(protocol==='voicestudio-local'){
+    const voiceId=text(input.request?.voice||input.provider?.voiceStudioVoice);
+    return {sourceKind:voiceId?'voicestudio-voice-id':'none',voiceId,preserved:true};
+  }
   const sourceKind=input.voiceDesign||protocol==='qwen-voice-design'?'voice-description':voice.systemVoice||input.systemVoice?'windows-system-voice':profile.sampleId||voice.sampleId?'local-sample':profile.remoteId||voice.remoteId||input.remoteVoiceId?'remote-voice-id':'none';
   return {sourceKind,profileId:String(voice.profile||profile.id||''),sampleId:String(profile.sampleId||voice.sampleId||''),remoteId:String(profile.remoteId||voice.remoteId||input.remoteVoiceId||''),systemVoice:String(voice.systemVoice||input.systemVoice||''),preserved:true};
 }
@@ -71,7 +79,7 @@ function buildVoicePromptExpert(input={}){
     `中文自然停顿：${pausePlan||'按中文语义停顿，不做等间隔停顿。'}`,
     `语义重音：${emphasis.length?`轻读重音词“${emphasis.join('、')}”，不改变原文字句。`:'未指定重音，按语义自然突出，不额外添加事实。'}`,
     `情绪匹配：${emotion}；情绪强度以当前引擎支持范围为准，不把文字标签当成模型能力。`,
-    `音色匹配：来源为${voice.sourceKind==='local-sample'?'本地授权音频样本':voice.sourceKind==='remote-voice-id'?'已配置服务音色ID':voice.sourceKind==='windows-system-voice'?'本机系统音色':'未配置音色'}，保留现有音色ID和样本，不覆盖用户资源。`,
+    `音色匹配：来源为${voice.sourceKind==='local-sample'?'本地授权音频样本':voice.sourceKind==='voicestudio-voice-id'?'VoiceStudio 音色 ID':voice.sourceKind==='remote-voice-id'?'已配置服务音色ID':voice.sourceKind==='windows-system-voice'?'本机系统音色':'未配置音色'}，保留现有音色ID和样本，不覆盖用户资源。`,
     `模型与引擎：${model.engine}${model.name?`（${model.name}）`:''}，协议${model.protocol||'待确认'}，版本${model.version||'待核验'}。`,
     '负面约束：不要逐字等时长、机械停顿、平直念稿、错误断句、无依据的情绪夸张、替换用户音色。'
   ].join('\n');
@@ -85,7 +93,7 @@ function buildVoicePromptExpert(input={}){
     {id:'voice-match',label:'音色来源匹配',passed:voice.sourceKind!=='none',detail:voice.sourceKind!=='none'?'':'未配置音色来源'},
     {id:'model-identity',label:'模型/引擎/版本/协议',passed:model.configured&&!!model.engine&&!!model.name,detail:model.configured&&!!model.engine&&!!model.name?'':'模型身份尚未完整登记'}
   ];
-  const applicationMode=model.engine==='IndexTTS'||model.engine==='Windows Speech'?'structured-engine-parameters':'model-instruction-supported';
+  const applicationMode=model.engine==='VoiceStudio'?'review-plan-only':model.engine==='IndexTTS'||model.engine==='Windows Speech'?'structured-engine-parameters':'model-instruction-supported';
   return {version:VERSION,status,stage:'voice',language:'中文',text:sourceText,textSha256:sha256(sourceText),segments,emphasisTerms:emphasis,emotion,voice,model,applicationMode,sourceSnapshot,prompt:{system:'你是中文声音提示词专家。',user:compiled,negative:'逐字等时长、机械停顿、平直念稿、错误断句、无依据的情绪夸张、替换用户音色。',compiled},qualityGate:{status,passed:status==='verified',qualityAccepted:status==='verified',checks,issues:checks.filter(row=>!row.passed).map(row=>row.detail||row.label),needs:status==='verified'?[]:['真实音频输出哈希','可解码音频检查','人工试听复核'].filter((_,index)=>!([!!(input.outputHash||input.outputSha256),Array.isArray(input.mediaChecks)&&input.mediaChecks.length>0,input.manualReview===true][index]))},createdAt:new Date().toISOString()};
 }
 

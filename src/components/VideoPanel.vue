@@ -14,8 +14,9 @@ import '../avatar-optimize.css';
 import '../video-production-plan.css';
 import {call} from '../api';
 import {shotInputSignature,shotTotal} from '../../server/video-shots.mjs';
+import {videoRouteConfirmationReason} from '../../server/video-route-confirmation.mjs';
 const emit=defineEmits(['choose','generate']);
-const {state,draft:d,busy,navigate,save,act,workflowLocked,notify}=inject('studio');
+const {state,draft:d,busy,navigate,save,act,workflowLocked,notify,startWorkflow}=inject('studio');
 const shotEditor=ref(false),shotSignature=ref('');
 const optimizeOpen=ref(false);
 const storyEditor=ref(null);
@@ -36,13 +37,14 @@ const audioAsset=computed(()=>state.value.assets.find(a=>a.id===audioId.value));
 const audioSource=computed(()=>audioId.value?d.value.video.audioId?'手动音频':'上一步音频':'未选择');
 const total=computed(()=>shotTotal(d.value.video.shots));
 // 生成前明确提示缺失输入，与原版无驱动音频时的禁用状态一致。
-const generationReason=computed(()=>!audioId.value?'请先选择驱动音频':d.value.video.mode==='multi'?!d.value.video.shots.length?'请先配置镜头':d.value.video.shots.some(shot=>!shot.avatarId)?'请为每个镜头选择形象':'':!d.value.video.avatarId?'请先选择形象':'');
+const confirmationReason=computed(()=>videoRouteConfirmationReason(d.value));
+const generationReason=computed(()=>confirmationReason.value||(!audioId.value?'请先选择驱动音频':d.value.video.mode==='multi'?!d.value.video.shots.length?'请先配置镜头':d.value.video.shots.some(shot=>!shot.avatarId)?'请为每个镜头选择形象':'':!d.value.video.avatarId?'请先选择形象':''));
 const selectedAvatar=computed(()=>state.value.avatars.find(avatar=>avatar.id===d.value.video.avatarId)||null);
 const routeNames={single:'单形象口播',multi:'多镜头口播',story:'分镜创作',product:'商品宣传'};
 const presentationNames={'talking-head':'人物出镜口播','narrated-scenes':'分镜画面＋旁白','visual-story':'画面叙事','drama':'角色剧情','product-demo':'产品动态演示','screen-demo':'屏幕操作演示','motion-graphics':'动态图解'};
 // 只展示后端核对过来源与输入版本的摘要，不直接使用草稿中的原始计划。
 const productionPlan=computed(()=>d.value.video.routing?.productionPlan||null);
-const routeLabel=computed(()=>d.value.video.routing?.policy==='manual'?'手动选择：'+routeNames[d.value.video.mode]:'自动选择：'+routeNames[d.value.video.mode]);
+const routeLabel=computed(()=>d.value.video.routing?.policy==='manual'?'手动选择：'+routeNames[d.value.video.mode]:(confirmationReason.value?'待确认建议：':'自动选择：')+routeNames[d.value.video.mode]);
 const routeConfidence=computed(()=>({high:'依据较明确',medium:'建议核对',low:'类型待核对'})[productionPlan.value?.confidence||d.value.video.routing?.confidence]||'等待识别');
 const presentationLabel=computed(()=>presentationNames[productionPlan.value?.presentation]||routeNames[d.value.video.mode]||'待识别');
 const planReason=computed(()=>productionPlan.value?.reason||d.value.video.routing?.reason||'确认最终文案后，根据文案、商品资料与已选对标拆解判断制作方式。');
@@ -74,16 +76,28 @@ async function identifyProduction(){
 }
 function mode(value){if(locked.value)return;d.value.video.mode=value;if(value==='multi'&&!d.value.video.shots.length)d.value.video.shots=[{avatarId:d.value.video.avatarId||state.value.avatars[0]?.id||'',duration:10}];}
 async function automaticRouting(){if(locked.value)return;const id=d.value.id,previous=structuredClone(JSON.parse(JSON.stringify(d.value.video.routing||{})));d.value.video.routing={...previous,policy:'auto'};try{await save();}catch(error){if(d.value.id===id)d.value.video.routing=previous;notify(error.message,'error');}}
-function manualRouting(){if(locked.value)return;d.value.video.routing={...(d.value.video.routing||{}),policy:'manual',mode:d.value.video.mode};}
+async function manualRouting(value=d.value.video.mode){
+ if(locked.value)return;
+ const id=d.value.id,previous=structuredClone(JSON.parse(JSON.stringify(d.value.video)));
+ mode(value);
+ planning.value=true;
+ try{
+  d.value.video.routing={...(d.value.video.routing||{}),policy:'manual',mode:d.value.video.mode};
+  await save();
+ }catch(error){
+  if(d.value.id===id)d.value.video=previous;
+  notify(error.message,'error');
+ }finally{planning.value=false;}
+}
 async function editShots(){if(locked.value)return;try{await save();shotSignature.value=shotInputSignature(d.value);shotEditor.value=true;}catch(e){notify(e.message,'error');}}
 </script>
 <template>
   <div class="video-mode-toolbar">
     <div class="segmented" role="tablist" aria-label="视频创作方式">
-      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='single'" :class="{active:d.video.mode==='single'}" @click="mode('single');manualRouting()">单形象</button>
-      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='multi'" :class="{active:d.video.mode==='multi'}" @click="mode('multi');manualRouting()">多镜头口播</button>
-      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='story'" :class="{active:d.video.mode==='story'}" @click="mode('story');manualRouting()">分镜创作</button>
-      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='product'" :class="{active:d.video.mode==='product'}" @click="mode('product');manualRouting()">商品宣传</button>
+      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='single'" :class="{active:d.video.mode==='single'}" @click="manualRouting('single')">单形象</button>
+      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='multi'" :class="{active:d.video.mode==='multi'}" @click="manualRouting('multi')">多镜头口播</button>
+      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='story'" :class="{active:d.video.mode==='story'}" @click="manualRouting('story')">分镜创作</button>
+      <button :disabled="locked" role="tab" :aria-selected="d.video.mode==='product'" :class="{active:d.video.mode==='product'}" @click="manualRouting('product')">商品宣传</button>
     </div>
     <p v-if="d.video.mode==='story'">文案 → 分集分镜 → 资产图片 → 镜头视频 → 后续剪辑</p>
     <p v-else-if="d.video.mode==='product'">商品详情与素材 → 确认脚本 → 配音 → 动态产品镜头 → 后续剪辑</p>
@@ -92,6 +106,7 @@ async function editShots(){if(locked.value)return;try{await save();shotSignature
         <div class="video-production-heading"><strong>{{routeLabel}}</strong><span class="video-production-confidence">{{productionPlan?.status==='fallback'?'规则建议 · ':''}}{{routeConfidence}}</span></div>
         <dl class="video-production-facts"><div><dt>内容类型</dt><dd>{{productionPlan?.contentType?.name||'待识别'}}</dd></div><div><dt>{{d.video.routing?.policy==='manual'&&productionPlan?'建议呈现':'呈现方式'}}</dt><dd>{{presentationLabel}}</dd></div></dl>
         <p class="video-production-reason">{{planReason}}</p>
+        <p v-if="confirmationReason" class="video-production-message" role="status">{{confirmationReason}}</p>
         <p v-if="d.video.routing?.policy==='manual'&&d.video.routing?.suggestion" class="video-production-help">自动建议：{{routeNames[d.video.routing.recommendedMode]}} · 当前保留手动选择。</p>
         <p v-if="productionPlan" class="video-production-help">参考依据：{{referenceBasis}}</p>
         <details v-if="productionPlan||planCues.length" class="video-production-details">
@@ -117,12 +132,15 @@ async function editShots(){if(locked.value)return;try{await save();shotSignature
       <div class="video-production-actions">
         <button :disabled="locked||!!planDisabledReason" :title="planDisabledReason||(d.video.routing?.policy==='manual'?'保存制作要求，保持手动选择的制作方式':'保存制作要求，并根据当前文案与资料更新制作建议')" @click="identifyProduction">{{planning?(d.video.routing?.policy==='manual'?'保存中…':'识别中…'):(d.video.routing?.policy==='manual'?'保存制作要求':'保存并识别')}}</button>
         <button v-if="d.video.routing?.policy==='manual'" :disabled="locked" @click="automaticRouting">恢复自动识别</button>
-        <button v-else :disabled="locked" @click="manualRouting">手动调整</button>
+        <button v-else :disabled="locked" @click="manualRouting()">{{confirmationReason?'确认当前方式':'手动调整'}}</button>
+        <button v-if="d.video.routing?.policy==='manual'&&d.video.routing?.confidence==='low'&&['auto','background'].includes(d.mode)" :disabled="locked" @click="startWorkflow(d.mode,d.id)">继续自动流程</button>
       </div>
     </section>
   </div>
-  <StoryStudio ref="storyEditor" v-if="d.video.mode==='story'" :key="d.id"/>
-  <ProductStudio ref="storyEditor" v-else-if="d.video.mode==='product'" :key="d.id" phase="video"/>
+  <template v-if="['story','product'].includes(d.video.mode)">
+    <StoryStudio ref="storyEditor" v-if="!confirmationReason&&d.video.mode==='story'" :key="d.id"/>
+    <ProductStudio ref="storyEditor" v-else-if="!confirmationReason" :key="d.id" phase="video"/>
+  </template>
   <template v-else>
   <div class="two-columns video-columns">
     <article class="card video-config">

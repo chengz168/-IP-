@@ -18,7 +18,7 @@ async function shotFixture(t){
  return {...f,target:{episodeId:d.story.episodes[0].id,shotId:d.story.episodes[0].shots[0].id}};
 }
 test('阶段方法按题材精确匹配，人工清单不冒充自动执行',()=>{
- const methods=productionSkillCatalog();assert.equal(methods.length,14);assert.equal(new Set(methods.map(s=>s.id)).size,14);
+ const methods=productionSkillCatalog();assert.equal(methods.length,18);assert.equal(new Set(methods.map(s=>s.id)).size,18);
  const expected={topic:['audience-hook'],script:['audience-hook','script-continuity','product-evidence-mapping'],rewrite:['rewrite-clarity','product-evidence-mapping'],episodes:['episode-planning'],shots:['shot-staging','product-evidence-mapping','visual-story-focus'],assets:['asset-binding'],image:['reference-continuity','visual-story-focus'],video:['video-motion']};
  for(const [stage,ids] of Object.entries(expected)){
   const route=resolveCreativePreset({creativePreset:{mode:'manual',presetId:'product'}},stage);assert.deepEqual(route.skills.map(s=>s.id),ids);
@@ -29,6 +29,18 @@ test('阶段方法按题材精确匹配，人工清单不冒充自动执行',()=
  assert.throws(()=>resolveCreativePreset({},'voice'),/阶段无效/);
  assert.deepEqual(resolveCreativePreset({},'analysis').skills,[]);
  const copy=productionSkillCatalog();copy[0].rules[0]='错误规则';copy[0].origin.files.length=0;assert.notEqual(productionSkillCatalog()[0].rules[0],'错误规则');assert.equal(productionSkillCatalog()[0].origin.files.length,3);
+});
+test('短视频制作阶段可按固定种子随机选择兼容技能并保持可复现',()=>{
+ const {resolveProductionSkills}=require('../server/production-skills.mjs');
+ const first=resolveProductionSkills('video','story',{skillSelection:'random',skillSeed:'video-test-1'});
+ const second=resolveProductionSkills('video','story',{skillSelection:'random',skillSeed:'video-test-1'});
+ const changed=resolveProductionSkills('video','story',{skillSelection:'random',skillSeed:'video-test-2'});
+ assert.deepEqual(first.map(skill=>skill.id),second.map(skill=>skill.id));
+ assert.ok(first.length>0);
+ assert.ok(first.every(skill=>skill.stages.includes('video')));
+ assert.ok(first.every(skill=>skill.execution==='prompt'));
+ assert.ok(first.every(skill=>skill.origin?.revision&&/^[a-f0-9]{40}$/.test(skill.origin.revision)));
+ assert.notDeepEqual(first.map(skill=>skill.id),changed.map(skill=>skill.id));
 });
 test('拆集和资产提取实际文本请求调用对应方法，没有跨阶段结构',async t=>{
  const {s,d}=await shotFixture(t);const calls=[];s.providers.text=async(system,user)=>{calls.push({system,user});return {text:JSON.stringify({assets:[{key:'new_person',kind:'character',name:'小明',description:'花园中的小明',prompt:'A person in a garden'}],bindings:[{shotId:d.story.episodes[0].shots[0].id,assetKeys:['new_person']}]})};};

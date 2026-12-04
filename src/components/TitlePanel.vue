@@ -31,7 +31,20 @@ function choose(template){d.value.edit.titleDesign=selectTitleTemplate(d.value.e
 function switchMode(mode){d.value.edit.titleDesign=switchTitleMode(d.value.edit,mode);}
 function duration(event){const raw=event.target.valueAsNumber,value=Number.isFinite(raw)?Math.max(1,Math.min(60,Math.round(raw))):3;event.target.value=String(value);update({duration:value});}
 function font(value){const f=fonts.value.find(f=>f.id===value);if(f)update({custom:{...style.value,fontId:f.id,fontFamily:f.family}});}
-async function generate(){await save();const signature=titleGenerationSignature(d.value),result=await act('生成主副标题',()=>call('generateEditTitle',{id:d.value.id}));if(!result)return;if(signature!==result.signature||titleGenerationSignature(d.value)!==signature){notify('任务或文案已变化，生成结果保留在执行记录中，未覆盖标题');return;}update({});d.value.edit.title=result.title;d.value.edit.subtitle=result.subtitle;notify('已收到本地模型返回的主副标题','success');}
+async function generate(){
+ await save();
+ const signature=titleGenerationSignature(d.value);
+ const result=await act('生成主副标题',()=>call('generateEditTitle',{id:d.value.id}));
+ if(!result)return;
+ if(result.stale||signature!==result.signature||titleGenerationSignature(d.value)!==signature){
+  notify('标题输入或模型设置已变化，本次结果可以在执行记录中查看');
+  return;
+ }
+ update({});
+ d.value.edit.title=result.title;
+ d.value.edit.subtitle=result.subtitle;
+ notify('已生成主副标题','success');
+}
 </script>
 <template>
  <div class="title-panel">

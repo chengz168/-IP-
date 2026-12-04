@@ -13,18 +13,33 @@ async function fixture({existing=false,stale=false,component='ProductStudio',pro
  if(legacy)Object.assign(draft.value,{video:{mode:'product',assetId:'legacy-base'},edit:{sourceId:'legacy-base',resultId:'legacy-final'},productSelection:{runId:'legacy-run',baseId:'legacy-base',resultId:'legacy-final'}});
  const initialDraftJson=JSON.stringify(draft.value);
  const state=vue.ref({drafts:[draft.value],assets:[{id:'image',type:'image',name:'商品原图'},{id:'audio',type:'audio',name:'已生成旁白'}],runs:existing?[{id:'script',draftId:'task',type:'product-script',status:'succeeded',snapshot:{product:JSON.parse(JSON.stringify(product))},output:{images:[{id:'image',name:'商品图',role:'product'}]}}]:[],settings:{provider:{}}});
- const calls=[],notices=[];
- const studio={state,draft,busy:vue.ref(''),workflowLocked:vue.ref(false),act:async(_,work)=>work(),save:async()=>{},refresh:async()=>{},notify:(...args)=>notices.push(args),importAssets:async()=>[],navigate:()=>{},registerDraftFlusher:()=>()=>{}};
+ const calls=[],notices=[],workflowCalls=[],currentWorkflow=vue.ref(null);
+ const studio={state,draft,busy:vue.ref(''),currentWorkflow,startWorkflow:async(...args)=>workflowCalls.push(args),workflowLocked:vue.ref(false),act:async(_,work)=>work(),save:async()=>{},refresh:async()=>{},notify:(...args)=>notices.push(args),importAssets:async()=>[],navigate:()=>{},registerDraftFlusher:()=>()=>{}};
  const filename=path.resolve(__dirname,'../src/components/'+component+'.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename});
  const compiled=sfc.compileScript(descriptor,{id:'product-intro-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
- const helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')};
+ const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  const scope=vue.effectScope(),call=async(action,payload)=>{calls.push({action,payload});return callResult||{stale,story:JSON.parse(JSON.stringify(draft.value.story))};};
  const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','MediaPreview','StoryStudio','AssetPicker','Modal','StoryModelSettings','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)];
  const values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
- const componentObject=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech',...names,compiled)({},{},{},...values),vm=scope.run(()=>componentObject.setup({phase:'video',productMode},{expose(){}}));
+ const componentObject=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech','StorySplitHistory',...names,compiled)({},{},{},{},...values),vm=scope.run(()=>componentObject.setup({phase:'video',productMode},{expose(){}}));
  await vue.nextTick();
- return {vm,draft,state,calls,notices,descriptor,filename,initialDraftJson,dispose:()=>scope.stop()};
+ return {vm,draft,state,calls,currentWorkflow,workflowCalls,notices,descriptor,filename,initialDraftJson,dispose:()=>scope.stop()};
 }
+
+test('旧商品脚本在新对标等待换图时不能使用，确认资料续跑同一任务',async()=>{
+ const f=await fixture({existing:true});
+ try{
+  const url='https://example.invalid/reference';
+  f.draft.value.sourceUrl=url;
+  f.currentWorkflow.value={id:'reference-workflow',mode:'background',status:'awaiting_product_input',reference:{sourceUrl:url}};
+  assert.equal(f.vm.scriptStale.value,true);
+  await f.vm.useScript();
+  assert.deepEqual(f.calls,[]);
+  await f.vm.createScript();
+  assert.deepEqual(f.workflowCalls,[['background','task',{resumeId:'reference-workflow'}]]);
+  assert.equal(f.draft.value.product.scriptRunId,'script');
+ }finally{f.dispose();}
+});
 
 test('第一步商品摘要使用独立中文译稿，第四步编辑需显式采用，不污染原设计',async()=>{
  const f=await fixture({existing:true});try{

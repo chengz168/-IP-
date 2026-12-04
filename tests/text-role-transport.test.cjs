@@ -9,6 +9,58 @@ const roleSettings=()=>({
  reasoning:{baseUrl:'https://reasoning.transport.invalid/v1',model:'claude-transport'}
 });
 const requestOptions=role=>({role,textRolesSnapshot:roleSettings()});
+
+test('角色模型的 HTTP 失败保留可对账的请求编号，隐藏响应正文和密钥回显',async t=>{
+ const f=fixture();
+ const key='transport-fixture-textReview';
+ delete f.provider.request;
+ t.mock.method(globalThis,'fetch',async()=>new Response(
+  JSON.stringify({error:{message:'不应显示的服务错误 '+key}}),
+  {status:404,headers:{'x-request-id':'gateway-404-1'}}
+ ));
+
+ const probe=await f.provider.testTextRole('review','plain');
+ assert.equal(probe.connected,false);
+ assert.equal(probe.httpStatus,404);
+ assert.equal(probe.requestId,'gateway-404-1');
+ await assert.rejects(f.provider.text('系统','资料',f.ctx,{role:'review'}),error=>{
+  assert.equal(error.message,'模型服务返回HTTP 404');
+  assert.deepEqual(error.evidence,{httpStatus:404,requestId:'gateway-404-1'});
+  return true;
+ });
+ assert.equal(f.checkpoints.at(-1).modelCalls[0].requestId,'gateway-404-1');
+
+ globalThis.fetch.mock.mockImplementation(async()=>new Response(null,{
+  status:404,headers:{'x-request-id':'echo-'+key}
+ }));
+ const echoed=await f.provider.testTextRole('review','plain');
+ assert.equal(echoed.requestId,undefined);
+ assert.equal(echoed.httpStatus,404);
+});
+
+test('固定连接诊断只返回已识别的网关错误类别',async t=>{
+ const {provider}=fixture();
+ const key='transport-fixture-textReview';
+ delete provider.request;
+ const failure=t.mock.method(globalThis,'fetch',async()=>new Response(JSON.stringify({
+  error:{code:'model_not_found',message:'不应返回的正文 '+key}
+ }),{status:404,headers:{'content-type':'application/json','x-request-id':'gateway-404-2'}}));
+ const missing=await provider.testTextRole('review','structured');
+ assert.equal(missing.providerErrorCategory,'model-not-found');
+ assert.equal(missing.requestId,'gateway-404-2');
+ assert.doesNotMatch(JSON.stringify(missing),/不应返回|transport-fixture/);
+ for(const [body,contentType] of [
+  [JSON.stringify({error:{code:key,message:'model_not_found'}}),'application/json'],
+  [JSON.stringify({error:{code:'model_not_found',message:'x'.repeat(20_000)}}),'application/json'],
+  ['<html>model_not_found</html>','text/html']
+ ]){
+  failure.mock.mockImplementation(async()=>new Response(body,{status:404,headers:{'content-type':contentType}}));
+  const result=await provider.testTextRole('review','plain');
+  assert.equal(result.httpStatus,404);
+  assert.equal(result.providerErrorCategory,undefined);
+ }
+});
+
 function fixture({roles=roleSettings(),legacyLimit='128',protocol='compatible',result}={}){
  const config={baseUrl:'https://legacy.transport.invalid/v1',model:'legacy-transport',textProtocol:protocol,textMaxTokens:legacyLimit,textRoles:roles};
  const provider=new Providers({data:{settings:{provider:config}}},null,{}),calls=[],checkpoints=[],settlements=[];
@@ -38,6 +90,15 @@ test('角色输出上限拒绝越界、小数、非数值类型及带换行输�
  }
  const roles=roleSettings();roles.enabled=false;roles.review.maxTokens='32769';
  assert.throws(()=>normalizeTextRoles(roles),/文案审核输出上限/);
+});
+
+test('角色地址和模型必须同时配置，避免非设置入口静默回退部分配置',()=>{
+ for(const role of ['copy','review','reasoning']){
+  const onlyUrl=roleSettings();onlyUrl[role]={baseUrl:'https://partial.invalid/v1',model:'',maxTokens:''};
+  assert.throws(()=>normalizeTextRoles(onlyUrl),/服务地址和模型名称需同时配置/);
+  const onlyModel=roleSettings();onlyModel[role]={baseUrl:'',model:'partial-model',maxTokens:''};
+  assert.throws(()=>normalizeTextRoles(onlyModel),/服务地址和模型名称需同时配置/);
+ }
 });
 
 for(const role of ['copy','review','reasoning']){
@@ -79,6 +140,25 @@ test('未启用角色的兼容与Ollama请求仍遵守旧全局上限',async()=>
   assert.equal(protocol==='ollama'?f.calls[0].body.options.num_predict:f.calls[0].body.max_tokens,512);
   assert.equal(f.calls[0].body.model,'legacy-transport');
  }
+});
+
+test('已启用角色链时，未配置的推理角色回退默认本地Ollama并保留实际角色证据',async()=>{
+ const roles=roleSettings();
+ roles.reasoning={baseUrl:'',model:'',maxTokens:''};
+ const f=fixture({roles,protocol:'ollama',legacyLimit:'512'});
+ Object.assign(f.config,{baseUrl:'http://127.0.0.1:11434/v1',model:'local-reasoning-model'});
+ f.provider.request=async(url,options)=>{
+  f.calls.push({url,body:JSON.parse(options.body)});
+  return {json:async()=>({model:'local-reasoning-served',message:{content:'本地推理正文'},done_reason:'stop'})};
+ };
+ const result=await f.provider.text('系统','资料',f.ctx,{role:'reasoning',textRolesSnapshot:roles});
+ assert.equal(f.calls.length,1);
+ assert.match(f.calls[0].url,/127\.0\.0\.1:11434\/api\/chat$/);
+ assert.equal(result.request.model,'local-reasoning-model');
+ assert.equal(result.request.role,'reasoning');
+ assert.equal(result.request.fallback,true);
+ assert.equal(result.modelExecution.fallbackReason,'text-role-unconfigured');
+ assert.equal(f.checkpoints.at(-1).modelCalls[0].returnedModel,'local-reasoning-served');
 });
 
 for(const finishReason of ['content_filter','tool_calls','function_call','max_tokens','error',null,'',false,10]){

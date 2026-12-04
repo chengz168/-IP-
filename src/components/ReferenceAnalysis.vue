@@ -6,7 +6,8 @@ import {call,mediaUrl} from '../api';
 import ReferenceTechniques from './ReferenceTechniques.vue';
 import Modal from './Modal.vue';
 
-const {state,draft:d,busy,workflowLocked,act,refresh,save,notify}=inject('studio');
+const {state,draft:d,busy,workflowLocked,act,refresh,save,notify,startWorkflow}=inject('studio');
+const automaticKind=ref('general'),automaticStarting=ref(false);
 const includeVisual=ref(false),localAsset=ref(null),pickerOpen=ref(false),analysisWorking=ref(false),scriptWorking=ref(false),selecting=ref(false),stopping=ref(false),stopRequested=ref(false),factsWorking=ref(false),error=ref(''),runId=ref(''),report=ref(null),reportRunId=ref(''),reportInput=ref(null),brief=ref(''),created=ref(null),createdRunId=ref(''),scriptMode=ref('transcript'),sourceScript=ref(''),createdScript=ref(''),visualFacts=ref([]);
 let pollTimer,alive=true,contextVersion=0;const submittedTaskId=ref('');
 const factsPlayer=ref(null),factsReviewSection=ref(null),detaching=ref(false);
@@ -22,7 +23,7 @@ const progressLabel=computed(()=>{
  if(run.status==='unknown')return '任务结果待确认';
  return run.logs?.at(-1)?.message||'正在处理';
 });
-const locked=computed(()=>!!busy.value||workflowLocked.value||analysisWorking.value||scriptWorking.value||selecting.value||stopping.value||factsWorking.value||detaching.value||!!activeRun.value);
+const locked=computed(()=>!!busy.value||workflowLocked.value||analysisWorking.value||scriptWorking.value||selecting.value||stopping.value||factsWorking.value||detaching.value||automaticStarting.value||!!activeRun.value);
 const hasInput=computed(()=>!!currentSourceUrl.value||!!localAsset.value?.id);
 const historicalReports=computed(()=>state.value.runs.filter(run=>run.draftId===d.value.id&&run.type==='reference-analysis'&&run.status==='succeeded'&&run.output?.transcript).map(run=>{const snapshot=run.snapshot||{},input={taskId:run.draftId,sourceUrl:String(snapshot.sourceUrl??run.output.source?.url??'').trim(),assetId:run.parameters?.assetId||''};for(const field of SIGNATURE_FIELDS)if(field!=='sourceUrl')input[field]=snapshot[field];return {runId:run.id,output:run.output,input};}));
 const historicalScripts=computed(()=>state.value.runs.filter(run=>run.draftId===d.value.id&&run.type==='reference-script'&&run.status==='succeeded'&&run.output?.sourceRunId===reportRunId.value&&run.output?.text));
@@ -51,7 +52,8 @@ const sourceAssetName=computed(()=>{const id=currentReport.value?.source?.assetI
 const sourceOriginLabel=computed(()=>currentReport.value?.source?.url?'从链接提取':'本地导入');
 const sourceDurationLabel=computed(()=>{const raw=currentReport.value?.source?.duration,duration=Number(raw);return raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(duration)&&duration>=0?'时长 '+duration.toFixed(2)+' 秒':'时长未提供';});
 const sourceProvenanceLabel=computed(()=>sourceStale.value?'历史报告来源（仅供查看）':'参考原视频');
-const canUseScript=computed(()=>!!currentReport.value&&!factsDirty.value&&!sourceStale.value&&!!currentReportRunId.value&&selectedScript.value.trim().length>=20&&selectedScript.value.trim().length<=20000&&!(scriptMode.value==='created'&&(!createdRunId.value||created.value?.stale||needsCreationFacts.value))&&!locked.value);
+const canUseForProduct=computed(()=>!!currentReport.value&&!sourceStale.value&&!factsDirty.value&&!!currentReportRunId.value&&!locked.value);
+const canUseScript=computed(()=>canUseForProduct.value&&selectedScript.value.trim().length>=20&&selectedScript.value.trim().length<=20000&&!(scriptMode.value==='created'&&(!createdRunId.value||created.value?.stale||needsCreationFacts.value)));
 
 function inputSnapshot(){const snapshot={taskId:d.value.id,sourceUrl:currentSourceUrl.value,assetId:localAsset.value?.id||''};for(const field of SIGNATURE_FIELDS)if(field!=='sourceUrl')snapshot[field]=d.value[field];return snapshot;}
 function sameInput(snapshot){const current=inputSnapshot();return snapshot.taskId===current.taskId&&snapshot.sourceUrl===current.sourceUrl&&snapshot.assetId===current.assetId&&SIGNATURE_FIELDS.filter(field=>field!=='sourceUrl').every(field=>snapshot[field]===current[field]);}
@@ -71,6 +73,12 @@ function syncReport(next,sourceRunId='',input=inputSnapshot()){
 function startPolling(){clearInterval(pollTimer);const version=contextVersion,id=d.value.id;pollTimer=setInterval(async()=>{try{await refresh();if(!sameContext(version,id))return;const run=activeRun.value;if(run)runId.value=run.id;}catch{/* 主工作台负责显示刷新失败 */}},800);}
 function stopPolling(){clearInterval(pollTimer);pollTimer=undefined;}
 function chooseLocal(asset){if(locked.value)return;if(!['audio','video'].includes(asset?.type)){error.value='请选择音频或视频，图片不能用于脚本拆解';return;}localAsset.value=asset;pickerOpen.value=false;error.value='';}
+async function startFromLink(){
+ if(locked.value||!currentSourceUrl.value||localAsset.value||automaticKind.value==='general'&&!brief.value.trim())return;
+ automaticStarting.value=true;
+ try{await startWorkflow(d.value.mode==='background'?'background':'auto',d.value.id,{reference:{kind:automaticKind.value,brief:automaticKind.value==='general'?brief.value.trim():''}});}
+ finally{automaticStarting.value=false;}
+}
 async function analyze(){
  if(locked.value||!hasInput.value)return;error.value='';analysisWorking.value=true;stopRequested.value=false;runId.value='';const input=inputSnapshot(),version=contextVersion;submittedTaskId.value=input.taskId;startPolling();
  try{await save();if(!sameContext(version,input.taskId))return;if(!sameInput(input))throw Error('来源或任务已变化，请重新解析');const result=await act('解析对标视频',async()=>{try{return await call('analyzeReferenceVideo',{id:input.taskId,assetId:input.assetId||undefined,includeVisual:!!includeVisual.value});}catch(e){if(sameContext(version,input.taskId))error.value=e.message;throw e;}});if(!sameContext(version,input.taskId))return;if(!result){if(!error.value)error.value='解析未完成，请检查执行记录';return;}await refresh();if(!sameContext(version,input.taskId))return;if(!sameInput(input)||stopRequested.value){error.value='来源已变化或已请求停止，本次报告保留在执行记录，未覆盖当前报告';return;}if((!result.transcript?.text&&!result.outline?.text)||!result.analysis)throw Error('服务未返回完整脚本拆解报告');syncReport(result,'',input);}
@@ -96,8 +104,27 @@ async function confirmVisualFacts(){
  try{await save();if(!sameContext(version,input.taskId))return;if(!sameInput(input)||reportId!==currentReportRunId.value)throw Error('任务或来源已变化，未保存核对');const review=await call('confirmReferenceVisualFacts',{id:input.taskId,runId:reportId,facts});if(!sameContext(version,input.taskId))return;await refresh();if(!sameContext(version,input.taskId)||!sameInput(input)||reportId!==currentReportRunId.value)return;report.value={...report.value,visualFactsReview:review};visualFacts.value=JSON.parse(JSON.stringify(review.facts));notify('实体核对已保存；回到视频生成重新提取资产后应用新版本','success');}
  catch(e){if(sameContext(version,input.taskId))error.value=e.message;}finally{if(sameContext(version,input.taskId))factsWorking.value=false;}
 }
-async function useScript(){
- if(!canUseScript.value)return;const kind=scriptMode.value==='created'?'created':hasOutline.value?'outline':'transcript';const sourceRun=kind==='created'?createdRunId.value:currentReportRunId.value;if(!sourceRun){error.value='缺少可核对的报告任务ID，不能覆盖当前文案';return;}const text=selectedScript.value.trim(),input=inputSnapshot(),version=contextVersion;error.value='';selecting.value=true;try{await save();if(!sameContext(version,input.taskId))return;if(!sameInput(input))throw Error('来源或任务已变化，未选用文案');const snapshot=draftInput();await call('useReferenceScript',{id:input.taskId,runId:sourceRun,kind,text});if(!sameContext(version,input.taskId))return;let inputPreserved=true;await refresh(true,{expectedId:input.taskId,guard:()=>inputPreserved=sameContext(version,input.taskId)&&draftInput()===snapshot});if(!sameContext(version,input.taskId))return;if(!inputPreserved){error.value='选用结果已保存；同页内容随后有修改，未用后台结果覆盖当前编辑。';return;}notify(kind==='created'?'已使用创作稿，进入第二步继续确认':kind==='outline'?'已使用画面脚本草案，进入第二步继续核对':'已使用原始脚本，进入第二步继续确认','success');}catch(e){if(sameContext(version,input.taskId))error.value=e.message;}finally{if(sameContext(version,input.taskId))selecting.value=false;}}
+async function useScript(forProduct=false){
+ if(forProduct?!canUseForProduct.value:!canUseScript.value)return;
+ const kind=forProduct?'product':scriptMode.value==='created'?'created':hasOutline.value?'outline':'transcript';
+ const sourceRun=kind==='created'?createdRunId.value:currentReportRunId.value;
+ const text=forProduct?undefined:selectedScript.value.trim(),input=inputSnapshot(),version=contextVersion;
+ error.value='';selecting.value=true;
+ try{
+  await save();
+  if(!sameContext(version,input.taskId))return;
+  if(!sameInput(input))throw Error('来源或任务已变化，请重新选用');
+  const snapshot=draftInput();
+  await call('useReferenceScript',{id:input.taskId,runId:sourceRun,kind,text});
+  if(!sameContext(version,input.taskId))return;
+  let inputPreserved=true;
+  await refresh(true,{expectedId:input.taskId,guard:()=>inputPreserved=sameContext(version,input.taskId)&&draftInput()===snapshot});
+  if(!sameContext(version,input.taskId))return;
+  if(!inputPreserved){error.value='选用结果已保存，同页的后续修改已保留。';return;}
+  notify(forProduct?'已关联对标，请上传你的商品图':kind==='created'?'已使用创作稿，进入第二步继续确认':kind==='outline'?'已使用画面脚本草案，进入第二步继续核对':'已使用原始脚本，进入第二步继续确认','success');
+ }catch(e){if(sameContext(version,input.taskId))error.value=e.message;}
+ finally{if(sameContext(version,input.taskId))selecting.value=false;}
+}
 function restoreReport(row){if(locked.value||!row?.output)return;syncReport(row.output,row.runId,row.input);}
 function restoreScript(run){if(locked.value||!run?.output)return;created.value=run.output;createdScript.value=run.output.text;createdRunId.value=run.id;brief.value=run.output.brief||'';scriptMode.value='created';}
 function timeLabel(start,end){const part=value=>value===null||value===undefined||!Number.isFinite(Number(value))?'时间未确定':Number(value).toFixed(2)+'s';return part(start)+' — '+part(end);}
@@ -119,6 +146,13 @@ onBeforeUnmount(()=>{alive=false;contextVersion++;stopPolling();});
    <div class="reference-url-row"><I name="Link"/><input v-model="d.sourceUrl" :disabled="locked" aria-label="对标视频分享链接" placeholder="粘贴分享链接或分享文本"/><button :disabled="locked" @click="d.sourceUrl=''">清空</button></div>
    <div class="reference-source-actions"><button :disabled="locked" @click="pickerOpen=true"><I name="Upload" :size="15"/>选择本地音视频</button><span v-if="localAsset">{{localAsset.name||localAsset.id}}</span><button v-if="localAsset" :disabled="locked" @click="localAsset=null">改用链接</button><label class="reference-visual-toggle"><input v-model="includeVisual" type="checkbox" :disabled="locked"/>同时观察画面</label><button class="primary" :disabled="locked||!hasInput" @click="analyze"><I name="Search" :size="15"/>{{analysisWorking?'解析中…':'解析视频'}}</button></div>
    <p class="hint">{{localAsset?'本次分析所选本地文件，分享链接暂不作为媒体来源。':'静默提取文字，不播放视频。'}}画面观察只分析实际采样帧，报告保留覆盖范围与限制。</p>
+   <details v-if="!localAsset" class="reference-auto">
+    <summary>从对标链接开始自动创作</summary>
+    <label>创作目标<select v-model="automaticKind" :disabled="locked"><option value="general">通用视频</option><option value="product">商品宣传</option></select></label>
+    <label v-if="automaticKind==='general'">创作要求<textarea v-model="brief" maxlength="10000" :disabled="locked" placeholder="填写自己的选题、对象和表达要求"/></label>
+    <p v-else class="hint">拆解后会提醒你上传自己的商品图，并确认商品资料。</p>
+    <button type="button" class="primary" :disabled="locked||!currentSourceUrl||automaticKind==='general'&&!brief.trim()" @click="startFromLink">启动自动创作</button>
+   </details>
   </div>
   <p v-if="error" class="reference-error" role="alert">{{error}}</p>
   <div v-if="analysisWorking||scriptWorking" class="reference-progress">
@@ -168,7 +202,12 @@ onBeforeUnmount(()=>{alive=false;contextVersion++;stopPolling();});
    <select v-if="historicalScripts.length" aria-label="历史创作稿" :disabled="locked" :value="createdRunId" @change="restoreScript(historicalScripts.find(run=>run.id===$event.target.value))"><option disabled value="">选择已有创作稿</option><option v-for="(run,index) in historicalScripts" :key="run.id" :value="run.id">创作稿 {{index+1}} · {{run.output.brief?.slice(0,40)}}</option></select>
    <label v-if="scriptMode==='created'" class="reference-edit-label">{{needsCreationFacts?'创作稿（仅供查看）':'创作稿（可编辑）'}}<textarea v-model="createdScript" maxlength="20000" aria-label="创作稿编辑" :disabled="locked||sourceStale||needsCreationFacts"/><small v-if="created?.stale">输入已变化，不能选用这份创作稿。</small></label><p v-else class="hint">{{hasOutline?'请核对画面分析草案，不要将音轨歌词当作原始旁白。':'请在报告中核对、编辑原始脚本。'}}选用后进入第二步，不会自动确认。</p>
   </section>
-  <footer class="reference-action-footer"><span>{{currentReport?sourceStale?'来源变化，请重新解析或只读查看旧报告':'选用后进入第二步，配音与视频沿用现有流程':'解析后预览报告，确认内容再选用'}}</span><button v-if="analysisWorking||scriptWorking" class="reference-stop" :disabled="stopping||stopRequested" @click="stop"><I name="Square" :size="14"/>{{stopRequested||stopping?'正在停止…':'停止处理'}}</button><button v-if="currentReport" class="primary" :disabled="!canUseScript" @click="useScript">{{selecting?'正在选用…':scriptMode==='created'?'使用创作稿进入第二步':hasOutline?'使用画面脚本进入第二步':'使用原始脚本进入第二步'}}</button></footer>
+  <footer class="reference-action-footer">
+   <span>{{currentReport?sourceStale?'来源变化，请重新解析或只读查看旧报告':'可选用脚本，也可以沿用结构制作商品宣传':'解析后预览报告，确认内容再选用'}}</span>
+   <button v-if="analysisWorking||scriptWorking" class="reference-stop" :disabled="stopping||stopRequested" @click="stop"><I name="Square" :size="14"/>{{stopRequested||stopping?'正在停止…':'停止处理'}}</button>
+   <button v-if="currentReport" :disabled="!canUseForProduct" @click="useScript(true)">用此对标制作商品视频</button>
+   <button v-if="currentReport" class="primary" :disabled="!canUseScript" @click="useScript()">{{selecting?'正在选用…':scriptMode==='created'?'使用创作稿进入第二步':hasOutline?'使用画面脚本进入第二步':'使用原始脚本进入第二步'}}</button>
+  </footer>
   <AssetPicker v-if="pickerOpen" kind="audio" title="选择对标音视频" @close="pickerOpen=false" @select="chooseLocal"/>
   <Modal v-if="techniquesOpen" title="对标制作技能" variant="reference-techniques" wide :mask-closable="false" :close-disabled="techniquesPending" @close="techniquesOpen=false"><ReferenceTechniques :run-id="currentReportRunId" :disabled="locked" @busy-change="techniquesPending=$event"/><template #footer><button :disabled="techniquesPending" @click="techniquesOpen=false">返回视频拆解</button></template></Modal>
  </section>

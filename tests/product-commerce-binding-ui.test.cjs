@@ -34,12 +34,12 @@ async function fixture(t,{collected=false,empty=false,withBinding=false}={}){
  const refresh=async()=>{if(draft.value.id==='task')draft.value.story=copy(serverStory);};
  const studio={draft,state,busy:vue.ref(''),workflowLocked:vue.ref(false),act:async(_,work)=>{try{const value=await work();await refresh();return value;}catch(error){notices.push([error.message,'error']);return undefined;}},refresh,notify:(...args)=>notices.push(args),navigate:()=>{},registerDraftFlusher:()=>()=>{}};
  const call=async(action,payload)=>{calls.push({action,payload:copy(payload)});if(handlers[action])return handlers[action](payload);if(action==='previewStoryProductBinding')return previewFor(payload);if(action==='confirmStoryProductBinding')return confirmFor(payload);if(action==='clearStoryProductBinding')return clearFor(payload);if(action==='saveStory'){serverStory={...copy(payload.story),revision:payload.revision+1};return{story:copy(serverStory)};}throw Error('隔离测试未预期的操作：'+action);};
- const helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')};
+ const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  // 每例只清理隔离进程内的样例草稿，避免真实恢复逻辑读到前例故意留下的脏稿。
  helpers.storyUiDrafts.delete('task');
  const overrides={...helpers,inject:()=>studio,onBeforeUnmount:fn=>hooks.push(fn),call,mediaUrl:id=>'/fixture-media/'+encodeURIComponent(id)};
  const names=Object.keys(script.imports),values=names.map(name=>overrides[name]??vue[name]??{}),scope=vue.effectScope();
- const component=new Function(...names,'setTimeout','clearTimeout',compiled)(...values,()=>1,()=>{}),vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));
+ const component=new Function('StorySplitHistory',...names,'setTimeout','clearTimeout',compiled)({},...values,()=>1,()=>{}),vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));
  t.after(()=>{scope.stop();helpers.storyUiDrafts.delete('task');});
  function select(){vm.commerceSourceKind.value=collected?'product-collect':'local-import';vm.commerceSourceNote.value='隔离样例来源，未核验';vm.commerceProductAssetId.value='prop-one';vm.commerceImageIds.value=[selectedImageId];vm.commerceFactRefs.value=['title','specifications.0'];vm.commerceReviewNote.value='只核对本次资料，不是检测结论';}
  return{vm,draft,state,studio,calls,notices,handlers,select,previewFor,confirmFor,clearFor,hooks,getServerStory:()=>serverStory};

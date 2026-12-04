@@ -14,7 +14,7 @@ const querying=id=>queryingRun.value===id||state.value.avatarQueryRunIds?.includ
 const anyQuerying=computed(()=>!!queryingRun.value||!!state.value.avatarQueryRunIds?.length);
 const taskLabels={pending:'待处理',running:'处理中',succeeded:'已完成',failed:'失败',unknown:'待确认',interrupted:'已中断',cancelled:'已取消'};
 const labels={running:'运行中',queued:'排队中',succeeded:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',unknown:'远程状态待确认'};
-const types={'video-plan':'识别视频制作方式','product-collect':'商品详情采集','product-script':'商品宣传脚本','product-video':'商品原图展示','product-introduction':'准备产品介绍分镜',rewrite:'文案改写',legal:'文案检查',topic:'选题生成',marketing:'营销文案',speech:'声音生成','speech-test':'配音测试','voice-import':'保存声音样本','voice-preview':'读取声音波形','voice-trim':'裁剪声音样本','voice-training':'声音训练',avatar:'视频生成',render:'视频剪辑',frame:'截取封面',extract:'提取文案',transcribe:'语音识别',title:'标题生成',translate:'翻译','cover-video':'生成封面视频','silence-analysis':'检测静音',publish:'视频发布',cover:'封面图片','publish-metadata':'发布信息','material-analysis':'素材视觉标记','story-split-episodes':'非口播拆集','story-split-shots':'非口播分镜','story-extract-assets':'分镜资产提取','story-image':'资产与镜头图片','story-video':'非口播动态视频','story-compose':'非口播单集合成'};
+const types={'video-plan':'识别视频制作方式','product-collect':'商品详情采集','product-script':'商品宣传脚本','product-video':'商品原图展示','product-introduction':'准备产品介绍分镜',rewrite:'文案改写',legal:'文案检查',topic:'选题生成',marketing:'营销文案',speech:'声音生成','speech-test':'配音测试','voice-import':'保存声音样本','voice-preview':'读取声音波形','voice-trim':'裁剪声音样本','voice-training':'声音训练',avatar:'视频生成',render:'视频剪辑','edit-title':'剪辑主副标题',frame:'截取封面',extract:'提取文案',transcribe:'语音识别',title:'标题生成',translate:'翻译','cover-video':'生成封面视频','silence-analysis':'检测静音',publish:'视频发布',cover:'封面图片','publish-metadata':'发布信息','material-analysis':'素材视觉标记','story-split-episodes':'非口播拆集','story-split-shots':'非口播分镜','story-extract-assets':'分镜资产提取','story-image':'资产与镜头图片','story-video':'非口播动态视频','story-compose':'非口播单集合成'};
 const summaries=computed(()=>state.value.taskSummaries||[]);
 const records=computed(()=>state.value.runs.filter(run=>(appliedFilter.value==='all'||run.status===appliedFilter.value)&&((types[run.type]||run.type)+' '+run.id+' '+(summaries.value.find(task=>task.id===run.draftId)?.title||'')).toLowerCase().includes(search.value.trim().toLowerCase())));
 const tasks=computed(()=>summaries.value.filter(task=>(appliedFilter.value==='all'||task.status===appliedFilter.value)&&(appliedMode.value==='all'||task.mode===appliedMode.value)&&(task.title+' '+task.id).toLowerCase().includes(search.value.trim().toLowerCase())));
@@ -23,8 +23,8 @@ const pageCount=computed(()=>Math.max(1,Math.ceil(filteredItems.value.length/pag
 const pageItems=computed(()=>filteredItems.value.slice((pageNumber.value-1)*pageSize.value,pageNumber.value*pageSize.value));
 const detailTask=computed(()=>summaries.value.find(task=>task.id===detailTaskId.value));
 const detailWorkflows=computed(()=>state.value.workflowJobs?.filter(job=>job.draftId===detailTaskId.value)||[]);
-const jobLabels={queued:'排队中',running:'处理中',stopping:'正在停止',failed:'失败',cancelled:'已取消',unknown:'远程待确认',interrupted:'已中断',awaiting_story_review:'已准备，待审核',awaiting_publish:'成片就绪，待发布'};
-const stageLabels={pending:'待处理',running:'处理中',succeeded:'已完成',reused:'复用已有结果',skipped:'跳过',waiting:'等待发布',failed:'失败',cancelled:'已取消',unknown:'远程待确认',interrupted:'已中断'};
+const jobLabels={queued:'排队中',running:'处理中',stopping:'正在停止',failed:'失败',cancelled:'已取消',unknown:'远程待确认',interrupted:'已中断',awaiting_product_input:'等待商品图与资料',awaiting_reference_facts:'等待核对画面',awaiting_copy_review:'等待确认文案',awaiting_story_review:'已准备，待审核',awaiting_publish:'成片就绪，待发布'};
+const stageLabels={pending:'待处理',running:'处理中',succeeded:'已完成',reused:'复用已有结果',skipped:'跳过',waiting:'等待操作',failed:'失败',cancelled:'已取消',unknown:'远程待确认',interrupted:'已中断'};
 const detailRun=computed(()=>state.value.runs.find(run=>run.id===detailRunId.value));
 const stats=computed(()=>[
   {icon:'FileText',label:'总任务',value:summaries.value.length},

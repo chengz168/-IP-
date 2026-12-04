@@ -26,7 +26,8 @@ export async function generateRewrite(providers,input,ctx){
   ctx?.signal?.throwIfAborted();
   const previous=attempts.at(-1);
   // 纠正只带错误原因，防止长文原回包挤占本地上下文或诱导再次照抄。
-  const correction=previous?`\n上次结果未达到要求，必须重新生成全部units：${previous.quality.issues.join('；')}。${previous.validationError?'上次格式校验失败，尚未生成合稿。':`上次合稿${previous.text.length}字符。`}目标${plan.target}字符。以原始有序单元为资料，不复制上次结果。固定首段已经由应用保留，本次只输出后文。`:'';
+  const previousFeedback=previous?[...(previous.quality.issues||[]),...(previous.quality.warnings||[])]:[];
+  const correction=previous?`\n上次结果未达到要求，必须重新生成全部units：${previousFeedback.join('；')||'未达到目标长度区间'}。${previous.validationError?'上次格式校验失败，尚未生成合稿。':`上次合稿${previous.text.length}字符。`}目标${plan.target}字符。以原始有序单元为资料，不复制上次结果。固定首段已经由应用保留，本次只输出后文。`:'';
   let result,validating=false;
   try{
    result=await providers.text(system,user+creativePresetPrompt(input.creativePreset)+correction,ctx,{model:input.generation.model,schema:unitSchema(plan),temperature:.45,...rewriteModelOptions(input)});
@@ -37,7 +38,8 @@ export async function generateRewrite(providers,input,ctx){
    const {assessRewrite}=await import('./copy-quality.mjs');
    const quality=assessRewrite(input.fields.sourceText,assembled.text,input.fields.wordLimit,input.template,assembled.assembly);
    attempts.push({...result,text:assembled.text,rawText:result.text,quality});
-   const retry=quality.issues.some(message=>message.includes('输出与原文相同'))||quality.targetDeviation>.2;
+   // 参考模板允许的目标范围是±5%；任何单元超出预分配范围也应纠正，即使全文总字数碰巧达标。
+   const retry=quality.issues.some(message=>message.includes('输出与原文相同'))||quality.targetDeviation>.05||assembled.assembly.lengthWarnings.length>0;
    if(index===0&&retry)continue;
    return {...result,...assembled,rawText:result.text,wrapperSource,creativePreset:input.creativePreset,attempts,executionAdaptation:execution.adaptation,executionProtocol,assembly:{...assembled.assembly,protectedClauses}};
   }catch(error){

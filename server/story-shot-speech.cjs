@@ -175,7 +175,11 @@ class StoryShotSpeech{
    const expert=require('./voice-prompt-expert.cjs').buildVoicePromptExpert({text:input.text,request:input.request,provider:context.provider,voice:draft.voice,voiceProfile:context.voices.find(row=>row.id===draft.voice.profile)});
    const parameters={input,inputHash,prompt:expert.prompt.compiled,user:expert.prompt.user,system:expert.prompt.system,negative:expert.prompt.negative,model:expert.model,protocol:input.request.protocol,source:expert.sourceSnapshot,voicePromptExpert:expert,promptExpertPolicy:'strict'};
    return studio.runtime.run('story-shot-speech',id,parameters,async ctx=>{
-    ctx.signal?.throwIfAborted();if(!this.current(input,facts))fail('声音或原句在准备期间已变化，未提交模型');
+    ctx.assertSpeechCurrent=()=>{
+     ctx.signal?.throwIfAborted();
+     if(!this.current(input,facts))fail('声音或原句在准备期间已变化，未提交模型');
+    };
+    ctx.assertSpeechCurrent();
     const material=await studio.providers.speech(draft,ctx,context);let output,error;
     try{ctx.signal?.throwIfAborted();if(material?.speech?.engine!=='indextts-local'||material.speech.model!=='IndexTTS-2.5'||digest(material.speech.request)!==digest(speechEvidence(input.request))||material.speech.referenceId!==input.request.referenceId||material.speech.referenceSha256!==input.request.referenceSha256)fail('生成结果的实际模型请求与冻结输入不符');output=await this.inspect(material,ctx);if(output.sha256!==material.speech.outputSha256)fail('生成结果输出SHA与模型凭据不符');if(output.duration>input.duration)fail('配音超过当前镜头时长，不能裁字或变速');}catch(e){error=e;}
     // 即使超长、过期或取消，也保留已生成素材及来源；绝不自动选用。
@@ -185,8 +189,8 @@ class StoryShotSpeech{
      const candidate={id:material.id,inputHash,createdAt:new Date().toISOString(),status:stale?'stale':'ready',duration:output?.duration||Number(material.duration)||0,model:input.request.model,protocol:input.request.protocol,voiceId:input.voiceReference.voiceId,speakerLabel:input.voiceReference.speakerLabel,referenceSampleId:input.voiceReference.referenceSampleId,reason:error?.message||(stale?'配音来源、原句或参数已变化':''),qualityAccepted:false};
      if(target){target.speechCandidates=[...(target.speechCandidates||[]),candidate];target.selectedSpeechId=target.selectedSpeechId||'';studio.write(id,current,{material,candidate,input});}else this.store.save();
      if(error){error.evidence={material,candidate,stale:true};throw error;}
-     const review=require('./prompt-expert.cjs').reviewPromptExpert(ctx.parameters.promptExpertReview,{modelExecuted:true,outputSha256:output.sha256,mediaChecks:[{label:'实际音频完整解码',passed:true},{label:'配音未超过镜头时长',passed:true}],manualReview:false});material.speech.promptExpertReview=review;this.store.save();
-     return {story:studio.story(id),material,candidate,stale:stale||!target,promptCompilation:ctx.parameters.promptCompilation,promptExpertReview:review};
+     const review=require('./prompt-expert.cjs').reviewPromptExpert(material.promptExpertReview||ctx.parameters.promptExpertReview,{modelExecuted:true,outputSha256:output.sha256,mediaChecks:[{label:'实际音频完整解码',passed:true},{label:'配音未超过镜头时长',passed:true}],manualReview:false});material.speech.promptExpertReview=review;this.store.save();
+     return {story:studio.story(id),material,candidate,stale:stale||!target,promptCompilation:material.promptCompilation||ctx.parameters.promptCompilation,promptExpertReview:review};
     }
     if(error)throw error;fail('声音生成未返回正式素材');
    });

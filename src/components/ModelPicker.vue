@@ -16,15 +16,15 @@ const status=computed(()=>props.message||descriptions[props.phase]||descriptions
       <select v-if="!fixed" :id="id+'-models'" :aria-label="label+'列表'" :aria-describedby="id+'-status'" :value="modelValue" :disabled="disabled||phase==='loading'||!models.length" @change="emit('update:modelValue',$event.target.value)">
         <option v-if="!modelValue" value="" disabled>请选择已发现的模型</option>
         <option v-else-if="!listed" :value="modelValue">{{modelValue}}（当前配置，未在本次列表中确认）</option>
-        <option v-for="model in models" :key="model.id" :value="model.id" :disabled="model.disabled">{{model.label||model.id}}{{model.detail?' · '+model.detail:''}}</option>
+        <option v-for="model in models" :key="model.id" :value="model.id" :disabled="model.disabled">{{model.label||model.id}}{{model.version?' · 版本 '+model.version:''}}{{model.detail?' · '+model.detail:''}}</option>
       </select>
       <button type="button" :aria-label="'刷新'+label+'列表'" :aria-busy="phase==='loading'" :disabled="disabled||phase==='loading'" @click="emit('refresh')">{{phase==='loading'?'读取中…':'刷新列表'}}</button>
       <button v-if="phase==='loading'" type="button" :aria-label="'取消读取'+label+'列表'" @click="emit('cancel')">取消读取</button>
     </div>
     <ul v-if="fixed&&models.length" class="model-picker-environments"><li v-for="model in models" :key="model.id"><span>{{model.label||model.id}}</span><small>{{model.detail}}</small></li></ul>
-    <label v-if="allowManual" :for="id+'-custom'" class="model-picker-custom">自定义{{label}}名<input :id="id+'-custom'" :aria-label="'自定义'+label+'名'" :value="modelValue" :disabled="disabled" autocomplete="off" placeholder="也可填写服务实际提供的模型名称" @input="emit('update:modelValue',$event.target.value)"/></label>
+    <label v-if="allowManual" :for="id+'-custom'" class="model-picker-custom">自定义{{label}}名<input :id="id+'-custom'" :aria-label="'自定义'+label+'名'" :value="modelValue" :disabled="disabled" autocomplete="off" placeholder="也可填写服务实际提供的模型名称" @input="emit('update:modelValue',$event.target.value,{manual:true})"/></label>
     <p v-else-if="modelValue" class="hint model-picker-current">当前配置：{{modelValue}}</p>
-    <p v-if="!fixed&&selectedModel?.detail" class="hint model-picker-current">{{selectedModel.detail}}</p>
+    <p v-if="!fixed&&selectedModel" class="hint model-picker-current">{{selectedModel.version?'服务返回版本：'+selectedModel.version+'。 ':''}}{{selectedModel.detail||''}}</p>
     <p :id="id+'-status'" class="hint model-picker-status" :class="{'model-picker-error':['error','timeout'].includes(phase)}" role="status" aria-live="polite">{{status}}</p>
   </div>
 </template>

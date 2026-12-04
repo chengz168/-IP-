@@ -52,7 +52,18 @@ class LocalEnvironment{
   if(['comfy-h3','comfy-wan22'].includes(p.storyVideoProtocol)||!p.storyVideoProtocol&&p.storyVideoBaseUrl)add('comfy',p.storyVideoBaseUrl||'http://127.0.0.1:8188');
   if(p.avatarProtocol==='comfy-h3')add('comfy',p.avatarUrl||'http://127.0.0.1:8188');
   if(p.textProtocol==='ollama')add('ollama',p.baseUrl||'http://127.0.0.1:11434');
-  if(p.visionProtocol==='ollama')add('ollama',p.visionBaseUrl||p.baseUrl||'http://127.0.0.1:11434');return items;
+  // 三阶段文本角色可以独立选择本地 Ollama，不能只看旧的默认文本槽位。
+  const localRoleUrls=Object.values(p.textRoles||{})
+   .filter(role=>role&&role.protocol==='ollama'&&typeof role.baseUrl==='string'&&role.baseUrl.trim())
+   .map(role=>role.baseUrl.trim());
+  for(const url of localRoleUrls)add('ollama',url);
+  // 视觉服务没有单独地址时，只能沿用已配置的本地角色地址。
+  // 不能把远程文本服务地址登记成 Ollama，否则所有云端文本请求都会被本地启动守卫误拦截。
+  if(p.visionProtocol==='ollama'){
+   const visionUrl=typeof p.visionBaseUrl==='string'&&p.visionBaseUrl.trim()?p.visionBaseUrl.trim():localRoleUrls[0]||'http://127.0.0.1:11434';
+   add('ollama',visionUrl);
+  }
+  return items;
  }
  update(item,status,message,extra={}){this.updatedAt=new Date().toISOString();const old=this.entries.get(item.id)||{};this.entries.set(item.id,{...old,id:item.id,name:item.name,baseUrl:item.baseUrl,status,message,inferenceVerified:false,...extra});}
  workers(){

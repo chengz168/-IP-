@@ -95,11 +95,10 @@ for(const mode of ['auto','background'])test('真实底部下一步：'+mode+'�
  release();await pending;assert.deepEqual(f.started,[[mode,f.draft.value.id]]);assert.equal(f.draft.value.step,1);
 });
 
-for(const mode of ['auto','background'])for(const videoMode of ['story','product'])test('真实底部下一步：'+mode+'的'+videoMode+'未成片时进入制作工作台且不启动工作流',async t=>{
+for(const mode of ['auto','background'])for(const videoMode of ['story','product'])test('真实底部下一步：'+mode+'的'+videoMode+'未成片时启动自动准备',async t=>{
  const f=await workflowFixture(t,{mode,videoMode});
  f.draft.value.video.assetId='';f.draft.value.edit.sourceId='';await f.vm.next();
- assert.equal(f.draft.value.confirmed,true);assert.equal(f.draft.value.step,3);assert.deepEqual(f.started,[]);
- assert(f.messages.some(message=>message[0].includes(videoMode==='story'?'已进入分镜创作':'已进入商品宣传')));
+ assert.equal(f.draft.value.confirmed,true);assert.deepEqual(f.started,[[mode,f.draft.value.id]]);
 });
 
 for(const change of ['任务','改写','最终稿'])test('真实底部下一步：确认等待期间变化'+change+'不启动或导航其他稿件',async t=>{

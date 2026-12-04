@@ -61,6 +61,18 @@ test('固定开头重复可通过一次模型纠正恢复，原回包留证且�
  assert.equal(result.attempts.length,2);assert.equal(result.attempts[0].rawText,raw);assert.match(result.attempts[0].validationError,/重复/);assert.equal(result.rawText,corrected);assert.equal(result.attempts[1].quality.accepted,false);
 });
 
+test('参考模板单元低于目标区间时触发长度纠正并把段落警告传给模型',async()=>{
+ const {generateRewrite}=await import('../server/rewrite-generation.mjs');
+ const input={fields:{sourceText:'桌面收纳盒可以分类放置文具和小物件。选购时先测量桌面空间，再检查分隔结构是否适合自己的物品。不要只看外观，也不要购买尺寸不合适的款式。',wordLimit:100},template:{content:'先保留原文开头，再按原有信息改写。',source:{kind:'reference-visible'}},generation:{model:'fixture'}};
+ const short=JSON.stringify({units:{u1:'选购前务必量好桌面空间，再仔细检查分隔结构，看是否真的适合自家物品。',u2:'千万别只盯着外观看，尺寸不合适千万别买，这种坑大家一定要避开。'}}),corrected=JSON.stringify({units:{u1:'选购前先量好桌面空间，再检查分隔结构是否适合要收纳的文具和小物件，逐项核对尺寸与摆放需求。',u2:'别只看外观，也别买尺寸不合适的款式，先按要放的物品核对尺寸。'}});let calls=0;
+ const result=await generateRewrite({text:async(system,user)=>{
+  calls++;
+  if(calls===2)assert.match(user,/信息单元u1为\d+字符，参考/);
+  return {text:calls===1?short:corrected};
+ }},input,{});
+ assert.equal(calls,2);assert(result.attempts[0].quality.warnings.some(item=>item.includes('信息单元u1')));assert.equal(result.attempts[1].rawText,corrected);assert(result.text.length>=95&&result.text.length<=105);
+});
+
 test('第二次仍校验失败时两次不同回包完整保留，不能自动删除重复开头',async()=>{
  const {generateRewrite}=await import('../server/rewrite-generation.mjs');
  const input={fields:{sourceText:'先登记。每人限5本书。',wordLimit:25},template:{content:'模板',source:{kind:'reference-visible'}},generation:{model:'fixture'}};

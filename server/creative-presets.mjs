@@ -1,6 +1,6 @@
 import {resolveProductionSkills,videoMotionReferenceRule} from './production-skills.mjs';
 import {githubProductionSkillSources} from './github-production-skills.mjs';
-import {contentTypePrompt,contentTopicText,detectContentProfile,contentTypeById} from './content-types.mjs';
+import {contentTypePrompt,contentTopicText,detectContentProfile,contentTypeById,checkTypeAvailability} from './content-types.mjs';
 import {productionPlanContext,productionPlanPrompt} from './production-plan-context.mjs';
 // 系统预设与任务选择分离；公开技能仅作为方法资料，不执行外部代码。
 export const creativePresetVersion='2026-11-23.1';
@@ -81,7 +81,7 @@ const signals={
 };
 export function resolveCreativePreset(draft,stage,context={}){
  if(!stages.has(stage))throw Error('创作预设阶段无效');
- if(!context||typeof context!=='object'||Array.isArray(context)||Object.keys(context).some(key=>!['kind','content','sourceKind','contentProfile','analysis'].includes(key))||context.kind!==undefined&&typeof context.kind!=='string'||context.sourceKind!==undefined&&typeof context.sourceKind!=='string')throw Error('创作预设上下文无效');
+ if(!context||typeof context!=='object'||Array.isArray(context)||Object.keys(context).some(key=>!['kind','content','sourceKind','contentProfile','analysis','skillSelection','skillSeed'].includes(key))||context.kind!==undefined&&typeof context.kind!=='string'||context.sourceKind!==undefined&&typeof context.sourceKind!=='string'||context.skillSelection!==undefined&&!['ordered','random'].includes(context.skillSelection)||context.skillSeed!==undefined&&typeof context.skillSeed!=='string'&&typeof context.skillSeed!=='number')throw Error('创作预设上下文无效');
  const selection=normalizeCreativeSelection(draft.creativePreset),content=contentFor(draft,stage,context),kind=context.kind||(['episodes','shots','assets','image','video'].includes(stage)?(draft.story?.productIntroduction?'product':'story'):draft.tab);
  const sourceKind=sourceKindFor(draft,stage,context);
  // 所有建议都由本次正文与来源重算；外部或历史画像只能作为记录，不能携带路由和系统规则。
@@ -94,7 +94,8 @@ export function resolveCreativePreset(draft,stage,context={}){
  const plannedTypeId=productionPlan?.contentType?.id&&productionPlan.contentType.id!=='unknown'
   ?productionPlan.contentType.id
   :presentationContentType[productionPlan?.presentation];
- const plannedType=productionPlan?.status==='inferred'?contentTypeById(plannedTypeId):null;
+ // 未接入的 draft 类型不能作为制作方案题材，回落到本次正文识别的画像。
+ const plannedType=productionPlan?.status==='inferred'&&!checkTypeAvailability(plannedTypeId)?contentTypeById(plannedTypeId):null;
  if(plannedType){const confidence=productionPlan.confidence||'low';contentProfile={...contentProfile,type:plannedType.id,name:plannedType.name,presetId:plannedType.presetId,outputMode:plannedType.outputMode,requires:plannedType.requires,pipeline:plannedType.pipeline,rules:plannedType.rules,negativeConstraints:plannedType.negativeConstraints||[],confidence,reason:'采用当前制作方案的语义题材建议。',candidates:[],needsUserConfirmation:confidence!=='high'};}
  let id='general',reason='未识别到明确题材，采用通用表达。';
  if(selection.mode==='manual'){id=selection.presetId;reason='由你手动选择。';}
@@ -115,14 +116,15 @@ export function resolveCreativePreset(draft,stage,context={}){
   reason=contentProfile.needsUserConfirmation?'根据内容类型画像推荐；置信度不足时请确认或手动更换。':'根据内容类型画像推荐。';
  }
  const preset=presets.find(p=>p.id===id),enabled=selection.mode!=='off'&&stage!=='analysis';
- const skills=enabled?resolveProductionSkills(stage,id):[];
+ const skillSelection=context.skillSelection||'ordered',skillSeed=context.skillSeed;
+ const skills=enabled?resolveProductionSkills(stage,id,{skillSelection,skillSeed}):[];
  const rules=enabled?[...(preset.rules[stage]||[]),...skills.flatMap(skill=>skill.rules),...(productionPlan?[productionPlanPrompt(productionPlan)]:[])]:[];
  const sourceIds=preset.sourceIds.filter(id=>['shots','video'].includes(stage)?['video','h3'].includes(id):!['video','h3'].includes(id));
  const actualSourceIds=new Set([...(['topic','script','rewrite','shots','video'].includes(stage)?sourceIds:[]),...skills.flatMap(skill=>skill.sourceIds)]);
  const sources=enabled?creativeSources.filter(source=>actualSourceIds.has(source.id)).map(source=>({...source})):[];
  // 制作方案已给出呈现步骤时，不再混入题材目录自带的旧执行链路。
  const contentProfileApplied=enabled&&!productionPlan&&(selection.mode!=='manual'||contentProfile.presetId===id);
- return {id:selection.mode==='off'?'off':id,name:selection.mode==='off'?'已关闭':preset.name,mode:selection.mode,stage,reason:selection.mode==='off'?'本任务不附加创作预设。':stage==='analysis'?'分析阶段只依据原视频证据，不套用创作结构。':reason,rules,skills,version:creativePresetVersion,sources,instruction:enabled?selection.instruction:'',contentProfile,contentProfileApplied,sourceKind,...(productionPlan?{productionPlan}:{}),inputHash:JSON.stringify({selection,stage,kind,sourceKind,content,contentProfile,...(productionPlan?{productionPlan}:{})}),enabled};
+ return {id:selection.mode==='off'?'off':id,name:selection.mode==='off'?'已关闭':preset.name,mode:selection.mode,stage,reason:selection.mode==='off'?'本任务不附加创作预设。':stage==='analysis'?'分析阶段只依据原视频证据，不套用创作结构。':reason,rules,skills,skillSelection,...(skillSeed!==undefined?{skillSeed:String(skillSeed)}:{}),version:creativePresetVersion,sources,instruction:enabled?selection.instruction:'',contentProfile,contentProfileApplied,sourceKind,...(productionPlan?{productionPlan}:{}),inputHash:JSON.stringify({selection,stage,kind,sourceKind,content,contentProfile,skillSelection,...(skillSeed!==undefined?{skillSeed:String(skillSeed)}:{}),...(productionPlan?{productionPlan}:{})}),enabled};
 }
 export function creativePresetPrompt(route,{referenceMode}={}){
  if(!route?.enabled)return '';

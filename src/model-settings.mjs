@@ -52,6 +52,6 @@ export function discoveryModels(result,capability){
   const state=model.capabilities?.[capability],name=capabilityNames[capability];
   const detail=state==='supported'?(model.capabilityEvidence==='integration-contract'?'接口适配声明支持'+name:'服务声明支持'+name):state==='unsupported'?'服务声明不支持'+name:name+'能力未确认';
   const availability=model.availability==='files-present'?'文件齐备，未验证生成':model.availability==='path-only'?'仅发现路径，未验证生成':'仅发现列表，未验证生成';
-  return [{id:model.id,label:typeof model.name==='string'?model.name:model.id,detail:detail+'；'+availability,disabled:state==='unsupported'}];
+  return [{id:model.id,label:typeof model.name==='string'?model.name:model.id,...(typeof model.version==='string'&&model.version.trim()?{version:model.version.trim()}:{}),detail:detail+'；'+availability,disabled:state==='unsupported'}];
  });
 }

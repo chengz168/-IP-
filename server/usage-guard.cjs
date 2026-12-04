@@ -7,6 +7,9 @@ const localProtocols = new Set(['ollama', 'comfyui', 'comfy-h3', 'comfy-h3-seque
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const labels = {text: '文本', vision: '视觉'};
+// 保留曾用于排障的原生探测标记，使已有用量记录可继续读取。
+const recordedDiagnosticSlots = new Set(['copy', 'review', 'reasoning', 'review:gemini-native']);
+const diagnosticSlots = new Set(['copy', 'review', 'reasoning']);
 
 function usageTokens(usage) {
   if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
@@ -45,6 +48,7 @@ function createUsageGuard({root, now = () => new Date(), limits = {}, timeZone =
         let pending = 0, charged = 0, estimated = 0;
         for (const [id, item] of Object.entries(entry.reservations)) {
           if (!/^[\w-]{1,128}$/.test(id) || !['text', 'vision'].includes(item?.capability) || !integer(item.reservedTokens) || !['pending', 'succeeded', 'failed', 'cancelled'].includes(item.status)) throw Error();
+          if (item.circuitProbe !== undefined && (item.capability !== 'text' || !recordedDiagnosticSlots.has(item.circuitProbe))) throw Error();
           if (item.status === 'pending') pending += item.reservedTokens;
           else {
             if (!integer(item.tokens) || typeof item.estimated !== 'boolean') throw Error();
@@ -117,20 +121,26 @@ function createUsageGuard({root, now = () => new Date(), limits = {}, timeZone =
   function entry(state, day) {
     return state.days[day] ||= {requests: 0, tokens: 0, reservedTokens: 0, estimatedTokens: 0, consecutiveFailures: {text: 0, vision: 0}, circuitOpen: {text: false, vision: false}, reservations: {}};
   }
-  function reserve({capability, protocol, reservedTokens} = {}) {
+  function reserve({capability, protocol, reservedTokens, circuitProbe} = {}) {
     if (!['text', 'vision'].includes(capability)) throw fail('USAGE_INVALID_INPUT', '云端用量能力无效，请选择文本或视觉能力');
+    if (circuitProbe !== undefined && (capability !== 'text' || !diagnosticSlots.has(circuitProbe))) throw fail('USAGE_INVALID_INPUT', '云端诊断角色无效');
     if (localProtocols.has(protocol)) return {id: '', day: '', capability, local: true};
-    if (protocol !== 'compatible') throw fail('USAGE_INVALID_INPUT', '云端模型协议未确认，请检查模型设置后重试');
+    if (!['compatible','openai-responses','anthropic'].includes(protocol)) throw fail('USAGE_INVALID_INPUT', '云端模型协议未确认，请检查模型设置后重试');
     if (!Number.isSafeInteger(reservedTokens) || reservedTokens <= 0) throw fail('USAGE_INVALID_INPUT', '云端请求预算无效，请配置输入与输出的token预留量后重试');
     return transaction((state, config, current) => {
       const row = entry(state, current.day);
-      if (row.circuitOpen[capability]) throw fail('USAGE_CIRCUIT_OPEN', '云端' + labels[capability] + '服务连续失败，今日已暂停调用；请检查服务配置，次日自动恢复');
+      const probingOpenCircuit = !!circuitProbe && row.circuitOpen.text;
+      if (row.circuitOpen[capability] && !probingOpenCircuit) throw fail('USAGE_CIRCUIT_OPEN', '云端' + labels[capability] + '服务连续失败，今日已暂停调用；请检查服务配置，次日自动恢复');
       if (row.requests >= config.dailyRequests) throw fail('USAGE_REQUEST_LIMIT', '今日云端生成次数已达上限，请次日再试或使用本地模型');
       if (row.tokens + row.reservedTokens + reservedTokens > config.dailyTokens) throw fail('USAGE_TOKEN_LIMIT', '今日云端token额度不足，请缩短输入、降低输出上限或使用本地模型');
+      if (probingOpenCircuit && Object.values(row.reservations).some(item => item.circuitProbe === circuitProbe)) {
+        throw fail('USAGE_PROBE_LIMIT', '该角色在今日暂停后已进行过连接诊断，次日可重新测试');
+      }
       const id = crypto.randomUUID();
       row.requests++;
       row.reservedTokens += reservedTokens;
       row.reservations[id] = {capability, reservedTokens, status: 'pending', createdAt: current.at};
+      if (probingOpenCircuit) row.reservations[id].circuitProbe = circuitProbe;
       return {id, day: current.day, capability, local: false};
     });
   }
@@ -147,8 +157,11 @@ function createUsageGuard({root, now = () => new Date(), limits = {}, timeZone =
       row.tokens += tokens;
       if (reported === null) row.estimatedTokens += tokens;
       Object.assign(item, {status: cancelled ? 'cancelled' : status, settledAt: current.at, tokens, estimated: reported === null});
-      if (status === 'succeeded') row.consecutiveFailures[ticket.capability] = 0;
-      else if (!cancelled && upstreamFailure) row.consecutiveFailures[ticket.capability]++;
+      // 手动诊断只记录用量，保留触发正式调用暂停时的失败状态。
+      if (!item.circuitProbe) {
+        if (status === 'succeeded') row.consecutiveFailures[ticket.capability] = 0;
+        else if (!cancelled && upstreamFailure) row.consecutiveFailures[ticket.capability]++;
+      }
       if (row.consecutiveFailures[ticket.capability] >= config.failureThreshold) row.circuitOpen[ticket.capability] = true;
       // 超时或取消不证明上游未计费；缺usage保守记预留，不能退款后继续透支。
       return {local: false, settled: true, duplicate: false, tokens, estimated: reported === null, status: item.status, exceeded: row.tokens + row.reservedTokens > config.dailyTokens};

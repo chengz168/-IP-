@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
 function compile(relative,context,props={}){
  // 组件编译测试剥离 import，显式补齐展示与通知依赖；导航守卫继续使用真实逻辑。
- context={ActivationDialog:{},FirstRunWizard:{},CreativeLearning:{},EnhancedToast:{},WorkspaceNavigation:{},useNotification:()=>({toast:vue.ref(null),notify(){},success(){},error(){},warning(){},progress(){},dismiss(){},dismissTransient(){}}),useGlobalShortcuts:()=>({register:()=>()=>{}}),...require('../src/release-ui.mjs'),...context};
+ context={ActivationDialog:{},FirstRunWizard:{},CreativeLearning:{},ModelManagementPanel:{},EnhancedToast:{},WorkspaceNavigation:{},useNotification:()=>({toast:vue.ref(null),notify(){},success(){},error(){},warning(){},progress(){},dismiss(){},dismissTransient(){}}),useGlobalShortcuts:()=>({register:()=>()=>{}}),...require('../src/release-ui.mjs'),...context};
  const filename=path.resolve(__dirname,'..',relative),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename});
  const script=sfc.compileScript(descriptor,{id:'settings-leave'}),code=script.content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
  const component=new Function(...Object.keys(context),code)(...Object.values(context)),scope=vue.effectScope();
@@ -11,7 +11,7 @@ function compile(relative,context,props={}){
  return {vm,exposed,descriptor,dispose:()=>scope.stop()};
 }
 async function settingsFixture(options={}){
- const helpers=Object.assign({},...await Promise.all(['provider-key-drafts','model-settings','typography'].map(name=>import('../src/'+name+'.mjs'))));
+ const helpers=Object.assign({},...await Promise.all(['provider-key-drafts','model-settings','model-center','typography'].map(name=>import('../src/'+name+'.mjs'))));
  const state=vue.ref({settings:{theme:'default',fontSize:'comfortable',view:'new',provider:{},localEnvironment:{autoStart:true,comfyRoot:'D:/Old'}},drafts:[],assets:[],runs:[]}),calls=[],messages=[];
  let registered,unmounted;
  const studio={state,busy:vue.ref(''),act:async(_,work)=>{try{return await work();}catch(error){messages.push(error.message);return undefined;}},notify:message=>messages.push(message),showDialog(){},refresh:async()=>{},registerPageLeaveGuard:guard=>{registered=guard;return ()=>registered=null;}};

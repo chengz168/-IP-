@@ -5,7 +5,8 @@ const VERSION='production-plan-v1',MAX_SOURCE=16000,MAX_INPUT_BYTES=60000;
 const presentations=['talking-head','narrated-scenes','visual-story','drama','product-demo','screen-demo','motion-graphics'];
 const names={'talking-head':'人物出镜讲解','narrated-scenes':'旁白配合分镜画面','visual-story':'无旁白画面叙事',drama:'角色剧情','product-demo':'动态商品介绍','screen-demo':'操作演示','motion-graphics':'图形与数据解说'};
 const narrationModes=['none','upstream'],confidences=['low','medium','high'];
-const contentIds=[...contentTypeCatalog().map(item=>item.id),'unknown'];
+// draft 空壳类型未接入，不允许模型语义判断选中，否则会路由到调用即报错的类型。
+const contentIds=[...contentTypeCatalog().filter(item=>item.v2?.status!=='draft').map(item=>item.id),'unknown'];
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function text(value,label,max=100000,required=false){if(value===undefined||value===null)value='';if(typeof value!=='string'||value.length>max||required&&!value.trim())throw Error(label+'格式或长度无效');return value;}
 function object(value,label){if(!value||typeof value!=='object'||Array.isArray(value)||![Object.prototype,null].includes(Object.getPrototypeOf(value)))throw Error(label+'格式无效');return value;}
@@ -39,7 +40,7 @@ const dramaPattern=/(?:角色剧情|角色对白|剧情短剧|故事短剧|剧�
 const negativeDramaPattern=/(?:(?:不要|无需|不必|不需要|禁止|避免|没有|未见|未出现|未发现|不存在|不用|不做|不拍|不写|不演|不想|不走|不希望|不生成|不使用|不采用|不安排|取消|不是)(?:(?!旁白|口播|配音).){0,12}|(?:非|无)(?:角色)?)(?:剧情|短剧|对白|对话|多角色)/;
 function dramaInstruction(input){
  // 明确要求按制作要求、创作要求依次判定；否定分句不提供正向剧情依据。
- for(const [source,original]of [['productionInstruction',input.productionInstruction],['instruction',input.instruction]]){
+ for(const [source,original]of [['productionInstruction',input.productionInstruction],['instruction',input.instruction],['text',input.text]]){
   const clauses=String(original||'').split(/[，,。！？；;\n]/),positive=clauses.filter(clause=>!negativeDramaPattern.test(clause)).map(clause=>dramaPattern.exec(clause)).find(Boolean);
   if(positive)return {source,quote:positive[0],excluded:false};
   if(clauses.some(clause=>negativeDramaPattern.test(clause)))return {excluded:true};
@@ -60,7 +61,7 @@ function explicitPresentation(input){
   if(talking)return {presentation:'talking-head',source,quote:talking[0],reason:'输入明确要求人物出镜讲解，优先遵循该制作意图'};
  }
  const drama=dramaInstruction(input);
- for(const [source,original]of [['productionInstruction',input.productionInstruction],['instruction',input.instruction]]){
+ for(const [source,original]of [['productionInstruction',input.productionInstruction],['instruction',input.instruction],['text',input.text]]){
   if(drama?.source===source)return {presentation:'drama',source,quote:drama.quote,reason:'制作要求明确采用角色剧情，商品资料仍需单独核对'};
   const visual=/(?:不要|无需|不需要|无|不加)旁白|纯画面/.exec(original);if(visual)return {presentation:'visual-story',source,quote:visual[0],reason:'制作要求明确以无旁白画面表达'};
   const graphics=/(?:动态图表|信息图动画|MG动画|二维动画解说|图形动画)/i.exec(original);if(graphics)return {presentation:'motion-graphics',source,quote:graphics[0],reason:'制作要求明确采用图形动画或数据示意'};
@@ -120,10 +121,10 @@ function validateResult(value,input){
 }
 async function inferProductionPlan({draft,reference,providers,ctx={}}){
  ctx.signal?.throwIfAborted();const input=productionInput(draft,{reference}),suggestion=ruleSuggestion(input);
- const roles=require('./text-model-routing.mjs').normalizeTextRoles(providers?.config?.()?.textRoles),route=roles.enabled?roles.reasoning:null;
+ const routing=require('./text-model-routing.mjs'),roles=routing.normalizeTextRoles(providers?.config?.()?.textRoles),route=roles.enabled&&routing.textRoleConfigured(roles.reasoning)?roles.reasoning:null;
  const fallback=(reason,modelEvidence)=>makePlan(input,suggestion,{status:'fallback',reason:(route?'未完成模型语义判断：':'未完成本地语义判断：')+reason+'。当前为规则建议：'+suggestion.reason,modelEvidence});
  if(!input.text.trim())return fallback('没有可判断的最终文案');
- let config;try{config=route?{...route,textProtocol:'compatible'}:localConfiguration(providers);}catch{return fallback('本地文本配置不可读取');}
+ let config;try{config=route?{...route,textProtocol:route.protocol||'compatible'}:localConfiguration(providers);}catch{return fallback('本地文本配置不可读取');}
  if(!config)return fallback('当前未配置可用的回环地址本地文本模型，未调用云服务');
  const effectiveSystem=system+'\n参考中的抽象方法只供制作方式规划，不能作为当前任务的实体、参数或性能事实；evidenceSha256仅为报告修订校验指纹，不是内容证据。\n题材枚举释义：'+JSON.stringify(contentTypeCatalog().map(({id,name})=>({id,name})))+'。优先选与完整正文含义匹配的题材，仅在确实无法判断时选unknown；例如解释原理或概念可选knowledge，不要求原文必须出现“科普”二字。';
  const user=JSON.stringify(input),bytes=Buffer.byteLength(effectiveSystem+user,'utf8'),context=Number(config.textContextTokens)||32768;

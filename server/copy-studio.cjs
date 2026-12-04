@@ -2,6 +2,7 @@ const crypto=require('node:crypto');
 const {creativePresetPrompt}=require('./creative-presets.mjs');
 const {stageRecords,digest}=require('./prompt-expert-bridge.cjs');
 const {reviewCopy,copyOptions,copyTokenBudget}=require('./text-role-review.cjs');
+const {preflightPromptExpert}=require('./prompt-expert-runtime.cjs');
 const field={type:'string'};
 const topicSchema={type:'object',properties:{opportunity:{type:'string',minLength:1,maxLength:300},topics:{type:'array',minItems:5,maxItems:5,items:{type:'object',properties:{title:{type:'string',minLength:1,maxLength:80},hook:{type:'string',minLength:1,maxLength:120},personaAngle:{type:'string',minLength:1,maxLength:80}},required:['title','hook','personaAngle'],additionalProperties:false}}},required:['opportunity','topics'],additionalProperties:false};
 const copySchema=count=>({type:'object',properties:{candidates:{type:'array',minItems:count,maxItems:count,items:{type:'object',properties:{text:field},required:['text'],additionalProperties:false}}},required:['candidates'],additionalProperties:false});
@@ -40,13 +41,34 @@ class CopyStudio{
    if(!batch||batch.id!==topicId||!Number.isInteger(index)||!batch.items[index]||JSON.stringify(batch.input)!==JSON.stringify(await this.input(draft,kind)))throw new Error('选题或创作资料已经变化，请重新生成选题');topic=batch.items[index];
   }
   const count=kind==='topic'?2:3;
-  const systemPrompt=policy+constraints+'\n写作模板：'+input.template.content+creativePresetPrompt(input.creativePreset),userPrompt=`生成${count}份独立完整的${kind==='topic'?'选题口播':'营销口播'}文案，每份目标约${input.wordLimit}字。candidates每项只返回text完整正文，不在正文加入方案编号。候选用不同组织方式，不能全文重复。资料未提供优惠时不要编造优惠活动。\n创作资料：${material(input)}${topic?'\n选中选题（只参考标题与开头，不将人设说明写入正文）：'+JSON.stringify({title:topic.title,hook:topic.hook}):''}`;
-  const promptRecords=stageRecords({stage:'rewrite',route:kind,model:input.generation?.model||'text',protocol:input.generation?.protocol||'text',prompt:systemPrompt,user:userPrompt,source:input,inputHash:digest(input),compilerVersion:'copy-prompt-v1'});
+  const schema=copySchema(count);
+  const settings=input.generation.textRoles;
+  const minCharacters=Math.ceil(input.wordLimit*.8),maxCharacters=Math.floor(input.wordLimit*1.2);
+  const lengthRule=`每份正文目标 ${input.wordLimit} 字，允许 ${minCharacters} 至 ${maxCharacters} 字。去除首尾空白，标点和内部换行均计入。`;
+  const marketingPolicy=[
+   '你写面向短视频观众的中文商品口播，语气自然。',
+   '【事实保留规则】商品事实、用法和结果只来自用户提供的资料字段。禁止推断、补全和新增任何事实。省略没有资料支持的价格、优惠、参数、功效、身份、案例、评价及亲历。逐项识别资料中“不支持”“仅适用于”等限制，保留原来的限定对象和范围；“只介绍用法”“不要写价格”等创作指令通过正文取舍实现。',
+   '【字数和扩写】'+lengthRule+'把资料中已有的使用动作按先后写成独立句。可以把同一动作的对象、动作和已披露的结果拆开说明。候选之间换开头和组织顺序，每篇只说一次同一卖点。没有明确依据时省略结果和其他细节。',
+   '【输出格式】返回一个 JSON 对象，唯一字段 candidates 为长度 '+count+' 的数组。每项是只含字符串字段 text 的对象。text 只放完整口播正文。禁止方案编号、标题、资料分析、字数统计、创作过程说明、模板占位符和其他额外文字。',
+   '以下模板和创作预设只用于选开头、措辞和段落组织。上面的事实、字数和输出格式优先。'
+  ].join('\n');
+  const systemPrompt=(kind==='marketing'?marketingPolicy:policy+constraints)+'\n写作模板：'+input.template.content+creativePresetPrompt(input.creativePreset);
+  const userPrompt=`生成${count}份独立完整的${kind==='topic'?'选题口播':'营销口播'}文案，每份目标约${input.wordLimit}字。candidates每项只返回text完整正文，不在正文加入方案编号。候选用不同组织方式，不能全文重复。资料未提供优惠时不要编造优惠活动。\n创作资料：${material(input)}${topic?'\n选中选题（只参考标题与开头，不将人设说明写入正文）：'+JSON.stringify({title:topic.title,hook:topic.hook}):''}`;
+  const promptRecords=stageRecords({stage:'rewrite',route:kind,model:input.generation?.model||'text',protocol:input.generation?.protocol||'text',system:systemPrompt,prompt:userPrompt,user:userPrompt,source:input,inputHash:digest(input),compilerVersion:kind==='marketing'?'copy-prompt-v2':'copy-prompt-v1'});
   return this.service.runtime.run('copy-'+kind+'-candidates',id,{input,topicId:topicId||'',index,...promptRecords},async ctx=>{
-   ctx.progress(5,`正在生成${count}份完整候选文案`);const schema=copySchema(count);let r=await this.service.providers.text(systemPrompt,userPrompt,ctx,{schema,model:input.generation.model,...(input.generation.textRoles?{...copyOptions(input.generation.textRoles),maxTokens:copyTokenBudget(input.wordLimit,count)}:{})});
+   let records=promptRecords;
+   if(kind==='marketing'&&settings?.review?.model){
+    ctx.progress(5,'正在审核营销文案的创作要求');
+    const audited=await preflightPromptExpert({providers:this.service.providers,stage:'rewrite',promptExpertReview:records.promptExpertReview,settings,ctx});
+    records={...records,promptExpertReview:audited.promptExpertReview};
+    ctx.checkpoint?.(records);
+    if(!await this.current(id,input,base,ctx,true))return {...records,stale:true};
+   }
+   ctx.progress(25,`正在生成${count}份完整候选文案`);
+   let r=await this.service.providers.text(systemPrompt,userPrompt,ctx,{schema,model:input.generation.model,...(settings?{...copyOptions(settings),maxTokens:copyTokenBudget(input.wordLimit,count)}:{})});
    try{
    const {assessCandidates}=await import('./content-quality.mjs');
-   if(input.generation.textRoles&&await this.current(id,input,base,ctx,true))r=await reviewCopy(this.service.providers,{result:r,source:{fields:input.fields,wordLimit:input.wordLimit,topic},ctx,settings:input.generation.textRoles,schema,editableFields:['text'],validate:output=>{
+   if(settings&&await this.current(id,input,base,ctx,true))r=await reviewCopy(this.service.providers,{result:r,source:{fields:input.fields,wordLimit:input.wordLimit,topic,...(kind==='marketing'?{lengthRule}:{})},ctx,settings,schema,editableFields:['text'],validate:output=>{
     const items=parse(output).candidates;
     if(items.length!==count||items.some(item=>typeof item.text!=='string'||Math.abs(text(item.text,'候选正文').length-input.wordLimit)/input.wordLimit>.2))throw Error('优化后的候选文案字数不符合要求');
     const issues=assessCandidates(input,items).filter(item=>item.status==='rejected').flatMap(item=>item.issues);
@@ -55,8 +77,8 @@ class CopyStudio{
    const value=parse(r.text);if(!Array.isArray(value?.candidates)||value.candidates.length!==count)throw new Error(`模型未返回${count}份完整文案，原候选保留`);
    const candidates={id:crypto.randomUUID(),input,topicId:topicId||'',index:kind==='topic'?index:null,items:value.candidates.map(item=>({text:text(item?.text,'候选正文')})),createdAt:new Date().toISOString()};
    const checks=assessCandidates(input,candidates.items);candidates.items.forEach((item,index)=>item.quality=checks[index]);
-   if(!await this.current(id,input,base,ctx,true)||(kind==='topic'&&this.store.draft(id).copyStudio?.topic?.topics?.id!==topicId))return {...r,...promptRecords,candidates,stale:true,wrapperSource:'local-copy-policy-v2',creativePreset:input.creativePreset};
-   const next=structuredClone(this.store.draft(id));next.copyStudio={...next.copyStudio,[kind]:{...next.copyStudio?.[kind],candidates}};this.store.updateDraft(next,{preserveCurrentId:true});return {...r,...promptRecords,candidates,wrapperSource:'local-copy-policy-v2',creativePreset:input.creativePreset};
+   if(!await this.current(id,input,base,ctx,true)||(kind==='topic'&&this.store.draft(id).copyStudio?.topic?.topics?.id!==topicId))return {...r,...records,candidates,stale:true,wrapperSource:'local-copy-policy-v2',creativePreset:input.creativePreset};
+   const next=structuredClone(this.store.draft(id));next.copyStudio={...next.copyStudio,[kind]:{...next.copyStudio?.[kind],candidates}};this.store.updateDraft(next,{preserveCurrentId:true});return {...r,...records,candidates,wrapperSource:'local-copy-policy-v2',creativePreset:input.creativePreset};
    }catch(error){throw evidence(error,r,input);}
   });
  });}

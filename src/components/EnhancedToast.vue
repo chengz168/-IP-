@@ -101,12 +101,13 @@ function handleAction(action) {
 
 <style scoped>
 .enhanced-toast {
+  --toast-accent: var(--accent);
   display: flex;
   align-items: flex-start;
   gap: 12px;
   padding: 15px 17px;
-  background: #393147;
-  border: 1px solid #8d69af;
+  background: color-mix(in srgb,var(--toast-accent) 8%,var(--panel));
+  border: 1px solid color-mix(in srgb,var(--toast-accent) 38%,var(--border));
   border-radius: 12px;
   box-shadow: 0 10px 50px rgba(0, 0, 0, 0.7);
   min-width: 320px;
@@ -122,28 +123,15 @@ function handleAction(action) {
 }
 
 .enhanced-toast.error {
-  background: #49303a;
-  border-color: #ab526e;
+  --toast-accent: var(--danger);
 }
 
 .enhanced-toast.success {
-  background: #29413d;
-  border-color: #548f79;
+  --toast-accent: var(--success);
 }
 
 .enhanced-toast.warning {
-  background: #4a3d2e;
-  border-color: #a08055;
-}
-
-.enhanced-toast.info {
-  background: #2d3548;
-  border-color: #5b7a9f;
-}
-
-.enhanced-toast.progress {
-  background: #35314a;
-  border-color: #7d6ba8;
+  --toast-accent: var(--warning);
 }
 
 .toast-icon {
@@ -170,7 +158,7 @@ function handleAction(action) {
 
 .toast-message {
   line-height: 1.6;
-  color: #f0f2fa;
+  color: var(--text);
   word-break: break-word;
 }
 
@@ -184,21 +172,21 @@ function handleAction(action) {
 .toast-progress-bar {
   flex: 1;
   height: 4px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--border);
   border-radius: 2px;
   overflow: hidden;
 }
 
 .toast-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #9657ff, #3659ff);
+  background: linear-gradient(90deg,var(--accent-strong),var(--accent));
   border-radius: 2px;
   transition: width 0.3s ease;
 }
 
 .toast-progress-text {
   font-size: var(--app-font-size-micro);
-  color: rgba(240, 242, 250, 0.8);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
   min-width: 36px;
   text-align: right;

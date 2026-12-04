@@ -19,6 +19,7 @@ import {localEnvironmentSummary,localEnvironmentBusy} from './local-environment-
 import {applyTypography} from './typography.mjs';
 import {workflowView} from '../server/workflow-view.mjs';
 import {copySourceChanged} from '../server/copy-confirmation.mjs';
+import {videoRouteConfirmationMessage} from '../server/video-route-confirmation.mjs';
 import {useNotification} from './composables/use-notification.js';
 import {useGlobalShortcuts} from './composables/use-keyboard-shortcuts.js';
 
@@ -74,6 +75,11 @@ watch(()=>({id:draft.value?.id,sourceText:draft.value?.sourceText,rewrite:draft.
 const currentWorkflow=computed(()=>{const job=state.value?.workflowJobs?.find(job=>job.draftId===draft.value?.id);if(!job)return null;const summary=state.value.taskSummaries?.find(task=>task.id===draft.value.id),saved=state.value.drafts.find(task=>task.id===draft.value.id),available=(id,type)=>{if(!id)return false;const stage=type==='image'?summary?.stages[5]:summary?.stages[4],savedId=type==='image'?saved?.cover.assetId:saved?.edit.resultId;if(id===savedId)return !!stage?.available;return state.value.assets.some(asset=>asset.id===id&&asset.type===type&&asset.size>0);};return {...job,view:workflowView(job,draft.value,{available,unsettled:summary?.unknownRuns.length?'unknown':summary?.activeRun?'running':''})};});
 const workflowLocked=computed(()=>['queued','running','stopping'].includes(currentWorkflow.value?.status));
 watch(()=>state.value?.settings.fontSize,value=>applyTypography(value),{immediate:true});
+// 弹窗和下拉菜单会挂载到应用容器外，从文档根节点继承当前主题。
+watch(()=>state.value?.settings?.theme,theme=>{
+ const root=globalThis.document?.documentElement;
+ if(root)root.dataset.theme=theme||'default';
+},{immediate:true,flush:'sync'});
 let saveTimer,pollTimer,refreshRequestVersion=0,refreshExplicitVersion=0,refreshExplicitPending=0;let chain=Promise.resolve();let lastSaved='';
 const core=d=>JSON.stringify(d?{...d,updatedAt:undefined}:null);
 
@@ -120,7 +126,29 @@ const stopping=ref(false),stopRequestedId=ref('');
 const stopPending=computed(()=>stopping.value||!!activeRecognition.value&&(stopRequestedId.value===activeRecognition.value.id||!!activeRecognition.value.cancelRequestedAt));
 watch(()=>activeRecognition.value?.id,()=>{stopRequestedId.value='';});
 async function stopRecognition(){if(!activeRecognition.value||stopPending.value)return;const id=activeRecognition.value.id;stopping.value=true;stopRequestedId.value=id;try{await call('cancelRun',{id});await refresh();}catch(e){stopRequestedId.value='';notifyError(e.message);}finally{stopping.value=false;}}
-async function startWorkflow(mode=draft.value.mode||'auto',expectedId=draft.value.id){if(busy.value||workflowLocked.value)return;try{await save();if(draft.value.id!==expectedId){notify('任务已变化，未启动其他任务的自动流程');return;}await call('startWorkflow',{id:expectedId,mode});await refresh(true);notifySuccess(mode==='background'?'已创建后台任务，可继续查看其他页面':'已启动自动串行处理');}catch(error){notifyError(String(error.message).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u,''));}}
+let workflowStarting=false;
+async function startWorkflow(mode=draft.value.mode||'auto',expectedId=draft.value.id,options={}){
+ if(busy.value||workflowLocked.value||workflowStarting)return false;
+ workflowStarting=true;
+ try{
+  await save();
+  if(draft.value.id!==expectedId){notify('任务已变化，未启动其他任务的自动流程');return false;}
+  await call('startWorkflow',{id:expectedId,mode,...options});
+  await refresh(false,{priority:'explicit'});
+  notifySuccess(options.resumeId?'已继续参考创作':options.reference?'已开始解析对标':'已启动自动处理');
+  return true;
+ }catch(error){
+  const message=String(error.message).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u,'');
+  if(message===videoRouteConfirmationMessage&&page.value==='workflow'&&draft.value.id===expectedId&&draft.value.step<3){
+   const previousStep=draft.value.step;
+   draft.value.step=3;
+   try{await save();}catch(saveError){if(draft.value.id===expectedId&&draft.value.step===3)draft.value.step=previousStep;notifyError(saveError.message);return false;}
+  }
+  notifyError(message);
+  return false;
+ }
+ finally{workflowStarting=false;}
+}
 async function stopWorkflow(){if(!currentWorkflow.value)return;try{await call('stopWorkflow',{jobId:currentWorkflow.value.id});await refresh();notify('已请求停止流程，远程结果仍按实际状态保留');}catch(error){notifyError(error.message);}}
 
 // 全局快捷键
@@ -144,10 +172,10 @@ const menuItems=[['new','新工作流','House'],['old','旧工作流','FlaskConi
 </script>
 <template>
   <div class="app studio-app" :data-size="state?.settings?.fontSize||'comfortable'" :data-theme="state?.settings?.theme||'default'">
-    <header class="titlebar"><div class="brand"><span class="brand-symbol"><I name="Play" :size="23"/></span><strong>轻语IP</strong></div><div class="titlebar-spacer"></div><button v-if="activated" class="environment-title-button" :class="state.localEnvironment?.status" :title="environmentLabel+'，点击查看详情'" :aria-label="environmentLabel+'，查看本地环境'" @click="environmentDialog=true"><I :name="localEnvironmentBusy(state.localEnvironment)?'LoaderCircle':'Monitor'" :class="{spin:localEnvironmentBusy(state.localEnvironment)}" :size="16"/><span>{{environmentLabel}}</span></button><div v-if="activated&&draft" class="workspace-task-context"><span>当前创作</span><strong :title="draft.title">{{draft.title||'未命名任务'}}</strong><small :class="{'save-error':saveState==='保存失败'}" role="status">{{saveState}}</small></div><button v-if="activated" class="user-button" @click="showDialog('本地用户','当前为独立本地工作台。模型服务请在设置中配置，发布平台账号需要单独连接。')"><span class="avatar">L</span>本地用户<I name="ChevronDown" :size="15"/></button><div class="window-actions"><button aria-label="最小化" @click="desktop?.window('minimize')"><I name="Minus" :size="18"/></button><button aria-label="最大化或还原" @click="desktop?.window('maximize')"><I name="Square" :size="16"/></button><button class="close" aria-label="关闭窗口" @click="closeWindow"><I name="X" :size="20"/></button></div></header>
+    <header class="titlebar"><div class="brand"><span class="brand-symbol"><I name="Play" :size="23"/></span><strong>轻语IP</strong></div><div class="titlebar-spacer"></div><button v-if="activated" class="environment-title-button" :class="state.localEnvironment?.status" :title="environmentLabel+'，点击查看详情'" :aria-label="environmentLabel+'，查看本地环境'" @click="environmentDialog=true"><I :name="localEnvironmentBusy(state.localEnvironment)?'LoaderCircle':'Monitor'" :class="{spin:localEnvironmentBusy(state.localEnvironment)}" :size="16"/><span>{{environmentLabel}}</span></button><div v-if="activated&&draft" class="workspace-task-context"><span>当前创作</span><strong :title="draft.title">{{draft.title||'未命名任务'}}</strong><small :class="{'save-error':saveState==='保存失败'}" role="status">{{saveState}}</small></div><WorkspaceNavigation v-if="activated" :page="page" :view="view" :open="menu" @update:open="menu=$event"/><div class="window-actions"><button aria-label="最小化" @click="desktop?.window('minimize')"><I name="Minus" :size="18"/></button><button aria-label="最大化或还原" @click="desktop?.window('maximize')"><I name="Square" :size="16"/></button><button class="close" aria-label="关闭窗口" @click="closeWindow"><I name="X" :size="20"/></button></div></header>
     <div v-if="state&&!activated" class="release-screen"><ActivationDialog :license="state.license" @activated="licenseActivated"/></div>
-    <aside v-if="activated&&page==='workflow'&&!wizardVisible&&missingEnvironment.length" class="environment-reminder" aria-label="待配置的创作环境"><div><strong>部分创作能力暂不可用</strong><span>{{missingEnvironment.map(item=>item.name+'（'+(item.status==='startable'?'可一键启动':'缺失')+'）').join('、')}}</span><p v-if="environmentError">{{environmentError}}</p></div><button @click="wizardAccepted=false">查看环境检查</button><button @click="wizardSettings('models')">去设置</button></aside>
-    <div v-if="activated&&state&&draft" class="studio-workspace"><WorkspaceNavigation :page="page" :view="view"/><main :class="{'management-main':page!=='workflow'}" @click="menu=false"><nav v-if="page!=='workflow'" class="page-navigation" aria-label="页面导航"><button class="page-back" :title="'返回'+backLabel" :aria-label="'返回'+backLabel" @click="goBack"><I name="ArrowLeft" :size="18"/><span>返回{{backLabel}}</span></button></nav><FirstRunWizard v-if="wizardVisible" :report="environmentReport" :busy="environmentChecking" :error="environmentError" @check="checkEnvironment()" @start="checkEnvironment(true)" @settings="wizardSettings" @complete="enterCreation"/><Workflow v-else-if="page==='workflow'&&view==='new'" :view="view"/><LegacyWorkflow v-else-if="page==='workflow'"/><SettingsView v-else-if="page==='settings'" :initial-tab="settingsInitialTab"/><TaskCenter v-else-if="page==='tasks'"/><div v-else-if="page==='help'" class="help-page"><h1>使用帮助</h1><article class="card"><h2>从文案到视频，按步骤完成创作</h2><ol><li>学习对标：导入或填写原文，建立任务。</li><li>改写文案：配置模型后生成，或直接填写并确认最终文案。</li><li>声音生成：选择服务音色，或导入已有音频。</li><li>视频生成：接入口型服务，或导入已有视频进入剪辑。</li><li>网感剪辑：导入SRT字幕，配置标题、音量与背景音乐，生成实际视频。</li><li>标题封面：调整模板、背景、文字与遮罩，导出PNG封面。</li><li>一键发布：编辑发布信息，导出发布包。平台连接完成后再进行发布验收。</li></ol><p>模型未配置时不会返回模拟结果。任务和资源保存在本地，原软件保持独立。</p><button class="primary" @click="navigate('settings')">配置模型与媒体工具</button></article><article class="card"><h2>参考与开发进度</h2><p>本地版本 0.1.1 · 参考界面 轻语IP 8.4.0</p><p>拆解证据、教程采样和实现设计已保存在项目的 docs 与 evidence 目录中。</p></article></div><Resources v-else :page="page"/></main></div>
+    <aside v-if="activated&&page==='workflow'&&!wizardVisible&&missingEnvironment.length" class="environment-reminder" aria-label="待配置的创作环境"><div><strong>部分创作能力尚未就绪</strong><span>{{missingEnvironment.map(item=>item.name+'（'+(item.status==='startable'?'可一键启动':item.status==='configured'?'待验证':'缺失')+'）').join('、')}}</span><p v-if="environmentError">{{environmentError}}</p></div><button @click="wizardAccepted=false">查看环境检查</button><button @click="wizardSettings(missingEnvironment.some(item=>['media','fonts'].includes(item.id))?'general':'models')">去设置</button></aside>
+    <div v-if="activated&&state&&draft" class="studio-workspace"><main :class="{'management-main':page!=='workflow'}" @click="menu=false"><nav v-if="page!=='workflow'" class="page-navigation" aria-label="页面导航"><button class="page-back" :title="'返回'+backLabel" :aria-label="'返回'+backLabel" @click="goBack"><I name="ArrowLeft" :size="18"/><span>返回{{backLabel}}</span></button></nav><FirstRunWizard v-if="wizardVisible" :report="environmentReport" :busy="environmentChecking" :error="environmentError" @check="checkEnvironment()" @start="checkEnvironment(true)" @settings="wizardSettings" @complete="enterCreation"/><Workflow v-else-if="page==='workflow'&&view==='new'" :view="view"/><LegacyWorkflow v-else-if="page==='workflow'"/><SettingsView v-else-if="page==='settings'" :initial-tab="settingsInitialTab"/><TaskCenter v-else-if="page==='tasks'"/><div v-else-if="page==='help'" class="help-page"><h1>使用帮助</h1><article class="card"><h2>从文案到视频，按步骤完成创作</h2><ol><li>学习对标：导入或填写原文，建立任务。</li><li>改写文案：配置模型后生成，或直接填写并确认最终文案。</li><li>声音生成：选择服务音色，或导入已有音频。</li><li>视频生成：接入口型服务，或导入已有视频进入剪辑。</li><li>网感剪辑：导入SRT字幕，配置标题、音量与背景音乐，生成实际视频。</li><li>标题封面：调整模板、背景、文字与遮罩，导出PNG封面。</li><li>一键发布：编辑发布信息，导出发布包。平台连接完成后再进行发布验收。</li></ol><p>模型未配置时不会返回模拟结果。任务和资源保存在本地，原软件保持独立。</p><button class="primary" @click="navigate('settings')">配置模型与媒体工具</button></article><article class="card"><h2>参考与开发进度</h2><p>本地版本 0.1.1 · 参考界面 轻语IP 8.4.0</p><p>拆解证据、教程采样和实现设计已保存在项目的 docs 与 evidence 目录中。</p></article></div><Resources v-else :page="page"/></main></div>
     <div v-else-if="!state||(activated&&!draft)" class="startup"><I name="LoaderCircle" :size="32" class="spin"/><p>正在读取本地工作台…</p><button @click="refresh(true).catch(e=>notifyError(e.message))">重新读取</button></div>
     <EnhancedToast
       v-if="toast"

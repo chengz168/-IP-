@@ -29,6 +29,163 @@ function fixture(t,provider={}){
  return {root,draft,store,generator,studio,runtime,providers,calls,info,plan,reference};
 }
 
+function imageReviewer(f,review){
+ f.store.data.settings.provider.textRoles={enabled:true,review:{baseUrl:'https://review.invalid/v1',model:'gemini-test'}};
+ const translate=f.providers.text;
+ f.providers.text=async(system,user,ctx,options)=>{
+  if(options.role!=='review')return translate(system,user,ctx,options);
+  const execution=JSON.parse(user.split('\n\n')[1]);
+  const denial=await review(execution);
+  return {text:JSON.stringify({approved:!denial,score:denial?40:94,summary:denial||'提示词可执行',issues:denial?[{id:'conflict',severity:'blocking',description:denial,location:'user'}]:[],warnings:[],suggestions:[]}),requestId:'image-review-id',request:{model:'gemini-test',protocol:'compatible'}};
+ };
+}
+
+test('批量生图逐项审查SDXL实际正负向，第二项拒绝时只提交第一项与第三项',async t=>{
+ const f=fixture(t,{storyImagePromptLanguage:'english'}),seen=[];
+ f.draft.story.assets[1].name='需要单独审核的柜子';
+ imageReviewer(f,execution=>{
+  seen.push(execution);
+  assert.equal(f.calls.submits.length,seen.length===3?1:seen.length-1);
+  assert.match(execution.positive,/One white low cabinet/);
+  assert.match(execution.negative,/watermark.*potted plants, keys, boxes/);
+  return seen.length===2?'第二项要求互相矛盾':null;
+ });
+ const review=f.providers.text,logged=new WeakMap();
+ f.providers.text=async(system,user,ctx,options)=>{
+  const requestId=options.role==='review'?'审核-'+(seen.length+1):'翻译-'+(seen.length+1);
+  const modelCalls=[...(logged.get(ctx.checkpoint)||[]),{requestId}];
+  logged.set(ctx.checkpoint,modelCalls);
+  ctx.checkpoint({modelCalls});
+  return review(system,user,ctx,options);
+ };
+ const result=await f.studio.generateAssetImages({id:'draft',assetIds:['a','b','c']});
+ assert.deepEqual(result.items.map(item=>item.status),['succeeded','failed','succeeded']);
+ for(const [submitted,index] of f.calls.submits.map((row,i)=>[row,i*2])){
+  assert.equal(submitted.graph['2'].inputs.text,seen[index].positive);
+  assert.equal(submitted.graph['3'].inputs.text,seen[index].negative);
+  assert.equal(result.items[index].imagePreflight.promptExpertReview.executionRequestHash,graphSignature(seen[index]));
+  assert.equal(result.items[index].imagePreflight.promptExpertReview.claudeReview.model,'gemini-test');
+  assert.deepEqual(result.items[index].remote.input,result.items[index].input);
+  assert.deepEqual(result.items[index].remote.modelExecution.promptSource,{
+   compilerVersion:result.items[index].input.promptCompilerVersion,skills:[]
+  });
+  assert.equal(result.items[index].imagePreflight.promptExpertReview.sourceSnapshot.skillIds,undefined);
+ }
+ assert(result.items[1].evidence?.promptExpertReview);
+ for(const [index,item] of result.items.entries()){
+  assert.deepEqual(item.modelCalls.map(call=>call.requestId),['翻译-'+(index+1),'审核-'+(index+1)]);
+  assert.equal(item.imagePreflight?.modelCalls,undefined);
+ }
+});
+
+test('镜头图片记录送入生成节点的预设技能，纯资产图不继承计划技能',async t=>{
+ const f=fixture(t);
+ const input=f.plan();
+ const planned=input.creativePreset.skills;
+ assert(planned.length>0);
+ const events=[];
+ const ctx={remote:(id,remote)=>events.push({id,remote:structuredClone(remote)})};
+ await f.generator.image(input,ctx);
+ assert(!f.calls.submits[0].graph['2'].inputs.text.includes('本阶段制作技能'));
+ assert.deepEqual(events.at(-1).remote.modelExecution.promptSource,{compilerVersion:input.promptCompilerVersion,skills:[]});
+
+ const {assetDefinition,...shotInput}=input;
+ await f.generator.image({...shotInput,target:{kind:'shot'}},ctx);
+ assert.match(f.calls.submits[1].graph['2'].inputs.text,/本阶段制作技能/);
+ assert.deepEqual(events.at(-1).remote.modelExecution.promptSource,{
+  compilerVersion:input.promptCompilerVersion,skills:planned.map(({id,version})=>({id,version})),
+  presetId:input.creativePreset.id,presetVersion:input.creativePreset.version,presetInput:'direct'
+ });
+});
+
+test('SDXL翻译回执保存实际技能，生图审核拒绝后仍能核对原请求',async t=>{
+ const {Providers}=require('../server/providers.cjs');
+ const {createHash}=require('node:crypto');
+ const f=fixture(t,{storyImagePromptLanguage:'english',baseUrl:'http://127.0.0.1:11434',model:'local-translator',textProtocol:'ollama'});
+ const provider=new Providers(f.store);
+ const bodies=[];
+ provider.request=async(url,options)=>{
+  assert.equal(url,'http://127.0.0.1:11434/api/chat');
+  bodies.push(options.body);
+  return {json:async()=>({id:'sdxl-translation-'+bodies.length,message:{content:JSON.stringify({prompt:'A white cabinet.',negativePrompt:'Plants.'})}})};
+ };
+ f.providers.text=provider.text.bind(provider);
+ imageReviewer(f,()=> '图片构图未过审');
+ const assetInput=f.plan(),{assetDefinition,...shotInput}=assetInput;
+ const skills=shotInput.creativePreset.skills.map(({id,version})=>({id,version}));
+ assert(skills.length>0);
+ for(const [index,input] of [assetInput,{...shotInput,target:{kind:'shot'}}].entries()){
+  await assert.rejects(
+   f.runtime.run('story-image','draft',{},ctx=>f.generator.image(input,{...ctx,assertImageSource(){}})),
+   /图片构图未过审/
+  );
+  const body=bodies[index];
+  assert.equal(JSON.parse(body).messages.at(-1).content.includes('本阶段制作技能'),index===1);
+  const [translation]=f.store.data.runs[0].checkpoint.modelCalls;
+  assert.equal(translation.phase,'returned');
+  assert.equal(translation.requestId,'sdxl-translation-'+(index+1));
+  assert.equal(translation.requestHash,createHash('sha256').update(body).digest('hex'));
+  assert.equal(translation.promptSource.compilerVersion,'sdxl-translation-v2');
+  assert.equal(translation.promptSource.stage,'image-translation');
+  assert.deepEqual(translation.promptSource.skills,index===1?skills:[]);
+  assert.equal(translation.promptSource.presetInput,'translation-source');
+ }
+ assert.equal(f.calls.submits.length,0);
+});
+
+test('SDXL局部重绘拒绝后不会准备或上传参考图，也不会提交生成',async t=>{
+ const f=fixture(t),input=f.plan(),reference=f.reference(),info=f.info;
+ input.references=[reference];
+ input.imageEditRegion={x:.2,y:.2,width:.2,height:.2};
+ f.generator.comfy.json=async()=>({...info(),VAEEncodeForInpaint:{},LoadImageMask:{},ImageScale:{},ImageCompositeMasked:{}});
+ f.generator.preparePrimary=async()=>assert.fail('拒绝后不应准备参考图');
+ imageReviewer(f,execution=>{
+  assert.match(execution.positive,/局部重绘目标/);
+  assert.match(execution.negative,/rectangular patch/);
+  assert.deepEqual(execution.region,input.imageEditRegion);
+  return '选区要求互相矛盾';
+ });
+ await assert.rejects(f.generator.image(input,{assertImageSource(){}}),/选区要求互相矛盾/);
+ assert.equal(f.calls.uploads.length,0);
+ assert.equal(f.calls.submits.length,0);
+});
+
+for(const change of ['审核拒绝','首帧变动','换审核模型','换视频路线','取消'])test('H3首帧'+change+'时不上传也不提交',async t=>{
+ const f=fixture(t),reference=f.reference(),controller=new AbortController();
+ const input={prompt:'窗边的人拿起一本书',aspect:'9:16',duration:4,image:{assetId:reference.assetId}};
+ let reviewed=false;
+ imageReviewer(f,execution=>{
+  reviewed=true;
+  assert.equal(execution.mode,'first-frame');
+  assert.match(execution.prompt,/窗边的人拿起一本书/);
+  assert.equal(execution.references[0].assetId,reference.assetId);
+  if(change==='首帧变动')fs.writeFileSync(f.store.asset(reference.assetId).path,'改过的首帧');
+  if(change==='换审核模型')f.store.data.settings.provider.textRoles.review.model='other';
+  if(change==='换视频路线')f.store.data.settings.provider.storyVideoProtocol='comfy-wan22';
+  if(change==='取消')controller.abort();
+  return change==='审核拒绝'?'镜头动作冲突':null;
+ });
+ await assert.rejects(f.generator.video(input,{assertVideoSource(){},signal:controller.signal}),/镜头动作冲突|参考图片|配置|abort/i);
+ assert(reviewed);
+ assert.equal(f.calls.uploads.length,0);
+ assert.equal(f.calls.submits.length,0);
+});
+
+for(const change of ['图片文件','审核模型','取消'])test('云端参考图预审中变更'+change+'时不提交图片',async t=>{
+ const f=fixture(t,{storyImageProtocol:'compatible',storyImageModel:'cloud-a',storyImageBaseUrl:'https://image.invalid/v1'}),input=f.plan(),reference=f.reference(),controller=new AbortController();
+ input.references=[reference];
+ imageReviewer(f,execution=>{
+  assert.match(execution.positive,/Reference images in order: scene 参考场景/);
+  assert.deepEqual(execution.references.map(row=>[row.assetId,row.used]),[['reference',true]]);
+  if(change==='图片文件')fs.writeFileSync(f.store.asset('reference').path,'不同参考字节');
+  if(change==='审核模型')f.store.data.settings.provider.textRoles.review.model='different';
+  if(change==='取消')controller.abort();
+ });
+ await assert.rejects(f.generator.image(input,{signal:controller.signal,assertImageSource(){},remote(){assert.fail('从未开始提交');}}),/参考图片|审核模型|abort/i);
+ assert.equal(f.calls.headers.length,0);
+ assert.equal(f.calls.requests.length,0);
+});
+
 test('缺省或空局部负向保持原SDXL文生图与图生图的固定签名',()=>{
  const text=imageGraph({prompt:'fixed baseline',seed:42}),guided=imageGraph({prompt:'fixed baseline',seed:42,image:'reference.png'});
  assert.equal(graphSignature(text),'2f1a50d1a019f203684444cb3a7aeb87edbb2f4614b00e41ed9b2841ce9384cd');
@@ -183,6 +340,21 @@ test('真实FFmpeg收片保留v2来源、计划和实际提交关联，内容质
  const result=await f.studio.generateImage({id:'draft',assetId:'a'}),run=f.store.data.runs[0],generation=result.material.storyGeneration;
  assert.equal(run.status,'succeeded');assert.equal(generation.qualityAccepted,false);assert.equal(generation.imagePromptCompilation.version,2);assert.equal(generation.imagePromptCompilation.qualityAccepted,false);assert.deepEqual(generation.generationPlan,run.parameters.input.generationPlan);assert.deepEqual(generation.modelExecution,run.remote.modelExecution);assert.deepEqual(result.candidate.modelExecution,generation.modelExecution);assert.equal(generation.promptCompilation.inputHash,run.parameters.input.promptCompilation.inputHash);assert.equal(generation.modelExecution.promptId,run.remoteId);assert.equal(generation.graphSha256,run.remote.graphSha256);assert.match(generation.outputSha256,/^[a-f0-9]{64}$/);assert.equal(result.material.width,768);assert.equal(result.material.height,1344);
  assert.equal(fs.readdirSync(f.root).filter(n=>n.startsWith('.story-')).length,0);
+});
+
+test('已预审的图片收片登记审核模型和实际输出哈希，仍等待人工验收',async t=>{
+ const f=fixture(t),ppm=Buffer.concat([Buffer.from('P6\n64 48\n255\n'),Buffer.alloc(64*48*3,100)]);
+ imageReviewer(f,()=>null);
+ f.generator.comfy.request=async()=>({ok:true,arrayBuffer:async()=>ppm});
+ f.generator.waitComfy=async(id,remote)=>f.generator.collectComfy({filename:'isolated.png',type:'output'},id,{...remote,modelExecution:{...remote.modelExecution,phase:'completed'}});
+ const result=await f.studio.generateImage({id:'draft',assetId:'a'});
+ const generation=result.material.storyGeneration,review=result.candidate.promptExpertReview;
+ assert.equal(review.claudeReview.model,'gemini-test');
+ assert.equal(review.executionReceipt.outputHash,generation.outputSha256);
+ assert.equal(review.executionReceipt.requestHash,generation.modelExecution.requestHash);
+ assert.equal(result.candidate.promptCompilation.inputHash,generation.modelExecution.compilationHash);
+ assert.equal(review.qualityGate.evidence.manualReview,false);
+ assert.equal(review.qualityGate.passed,false);
 });
 
 test('提交意图落盘失败时不发模型请求',async t=>{

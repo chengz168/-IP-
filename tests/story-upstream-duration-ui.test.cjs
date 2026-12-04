@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=req
 const filename=path.resolve(__dirname,'../src/components/StoryStudio.vue');
 let fixtureId=0;
 async function fixture(t,options={}){
- const helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')};
+ const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  const story={version:1,revision:2,sourceMode:'upstream',sourceText:'这是已经确认的非口播创作文案。',episodeCount:options.episodeCount||1,episodeDuration:60,narrationMode:options.narrationMode||'upstream',aspect:'9:16',style:'自然写实',instructions:'',assets:[],episodes:options.withEpisode?[{id:'episode',title:'当前集',text:'这是已经确认的非口播创作文案。',narrationAssetId:options.independentNarration?'independent-audio':'',resultId:'selected-result',shots:[{id:'shot',text:'已确认镜头',duration:60,assetIds:[],images:[{id:'selected-image',status:'ready'}],videos:[{id:'selected-video',status:'ready'}],selectedImageId:'selected-image',selectedVideoId:'selected-video'}]}]:[]};
  if(options.multipleEpisodes)story.episodes=[...story.episodes,{id:'episode-2',text:'第二集',shots:[]}];
  story.episodesSourceHash=await helpers.storyEpisodeFingerprint(story);
@@ -16,7 +16,7 @@ async function fixture(t,options={}){
  const source=sfc.compileScript(descriptor,{id:'story-upstream-duration-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
  const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)];
  const values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},async(action,payload)=>{calls.push({action,payload});throw Error('本次时长设置不应调用媒体或服务接口');},id=>id,()=>1,()=>{},...Object.values(helpers)];
- const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech',...names,source)({},{},{},...values),vm=scope.run(()=>component.setup({productMode:!!options.productMode},{expose(){}}));
+ const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech','StorySplitHistory',...names,source)({},{},{},{},...values),vm=scope.run(()=>component.setup({productMode:!!options.productMode},{expose(){}}));
  t.after(()=>{scope.stop();helpers.storyUiDrafts.delete(id);});await vue.nextTick();
  async function settleFingerprint(){const expected=await helpers.storyEpisodeFingerprint(vm.story.value);for(let turn=0;turn<20&&vm.inputFingerprint.value!==expected;turn++)await new Promise(setImmediate);assert.equal(vm.inputFingerprint.value,expected);}
  await settleFingerprint();return{vm,draft,state,busy,workflowLocked,calls,notices,descriptor,settleFingerprint};

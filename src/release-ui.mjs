@@ -14,7 +14,7 @@ export const environmentCategories=[
 ];
 export function environmentItems(report){
  return environmentCategories.map(category=>{
-  const item=report?.items?.find(item=>item.id===category.id),status=['ready','missing','startable'].includes(item?.status)?item.status:'missing';
+  const item=report?.items?.find(item=>item.id===category.id),status=['ready','configured','missing','startable'].includes(item?.status)?item.status:'missing';
   return {...category,status,message:releaseMessage(item?.message,item?'请按下方指引检查设置后重试。':'尚未取得检查结果，请重新检查。'),guide:releaseMessage(item?.guide,category.guide)};
  });
 }

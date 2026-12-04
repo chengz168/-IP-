@@ -1,7 +1,7 @@
 {
   "executedExternalScripts": false,
   "schemaVersion": 1,
-  "checkedDate": "2026-11-23",
+  "checkedDate": "2026-12-02",
   "sources": [
     {
       "name": "video-design",
@@ -26,6 +26,54 @@
       "checkedDate": "2026-11-23",
       "license": "MIT",
       "repository": "AgriciDaniel/claude-ads"
+    },
+    {
+      "name": "viral-short-form",
+      "url": "https://raw.githubusercontent.com/vyralcontent/content-skills/349e495d97029a3e6303a7510e3f39c73f36d8fe/skills/viral-short-form/SKILL.md",
+      "id": "github-viral-short-form",
+      "path": "skills/viral-short-form/SKILL.md",
+      "distribution": "中文方法适配，分发时保留许可通知",
+      "sha256": "d6563c8c5b4231ef18729bbd4b2888badb376962d23ce7ae62b3220608834d28",
+      "commit": "349e495d97029a3e6303a7510e3f39c73f36d8fe",
+      "checkedDate": "2026-12-02",
+      "license": "MIT",
+      "repository": "vyralcontent/content-skills"
+    },
+    {
+      "name": "viral-hooks",
+      "url": "https://raw.githubusercontent.com/vyralcontent/content-skills/349e495d97029a3e6303a7510e3f39c73f36d8fe/skills/viral-hooks/SKILL.md",
+      "id": "github-viral-hooks",
+      "path": "skills/viral-hooks/SKILL.md",
+      "distribution": "中文方法适配，分发时保留许可通知",
+      "sha256": "4a9548a9c90623d424dc7ea0e1a5d62519eef610c59283575d7929c394b9ebb9",
+      "commit": "349e495d97029a3e6303a7510e3f39c73f36d8fe",
+      "checkedDate": "2026-12-02",
+      "license": "MIT",
+      "repository": "vyralcontent/content-skills"
+    },
+    {
+      "name": "viral-tiktok-content",
+      "url": "https://raw.githubusercontent.com/vyralcontent/content-skills/349e495d97029a3e6303a7510e3f39c73f36d8fe/skills/viral-tiktok-content/SKILL.md",
+      "id": "github-viral-tiktok",
+      "path": "skills/viral-tiktok-content/SKILL.md",
+      "distribution": "中文方法适配，分发时保留许可通知",
+      "sha256": "526b97eb6eef87a65686d2fe9525aff6a3aaa7fa2684b0c8052af965464b50c6",
+      "commit": "349e495d97029a3e6303a7510e3f39c73f36d8fe",
+      "checkedDate": "2026-12-02",
+      "license": "MIT",
+      "repository": "vyralcontent/content-skills"
+    },
+    {
+      "name": "video-director",
+      "url": "https://raw.githubusercontent.com/salomonMuriel/media-production-skills/6ba42845c9d355776fb10091e47ee32e035509fc/skills/video-director/SKILL.md",
+      "id": "github-video-director",
+      "path": "skills/video-director/SKILL.md",
+      "distribution": "中文方法适配，分发时保留许可通知",
+      "sha256": "26a3f9d09b0362a2df2d913b08f87a37ac2b3d9a15a6329f3c65e58deb452b3d",
+      "commit": "6ba42845c9d355776fb10091e47ee32e035509fc",
+      "checkedDate": "2026-12-02",
+      "license": "MIT",
+      "repository": "salomonMuriel/media-production-skills"
     }
   ]
 }

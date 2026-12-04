@@ -57,6 +57,52 @@ test('真实后审证据、技能来源和声音版本能够展示，待人工�
  assert.equal(voice.prompt.version,'8');
 });
 
+test('前置审核回执使用统一 model 字段时，界面仍显示实际审核模型和请求回执',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const review=normalizePromptExpertReview({
+  stage:'rewrite',
+  model:{name:'doubao-seed-2-1-pro-260915',protocol:'compatible'},
+  prompt:{compiled:'请保留事实'},
+  qualityGate:{passed:false,needs:['待人工质量复核']},
+  claudeReview:{model:'gemini-3.8-flash',protocol:'compatible',requestId:'review-123',reviewedAt:'2026-12-03T12:00:00.000Z',review:{score:91,approved:true,issues:[],warnings:[],suggestions:[],summary:'可提交'}}
+ });
+ assert.equal(review.claudeReview.model,'gemini-3.8-flash');
+ assert.equal(review.claudeReview.protocol,'compatible');
+ assert.equal(review.claudeReview.requestId,'review-123');
+});
+
+test('同一运行参数和输出中的同一审查记录只展示一次并采用最新回执',async()=>{
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ const base={id:'same-review',stage:'rewrite',model:{name:'doubao'},qualityGate:{passed:false,needs:['待审核']}};
+ const audited={...base,claudeReview:{model:'gemini-latest',protocol:'compatible',requestId:'latest-review',review:{score:90,approved:true,issues:[],warnings:[],suggestions:[],summary:'已审查'}}};
+ const rows=promptExpertHistory({runs:[{id:'rewrite-run',draftId:'task',type:'rewrite',status:'succeeded',parameters:{promptExpertReview:base},output:{promptExpertReview:audited}}]},{id:'task'},1);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].claudeReview.model,'gemini-latest');
+ assert.equal(rows[0].claudeReview.requestId,'latest-review');
+});
+
+test('剪辑进程失败时展示真实执行计划，合成成功时优先保留产物复核',async()=>{
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ const draft={id:'draft'};
+ const queued={id:'queued',stage:'edit',model:{name:'render',protocol:'workflow'}};
+ const execution={id:'execution',stage:'edit',model:{name:'FFmpeg / libx264',protocol:'ffmpeg'},prompt:{version:'render-execution-review-v1'},executionRenderPlan:{expectedDuration:2},qualityGate:{passed:false,needs:['待核对音视频']}};
+ const failed={id:'failed',type:'render',status:'failed',draftId:draft.id,parameters:{promptExpertReview:queued},checkpoint:{promptExpertReview:execution}};
+ const rows=promptExpertHistory({runs:[failed]},draft,4);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].model.name,'FFmpeg / libx264');
+ assert.equal(rows[0].prompt.version,'render-execution-review-v1');
+ assert.equal(rows[0].qualityGate.passed,false);
+ const manual={...failed,parameters:{promptExpertReview:{...queued,model:{name:'render',protocol:''}}}};
+ const manualRows=promptExpertHistory({runs:[manual]},draft,4);
+ assert.deepEqual(manualRows.map(row=>row.model.name),['FFmpeg / libx264']);
+ const earlyFailure={...manual,checkpoint:{}};
+ assert.deepEqual(promptExpertHistory({runs:[earlyFailure]},draft,4).map(row=>row.model.name),['render']);
+ const completed={...failed,status:'succeeded',output:{promptExpertReview:{...execution,qualityGate:{passed:false,needs:['待人工复核'],evidence:{modelExecuted:true,outputHash:'a'.repeat(64),manualReview:false}}}}};
+ const result=promptExpertHistory({runs:[completed]},draft,4);
+ assert.equal(result.length,1);
+ assert(result[0].qualityGate.evidence.some(item=>item.label.includes('真实输出哈希')));
+});
+
 test('提示词专家面板与模型面板模板可编译，保留无记录状态和动作入口',()=>{
  for(const file of ['src/components/PromptExpertPanel.vue','src/components/WorkflowModels.vue']){
   const filename=path.resolve(__dirname,'..',file);

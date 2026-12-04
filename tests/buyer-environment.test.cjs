@@ -15,11 +15,46 @@ test('仅文案服务就绪可开始，缺失可选能力保留各自指引',asy
 test('可连接但未安装当前模型不能当作文案就绪',async()=>{
  const input=fixture();input.providers.test=async()=>({models:['其他模型']});const report=await buyerEnvironment(input);assert.equal(report.canCreate,false);assert.equal(report.items[0].status,'missing');assert.match(report.items[0].message,/未查到/);
 });
+test('分阶段文案链启用时按文案创作角色的服务和模型判断环境就绪',async()=>{
+ const input=fixture(),provider=input.store.data.settings.provider,calls=[];
+ Object.assign(provider,{textRoles:{enabled:true,copy:{protocol:'compatible',baseUrl:'https://copy.example.invalid/v1',model:'copy-model'}}});
+ input.providers.test=async(_context,options)=>{calls.push(options);return {models:['copy-model'],model:'copy-model'};};
+ const report=await buyerEnvironment(input);
+ assert.deepEqual(calls,[{role:'copy'}]);assert.equal(report.items[0].status,'ready');assert.equal(report.canCreate,true);
+});
 test('连接失败只在已有本地启动配置通过时标可启动，不伪造就绪',async()=>{
  const input=fixture();input.providers.test=async()=>{throw Error('连接失败');};input.localEnvironment.descriptors=()=>[{kind:'ollama',local:true}];input.localEnvironment.launchSpec=()=>({});let report=await buyerEnvironment(input);assert.equal(report.items[0].status,'startable');assert.equal(report.canCreate,false);input.localEnvironment.launchSpec=()=>{throw Error('配置缺失');};report=await buyerEnvironment(input);assert.equal(report.items[0].status,'missing');
 });
 test('单项ASR或字体文件预检失败不阻止其他能力出结果',async()=>{
  const input=fixture();input.providers.localAsr=()=>({options:()=>{throw Error('模型不存在');}});input.subtitleFonts.list=()=>{throw Error('字体目录不可读');};const report=await buyerEnvironment(input);assert.equal(report.items[1].status,'missing');assert.equal(report.items[5].status,'missing');assert.equal(report.canCreate,true);
+});
+test('已配置但未实测的云端能力标记为待验证，不冒充缺失或就绪',async()=>{
+ const input=fixture();
+ Object.assign(input.store.data.settings.provider,{asrProtocol:'compatible',asrBaseUrl:'https://asr.example.invalid/v1',asrModel:'asr-model',ttsProtocol:'compatible',ttsBaseUrl:'https://tts.example.invalid/v1',ttsModel:'tts-model',avatarProtocol:'compatible',avatarUrl:'https://avatar.example.invalid/submit'});
+ const report=await buyerEnvironment(input);
+ for(const id of ['asr','tts','avatar']){const item=report.items.find(row=>row.id===id);assert.equal(item.status,'configured');assert.match(item.message,/已配置|已填写/);}
+});
+test('向导按已选 VoiceStudio 的只读检查呈现配音状态',async()=>{
+ const input=fixture(),provider=input.store.data.settings.provider;
+ Object.assign(provider,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900',voiceStudioModel:'omnivoice',voiceStudioVoice:'voice-c'});
+ let result={ready:true};
+ input.providers.localVoiceStudio=()=>({check:async(config,ctx)=>{
+  assert.equal(config,provider);assert(ctx.signal instanceof AbortSignal);return result;
+ }});
+ const item=async()=>(await buyerEnvironment(input)).items.find(row=>row.id==='tts');
+ const ready=await item();
+ assert.equal(ready.status,'ready');assert.equal(ready.inferenceVerified,false);
+ result={status:'unavailable',ready:false,issues:['内部日志可能含私有信息']};
+ const missing=await item();
+ assert.equal(missing.status,'missing');assert.match(missing.guide,/VoiceStudio/);
+ assert.doesNotMatch(missing.message,/内部日志/);
+});
+test('媒体工具配置路径失效但可自动发现时保留可用状态并给出修复提示',async()=>{
+ const input=fixture();
+ input.media.binaries=()=>({ffmpeg:'D:/MiniMax Design/current/resources/ffmpeg/ffmpeg.exe',ffprobe:'D:/MiniMax Design/current/resources/ffmpeg/ffprobe.exe',ffmpegAutoDetected:true,ffprobeAutoDetected:true});
+ input.media.check=async()=>({ffmpeg:'ffmpeg',ffprobe:'ffprobe'});
+ const item=(await buyerEnvironment(input)).items.find(row=>row.id==='media');
+ assert.equal(item.status,'ready');assert.match(item.message,/自动发现/);assert.equal(item.resolvedPaths.autoDetected,true);
 });
 function h3Fixture(){
  const input=fixture();Object.assign(input.store.data.settings.provider,{avatarProtocol:'comfy-h3',avatarUrl:'http://127.0.0.1:8188'});
@@ -101,8 +136,4 @@ test('买家错误保留中文可执行提示，过滤路径堆栈和纯技术�
  assert.equal(buyerErrorMessage(new Error('软件未激活，请先输入激活码')),'软件未激活，请先输入激活码');
  for(const value of [undefined,'ENOENT','读取失败 C:\\私有目录\\model.bin','读取失败 \\\\server\\secret','失败\n    at private (main.cjs:23:1)','失败 Traceback:']){const message=buyerErrorMessage(value);assert.match(message,/请检查/);assert(!/C:|server|Traceback|ENOENT|main.cjs/.test(message));}
  assert.equal(buyerErrorMessage('第一行\n请重试'),'第一行 请重试');
-});
-
-test('向导按 VoiceStudio 地址、模型和音色报告配音服务状态',async()=>{
- const input=fixture(),provider=input.store.data.settings.provider;Object.assign(provider,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900',voiceStudioModel:'omnivoice',voiceStudioVoice:'voice-c'});let checked={ready:true};input.providers.localVoiceStudio=()=>({check:async(config,ctx)=>{assert.equal(config,provider);assert(ctx.signal instanceof AbortSignal);return checked;}});let item=async()=>(await buyerEnvironment(input)).items.find(row=>row.id==='tts');let result=await item();assert.equal(result.status,'ready');assert.equal(result.inferenceVerified,false);checked={ready:false};result=await item();assert.equal(result.status,'missing');assert.match(result.guide,/VoiceStudio/);
 });

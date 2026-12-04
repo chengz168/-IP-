@@ -20,8 +20,8 @@ const runTypesByStep={
  1:new Set(['rewrite','legal','translate']),
  2:new Set(['speech','speech-test','voice-training','voice-design','voice-preview','voice-trim','voice-import','voice-recording','story-align-narration']),
  3:new Set(['avatar','avatar-optimize','avatar-background','video-plan','story-split-episodes','story-split-shots','story-extract-assets','story-image','story-video','story-compose','story-translation','product-shot-design','product-introduction','product-video','material-analysis']),
- 4:new Set(['transcribe','subtitle-proofread','subtitle-auxiliary','render','silence-analysis']),
- 5:new Set(['frame','title','edit-title','cover','cover-video']),
+ 4:new Set(['transcribe','subtitle-proofread','subtitle-auxiliary','render','silence-analysis','edit-title']),
+ 5:new Set(['frame','title','cover','cover-video']),
  6:new Set(['publish','publish-metadata'])
 };
 const text=value=>typeof value==='string'?value.trim():'';
@@ -53,7 +53,10 @@ function qualityGate(value,constraints={}){
     if(typeof rawEvidence.manualReview==='boolean')evidence.push({label:rawEvidence.manualReview?'已完成人工质量复核':'待人工质量复核',passed:rawEvidence.manualReview});
   }
   for(const row of list(gate.checks))if(row&&typeof row==='object'&&text(row.label))evidence.push({label:row.label,passed:row.passed===true});
-  return {passed,blocking:gate.blocking===true,blockingIssues:list(gate.blockingIssues),required:list(first(gate.required,gate.rules,constraints.required)),issues:list(first(gate.issues,gate.risks)),needs:list(gate.needs),evidence};
+  // Claude 提示词专家证据
+  const claudeExpert=asObject(gate.claudeExpert);
+  const claudeScore=typeof gate.claudeScore==='number'?gate.claudeScore:null;
+  return {passed,blocking:gate.blocking===true,blockingIssues:list(gate.blockingIssues),required:list(first(gate.required,gate.rules,constraints.required)),issues:list(first(gate.issues,gate.risks)),needs:list(gate.needs),evidence,claudeExpert:claudeExpert?{model:text(claudeExpert.model),requestId:text(claudeExpert.requestId),reviewedAt:text(claudeExpert.reviewedAt)}:null,claudeScore};
 }
 
 function promptSnapshot(value,compilation){
@@ -66,10 +69,13 @@ function promptSnapshot(value,compilation){
 
 const submissionStateLabels={submitting:'提交意图已登记',accepted:'服务已接受',completed:'调用已返回'};
 const modelCallPhaseLabels={requesting:'请求中',returned:'调用已返回',failed:'请求失败',cancelled:'请求已停止'};
-const modelCallCapabilityLabels={text:'文本辅助调用',vision:'视觉辅助调用'};
+const modelCallCapabilityLabels={text:'文本辅助调用',vision:'视觉辅助调用',speech:'声音生成',asr:'语音识别',video:'视频生成'};
 const modelCallRoleLabels={copy:'文案生成',review:'文案审核与优化',reasoning:'推理规划'};
+// 只透传运行快照的安全字段；旧记录缺项保持缺项，不能据当前设置猜测来源。
+function modelRouteSnapshot(value={}){
+ return {...(['openai-compatible','openai-responses','anthropic','ollama','comfyui','bridge','windows','indextts-local','voicestudio-local','musetalk-local','faster-whisper','unknown'].includes(value.provider)?{provider:value.provider}:{}),...(['local','remote','unknown'].includes(value.source)?{source:value.source}:{}),...(typeof value.fallback==='boolean'?{fallback:value.fallback}:{}),...(['','text-roles-disabled','text-role-unconfigured'].includes(value.fallbackReason)?{fallbackReason:value.fallbackReason}:{})};
+}
 function promptExpertModelEvidence(stage,run){
-  if(stage==='voice')return null;
   const showSubmission=['image','video'].includes(stage),remote=showSubmission?asObject(run?.remote):null;
   const remoteExecution=asObject(remote?.modelExecution)||{};
   const modelCalls=(Array.isArray(run?.checkpoint?.modelCalls)?run.checkpoint.modelCalls:[]).flatMap(call=>{
@@ -77,13 +83,13 @@ function promptExpertModelEvidence(stage,run){
     const capability=text(item.capability),model=text(item.model),phase=text(item.phase),returnedModel=text(item.returnedModel);
     if(!capability&&!model&&!phase&&!returnedModel)return [];
     const role=['copy','review','reasoning'].includes(item.role)?item.role:'';
-    return [{capability:capability||'能力未记录',capabilityLabel:modelCallRoleLabels[role]||modelCallCapabilityLabels[capability]||capability||'能力未记录',...(role?{role}:{}),model:model||'请求模型未记录',phase:phase||'未记录',phaseLabel:modelCallPhaseLabels[phase]||'调用阶段未记录',returnedModel:returnedModel||'服务端未报告'}];
+    return [{capability:capability||'能力未记录',capabilityLabel:modelCallRoleLabels[role]||modelCallCapabilityLabels[capability]||capability||'能力未记录',...(role?{role}:{}),...modelRouteSnapshot(item),model:model||'请求模型未记录',phase:phase||'未记录',phaseLabel:modelCallPhaseLabels[phase]||'调用阶段未记录',returnedModel:returnedModel||'服务端未报告'}];
   });
   if(!showSubmission&&!modelCalls.length)return null;
   const submissionState=text(first(remote?.submissionState,remoteExecution.phase));
   return {
     showSubmission,
-    submission:remote?{model:text(first(remoteExecution.submittedModel,remote.model))||'模型未记录',returnedModel:text(remoteExecution.returnedModel)||'服务端未报告',stateLabel:submissionStateLabels[submissionState]||'提交状态未记录'}:null,
+    submission:remote?{model:text(first(remoteExecution.submittedModel,remote.model))||'模型未记录',returnedModel:text(remoteExecution.returnedModel)||'服务端未报告',stateLabel:submissionStateLabels[submissionState]||'提交状态未记录',...modelRouteSnapshot(remoteExecution)}:null,
     modelCalls
   };
 }
@@ -184,9 +190,10 @@ function voicePlanSnapshot(value){
  const plan=asObject(value);if(!plan)return null;
  const model=asObject(plan.model)||{},voice=asObject(plan.voice)||{};
  const segments=Array.isArray(plan.segments)?plan.segments.map(row=>({index:Number(row?.index)||0,text:text(row?.text),pauseMs:Number(row?.pauseMs)||0})).filter(row=>row.index>0&&row.text):[];
- const sourceNames={'local-sample':'本地授权音频样本','remote-voice-id':'已配置服务音色ID','windows-system-voice':'本机系统音色','voice-description':'文字描述设计音色',none:'未配置音色'};
+ const sourceNames={'local-sample':'本地授权音频样本','remote-voice-id':'已配置服务音色ID','voicestudio-voice-id':'本机 VoiceStudio 音色','windows-system-voice':'本机系统音色','voice-description':'文字描述设计音色',none:'未配置音色'};
  const statusNames={'not-configured':'未配置',configured:'已配置',submitted:'已提交，待试听','needs-review':'待试听复核',verified:'已人工试听验证',stale:'已失效'};
- return {status:statusNames[plan.status]||'待确认',segments,emphasisTerms:list(plan.emphasisTerms),emotion:text(plan.emotion)||'正常',voiceSource:sourceNames[voice.sourceKind]||'来源待确认',model:{engine:text(model.engine),name:text(model.name),protocol:text(model.protocol),version:text(first(model.version,model.revision))},modelName:text(model.name)||'模型未记录',engine:text(model.engine)||'引擎未记录',protocol:text(model.protocol)||'协议未记录',applicationMode:plan.applicationMode==='structured-engine-parameters'?'结构化引擎参数':'模型支持的指令参数'};
+ const applicationModes={'review-plan-only':'节奏建议供试听参考','structured-engine-parameters':'结构化引擎参数','model-instruction-supported':'模型支持的指令参数'};
+ return {status:statusNames[plan.status]||'待确认',segments,emphasisTerms:list(plan.emphasisTerms),emotion:text(plan.emotion)||'正常',voiceSource:sourceNames[voice.sourceKind]||'来源待确认',model:{engine:text(model.engine),name:text(model.name),protocol:text(model.protocol),version:text(first(model.version,model.revision))},modelName:text(model.name)||'模型未记录',engine:text(model.engine)||'引擎未记录',protocol:text(model.protocol)||'协议未记录',applicationMode:applicationModes[plan.applicationMode]||'方式未记录'};
 }
 
 function voiceExpertSnapshot(value,run){
@@ -203,8 +210,11 @@ export function normalizePromptExpertReview(value,{run=null,step=null,assets=[]}
   const model=asObject(first(input.model,compilation.model))||{};
   const gate=qualityGate(first(input.qualityGate,input.quality,compilation.qualityGate),input.constraints);
   const prompt=promptSnapshot(first(input.prompt,input.promptSnapshot),compilation);
-  const stage=stageKey(first(input.stage,input.stageKey,compilation.stage));
-  const status=text(first(input.status,gate.passed===true?'accepted':gate.passed===false?'rejected':'proposed'))||'proposed';
+  const recordedStage=stageKey(first(input.stage,input.stageKey,compilation.stage));
+  // 旧剪辑标题记录曾归到封面，仍按具体运行类型显示在第五步。
+  const stage=run?.type==='edit-title'&&recordedStage==='cover'?'edit':recordedStage;
+  const stale=input.status==='stale'||input.stale===true||run?.output?.stale===true;
+  const status=stale?'stale':text(first(input.status,gate.passed===true?'accepted':gate.passed===false?'rejected':'proposed'))||'proposed';
   const risks=list(first(input.risks,input.risk,gate.issues));
   const source=sourceSnapshot(first(input.sourceSnapshot,input.sources,input.referenceSnapshot,compilation.sourceSnapshot));
   const voicePlan=voicePlanSnapshot(first(input.voicePromptExpert,run?.parameters?.voicePromptExpert,input.voicePromptExpertPlan));
@@ -212,6 +222,13 @@ export function normalizePromptExpertReview(value,{run=null,step=null,assets=[]}
   // 以计划字段供面板展示，同时保留后审状态，避免同一属性被重复声明。
   const voicePromptExpert=voicePlan?{...voicePlan,reviewStatus:voiceReview?.status||'',needs:voiceReview?.needs||[],qualityAccepted:voiceReview?.qualityAccepted===true}:voiceReview;
   const createdAt=text(first(input.createdAt,run?.createdAt));
+  // Claude 提示词专家审查结果
+  const claudeReview=asObject(input.claudeReview);
+  const claudeOptimization=asObject(input.claudeOptimization);
+  const claudeRecommendation=asObject(input.claudeRecommendation);
+  const storedReview=run?.parameters?.promptExpertReview;
+  const canRecordDecision=run?.status==='succeeded'&&Boolean(input.id)&&storedReview?.id===input.id
+    &&storedReview.status!=='stale'&&storedReview.stale!==true&&!stale&&Boolean(claudeReview);
   return {
     id:text(first(input.id,input.reviewId,run?.id))||`${run?.id||'prompt-expert'}-${stage||step||'unknown'}`,
     stage:stage||promptExpertStageKeys[step]||'',
@@ -228,18 +245,58 @@ export function normalizePromptExpertReview(value,{run=null,step=null,assets=[]}
     createdAt,
     rollbackOf:text(input.rollbackOf),
     runId:text(run?.id),
-    runStatus:text(run?.status)
+    runStatus:text(run?.status),
+    canRecordDecision,
+    claudeReview:claudeReview?{
+      version:text(claudeReview.version),
+      stage:text(claudeReview.stage),
+      model:text(first(claudeReview.model,claudeReview.claudeModel)),
+      protocol:text(claudeReview.protocol),
+      requestId:text(claudeReview.requestId),
+      reviewedAt:text(claudeReview.reviewedAt),
+      score:typeof claudeReview.review?.score==='number'?claudeReview.review.score:null,
+      approved:claudeReview.review?.approved===true,
+      issues:list(claudeReview.review?.issues).map(issue=>({id:text(issue.id),severity:text(issue.severity),category:text(issue.category),description:text(issue.description),location:text(issue.location)})),
+      warnings:list(claudeReview.review?.warnings).map(w=>({id:text(w.id),description:text(w.description)})),
+      suggestions:list(claudeReview.review?.suggestions).map(s=>({target:text(s.target),description:text(s.description),example:text(s.example)})),
+      summary:text(claudeReview.review?.summary)
+    }:null,
+    claudeOptimization:claudeOptimization?.optimization?{
+      system:text(claudeOptimization.optimization.optimized?.system),
+      user:text(claudeOptimization.optimization.optimized?.user),
+      negative:text(claudeOptimization.optimization.optimized?.negative),
+      changes:list(claudeOptimization.optimization.changes).map(c=>({target:text(c.target),change:text(c.change),reason:text(c.reason)})),
+      summary:text(claudeOptimization.optimization.summary)
+    }:null,
+    claudeRecommendation:claudeRecommendation?{
+      action:text(claudeRecommendation.action),
+      reason:text(claudeRecommendation.reason),
+      blockingIssues:list(claudeRecommendation.blockingIssues)
+    }:null
   };
 }
 
 function reviewCandidates(run){
-  const values=[run?.parameters?.promptExpertReview,run?.output?.promptExpertReview,run?.promptExpertReview];
+  const planned=run?.parameters?.promptExpertReview;
+  const checkpoint=run?.checkpoint?.promptExpertReview;
+  // 实际剪辑计划会取代手动和自动剪辑的初始记录，产物复核优先于执行计划。
+  const execution=run?.type==='render'&&checkpoint?.model?.protocol==='ffmpeg'&&checkpoint?.executionRenderPlan?checkpoint:null;
+  const resultReview=run?.output?.promptExpertReview;
+  const values=[run?.failureOutput?.promptExpertReview,resultReview,execution&&!resultReview?execution:null,execution?null:planned,run?.promptExpertReview];
   const result=[];
-  for(const value of values){if(Array.isArray(value))result.push(...value);else if(asObject(value))result.push(value);}
+  const seen=new Set();
+  for(const value of values){
+    const rows=Array.isArray(value)?value:asObject(value)?[value]:[];
+    for(const row of rows){
+      const key=String(row.id||row.reviewId||row.inputHash||JSON.stringify(row));
+      if(seen.has(key))continue;
+      seen.add(key);result.push(row);
+    }
+  }
   const compileError=run?.parameters?.promptExpertError;
   if(!result.length&&asObject(compileError))result.push({stage:compileError.stage,status:'rejected',risks:[compileError.message||'提示词专家编译失败'],qualityGate:{passed:false,issues:[compileError.message||'提示词专家编译失败']}});
   // 没有单独 review 时仍展示 promptCompilation 的版本和来源，但不会标成已通过。
-  if(!result.length){const compilation=first(run?.parameters?.promptCompilation,run?.output?.promptCompilation);if(asObject(compilation))result.push({promptCompilation:compilation,status:'proposed'});}
+  if(!result.length){const compilation=first(run?.output?.promptCompilation,run?.checkpoint?.promptCompilation,run?.parameters?.promptCompilation);if(asObject(compilation))result.push({promptCompilation:compilation,status:'proposed'});}
   return result;
 }
 

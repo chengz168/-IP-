@@ -1,6 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm');
 const {createService}=require('./support/licensed-service.cjs');
+const {memorySecrets}=require('../server/provider-keys.cjs');
 function serviceFixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'model-discovery-')),listeners=new Set(process.listeners('exit'));let secret='saved-test-credential',reads=0,writes=0;const service=createService(root,{get:async()=>{reads++;return secret;},set:async value=>{writes++;secret=value;}});t.after(()=>{for(const listener of process.listeners('exit'))if(!listeners.has(listener))process.removeListener('exit',listener);fs.rmSync(root,{recursive:true,force:true});});return {service,root,counts:()=>({reads,writes})};}
+function roleServiceFixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'model-role-discovery-')),listeners=new Set(process.listeners('exit')),secrets=memorySecrets();const service=createService(root,secrets);t.after(()=>{for(const listener of process.listeners('exit'))if(!listeners.has(listener))process.removeListener('exit',listener);fs.rmSync(root,{recursive:true,force:true});});return {service,root,secrets};}
 async function fixtureServer(t,handler){const requests=[],server=http.createServer(async(req,res)=>{let body='';for await(const part of req)body+=part;requests.push({method:req.method,url:req.url,hasAuthorization:!!req.headers.authorization});try{await handler(req,res,body);}catch{res.writeHead(500);res.end();}});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});return {base:'http://127.0.0.1:'+server.address().port,requests};}
 const json=(res,value)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));};
 const request=(capability,provider,extra={})=>({requestId:'discovery-'+Math.random().toString(36).slice(2),capability,provider,...extra});
@@ -9,6 +11,95 @@ test('云端草稿只读发现支持未知能力、自定义当前值、去重�
  const {service,counts}=serviceFixture(t),server=await fixtureServer(t,(req,res)=>json(res,{data:[{id:'cloud-custom'},{id:'cloud-custom'},{id:'named-vision-but-no-evidence'},{id:'declared',capabilities:{vision:true,text:false}}]}));
  const before=structuredClone(service.store.data),disk=fs.readFileSync(service.store.file),draft={...service.providers.config(),baseUrl:'http://127.0.0.1:1/v1',ttsBaseUrl:server.base+'/v1',ttsModel:'manual-not-listed'};
  const result=await service.invoke('discoverModels',request('tts',draft));assert.equal(result.status,'ready');assert.equal(result.models.length,3);assert.equal(result.models[0].capabilities.tts,'unknown');assert.equal(result.models[1].capabilities.vision,'unknown');assert.equal(result.models[2].capabilities.vision,'supported');assert.equal(result.models[2].capabilities.text,'unsupported');assert.equal(result.generationVerified,false);assert.equal(result.models[0].generationVerified,false);assert.deepEqual(server.requests,[{method:'GET',url:'/v1/models',hasAuthorization:true}]);assert.equal(draft.ttsModel,'manual-not-listed');assert.deepEqual(service.store.data,before);assert.deepEqual(fs.readFileSync(service.store.file),disk);assert.equal(counts().writes,0);assert.equal(JSON.stringify(result).includes('saved-test-credential'),false);
+});
+
+test('Ark /models按指定文本角色的独立密钥发现，清单只驻留内存且选中模型可安全保存',async t=>{
+ const f=roleServiceFixture(t),roles={enabled:true,
+  copy:{protocol:'compatible',baseUrl:'https://ark-cn-beijing.volces.com/api/v3',model:'doubao-seed-1-8',maxTokens:''},
+  review:{protocol:'compatible',baseUrl:'https://generativelanguage.googleapis.com/v1beta/openai',model:'gemini-2.5-flash',maxTokens:''},
+  reasoning:{protocol:'anthropic',baseUrl:'https://api.anthropic.com/v1',model:'claude-sonnet-4-5',maxTokens:''}};
+ await f.secrets.update({global:'global-only-secret',textCopy:'ark-copy-secret',textReview:'gemini-review-secret',textReasoning:'claude-reasoning-secret'});
+ await f.service.invoke('saveSettings',{outputDir:'',provider:{...f.service.store.data.settings.provider,textRoles:roles},capabilityKeys:{}});
+ const diskBefore=fs.readFileSync(f.service.store.file),calls=[];
+ t.mock.method(globalThis,'fetch',async(url,options)=>{calls.push({url:String(url),headers:options.headers});return new Response(JSON.stringify({object:'list',data:[{id:'doubao-seed-1-8',object:'model'},{id:'doubao-seed-1-8',object:'model'},{id:'doubao-seed-2-0-pro',object:'model'}]}),{status:200,headers:{'content-type':'application/json'}});});
+ const input={requestId:'ark-role-discovery',capability:'text',role:'copy',provider:structuredClone(f.service.store.data.settings.provider),timeoutMs:1000};
+ const result=await f.service.invoke('discoverModels',input);
+ assert.deepEqual(calls,[{url:'https://ark-cn-beijing.volces.com/api/v3/models',headers:{Authorization:'Bearer ark-copy-secret'}}]);
+ assert.equal(result.status,'ready');assert.equal(result.role,'copy');assert.deepEqual(result.models.map(item=>item.id),['doubao-seed-1-8','doubao-seed-2-0-pro']);
+ assert.equal(result.models[0].capabilities.text,'unknown');assert.equal(result.generationVerified,false);
+ assert.deepEqual(fs.readFileSync(f.service.store.file),diskBefore);assert.equal(f.service.store.data.runs.length,0);
+ assert.doesNotMatch(JSON.stringify(result),/secret|Authorization/u);assert.doesNotMatch(diskBefore.toString(),/global-only-secret|ark-copy-secret|gemini-review-secret|claude-reasoning-secret/u);
+ roles.copy.model=result.models[1].id;
+ await f.service.invoke('saveSettings',{outputDir:'',provider:{...f.service.store.data.settings.provider,textRoles:roles},capabilityKeys:{}});
+ const persisted=fs.readFileSync(f.service.store.file,'utf8');
+ assert.equal(JSON.parse(persisted).settings.provider.textRoles.copy.model,'doubao-seed-2-0-pro');
+ assert.doesNotMatch(persisted,/global-only-secret|ark-copy-secret|gemini-review-secret|claude-reasoning-secret/u);
+ assert.equal(await f.secrets.getScoped('textCopy'),'ark-copy-secret');
+});
+
+test('Claude原生角色模型发现使用reasoning独立密钥与display_name，不使用全局密钥',async t=>{
+ const f=roleServiceFixture(t);await f.secrets.update({global:'global-only-secret',textReasoning:'claude-reasoning-secret'});
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(String(url),'https://api.anthropic.com/v1/models');
+  assert.deepEqual(options.headers,{'x-api-key':'claude-reasoning-secret','anthropic-version':'2023-06-01'});
+  return new Response(JSON.stringify({data:[{id:'claude-sonnet-current',display_name:'Claude Sonnet Current'}]}),{status:200});
+ });
+ const result=await f.service.invoke('discoverModels',{requestId:'claude-role-discovery',capability:'text',role:'reasoning',provider:{textRoles:{reasoning:{protocol:'anthropic',baseUrl:'https://api.anthropic.com/v1',model:'claude-sonnet-current'}}}});
+ assert.equal(result.status,'ready');assert.equal(result.models[0].id,'claude-sonnet-current');assert.equal(result.models[0].name,'Claude Sonnet Current');
+ assert.doesNotMatch(JSON.stringify(result),/secret|Authorization/u);
+});
+
+test('OpenAI Responses（Codex）角色发现返回多个版本并只使用推理独立密钥',async t=>{
+ const f=roleServiceFixture(t);
+ await f.secrets.update({global:'global-only-secret',textReasoning:'codex-reasoning-secret'});
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(String(url),'https://api.openai.com/v1/models');
+  assert.deepEqual(options.headers,{Authorization:'Bearer codex-reasoning-secret'});
+  return new Response(JSON.stringify({data:[
+   {id:'gpt-6.2-sol',display_name:'Codex 6.2 Sol'},
+   {id:'gpt-6.1-sol',display_name:'Codex 6.1 Sol'},
+   {id:'gpt-6.2-sol',display_name:'Codex 6.2 Sol'}
+  ]}),{status:200});
+ });
+ const result=await f.service.invoke('discoverModels',{requestId:'codex-role-discovery',capability:'text',role:'reasoning',provider:{textRoles:{reasoning:{protocol:'openai-responses',baseUrl:'https://api.openai.com/v1',model:'gpt-6.2-sol'}}}});
+ assert.equal(result.status,'ready');
+ assert.equal(result.protocol,'openai-responses');
+ assert.deepEqual(result.models.map(item=>item.id),['gpt-6.2-sol','gpt-6.1-sol']);
+ assert.equal(result.models[0].name,'Codex 6.2 Sol');
+ assert.equal(result.generationVerified,false);
+ assert.doesNotMatch(JSON.stringify(result),/secret|Authorization/u);
+});
+
+test('三阶段角色配置保存后可恢复协议、模型与各自独立密钥',async t=>{
+ const f=roleServiceFixture(t),roles={
+  enabled:true,
+  copy:{protocol:'compatible',baseUrl:'https://ark.example.invalid/api/v3',model:'doubao-seed-copy',maxTokens:'8192'},
+  review:{protocol:'compatible',baseUrl:'https://gemini.example.invalid/v1',model:'gemini-review',maxTokens:'6144'},
+  reasoning:{protocol:'anthropic',baseUrl:'https://api.anthropic.com/v1',model:'claude-reasoning',maxTokens:'12288'}
+ };
+ const keys={textCopy:'copy-secret',textReview:'review-secret',textReasoning:'reasoning-secret'};
+ await f.service.invoke('saveSettings',{outputDir:'',provider:{...f.service.store.data.settings.provider,textRoles:roles},capabilityKeys:keys});
+ const reloaded=new (require('../server/store.cjs').Store)(f.root);
+ assert.deepEqual(reloaded.data.settings.provider.textRoles,roles);
+ assert.equal(reloaded.data.settings.provider.textProtocol,'compatible');
+ assert.equal(reloaded.data.settings.provider.baseUrl,roles.copy.baseUrl);
+ assert.equal(reloaded.data.settings.provider.model,roles.copy.model);
+ for(const [scope,value] of Object.entries(keys))assert.equal(await f.secrets.getScoped(scope),value);
+ const persisted=fs.readFileSync(f.service.store.file,'utf8');
+ for(const value of Object.values(keys))assert.doesNotMatch(persisted,new RegExp(value,'u'));
+});
+
+test('角色模型发现拒绝错误角色、能力错配与非HTTPS云端地址',async t=>{
+ const {ModelDiscovery}=require('../server/model-discovery.cjs'),calls=[];
+ const discovery=new ModelDiscovery({config:()=>({}),secrets:{getScoped:async()=>'',get:async()=>''}});
+ for(const input of [
+  {requestId:'bad-role',capability:'text',role:'other',provider:{}},
+  {requestId:'wrong-capability',capability:'vision',role:'copy',provider:{}},
+  {requestId:'bad-role-url',capability:'text',role:'copy',provider:{textRoles:{copy:{protocol:'compatible',baseUrl:'http://example.invalid/v1'}}}}
+ ]){
+  const result=await discovery.discover(input);assert.equal(result.status,'error');assert.equal(result.error.code,'DISCOVERY_INVALID_INPUT');
+ }
+ assert.equal(calls.length,0);
 });
 
 test('Ollama仅tags和show查声明，不读或发送云密钥，不按名字猜视觉能力',async t=>{
@@ -66,4 +157,21 @@ test('连接拒绝与响应正文挂起返回稳定错误并清空模型',async 
  const timed=await service.invoke('discoverModels',request('text',{baseUrl:server.base},{timeoutMs:1000}));assert.equal(timed.error.code,'DISCOVERY_TIMEOUT');assert.deepEqual(timed.models,[]);
  const closed=http.createServer();await new Promise(resolve=>closed.listen(0,'127.0.0.1',resolve));const port=closed.address().port;await new Promise(resolve=>closed.close(resolve));
  const failed=await service.invoke('discoverModels',request('text',{baseUrl:'http://127.0.0.1:'+port}));assert.equal(failed.error.code,'DISCOVERY_CONNECTION_FAILED');assert.deepEqual(failed.models,[]);
+});
+
+test('VoiceStudio 模型发现接受未保存的数字超时，不修改已保存设置',async t=>{
+ const {service}=serviceFixture(t);
+ const before=structuredClone(service.store.data.settings.provider);
+ let received;
+ service.providers.localVoiceStudio=()=>({discover:async provider=>{
+  received=provider;
+  return {status:'ready',models:['omnivoice']};
+ }});
+ const result=await service.invoke('discoverModels',request('tts',{
+  ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900',voiceStudioTimeoutSeconds:180
+ }));
+ assert.equal(result.status,'ready');
+ assert.equal(result.models[0].id,'omnivoice');
+ assert.equal(Number(received.voiceStudioTimeoutSeconds),180);
+ assert.deepEqual(service.store.data.settings.provider,before);
 });

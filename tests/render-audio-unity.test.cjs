@@ -11,6 +11,11 @@ test('生产剪辑在原速时保留音轨，显式变速仍生效',async t=>{
  const asset=store.addAsset(source),draft=store.draft();draft.video.assetId=asset.id;draft.edit.subtitlesEnabled=false;
  async function pcm(file,label){const target=path.join(root,label+'.pcm');await runProcess(ffmpeg,['-v','error','-n','-i',file,'-map','0:a:0','-ac','1','-ar','16000','-f','s16le',target]);return fs.readFileSync(target);}
  const input=await pcm(source,'source'),result=await media.render(draft,{}),output=await pcm(result.path,'original-speed');
+ const {digest}=require('../server/materials.cjs');
+ assert.equal(result.promptExpertReview.model.name,'FFmpeg / libx264');
+ assert.equal(result.promptExpertReview.executionRenderPlan.sourceSha256,await digest(asset.path));
+ assert.equal(result.promptExpertReview.qualityGate.evidence.outputHash,await digest(result.path));
+ assert.equal(result.promptExpertReview.qualityGate.evidence.manualReview,false);
  let xx=0,yy=0,xy=0;for(let i=0;i<Math.min(input.length,output.length);i+=2){const x=input.readInt16LE(i),y=output.readInt16LE(i);xx+=x*x;yy+=y*y;xy+=x*y;}
  assert(xy/Math.sqrt(xx*yy)>.98,'原速剪辑不得引入不必要的变速波形变化');
  draft.edit.speed=1.25;const faster=await media.render(draft,{});assert(Math.abs(faster.duration-result.duration/1.25)<.15,'用户显式设置的变速应实际生效');

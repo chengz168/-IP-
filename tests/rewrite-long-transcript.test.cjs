@@ -22,9 +22,9 @@ test('长转写重复开头、数字变化或JSON不能通过，最多纠正一�
 test('已有自然句段的长稿继续逐单元改写，不扩大正文路线',async()=>{
  const {generateRewrite}=await import('../server/rewrite-generation.mjs');const value=input();value.fields.sourceText=source.replaceAll('每人最多选5本','每人最多选5本。');let calls=0;
  const result=await generateRewrite({text:async(system,user,ctx,options)=>{
-  calls++;assert(options.schema);return {text:JSON.stringify({units:Object.fromEntries(Object.keys(options.schema.properties.units.properties).map(id=>[id,id==='u66'?'活动不提供邮寄。':'在社区先按主题将书摆好，上午每人最多选5本。']))})};
+  calls++;assert(options.schema);if(calls===2)assert.match(user,/上次结果未达到要求/);return {text:JSON.stringify({units:Object.fromEntries(Object.keys(options.schema.properties.units.properties).map(id=>[id,id==='u66'?'活动不提供邮寄。':'在社区先按主题将书摆好，上午每人最多选5本。']))})};
  }},value,{});
- assert.equal(calls,1);assert.equal(result.wrapperSource,'local-reference-rewrite-units-v2');
+ assert.equal(calls,2);assert.equal(result.wrapperSource,'local-reference-rewrite-units-v2');assert.equal(result.attempts.length,2);assert.equal(result.attempts[1].quality.accepted,false);
 });
 
 test('仅合并逐字一致的独立首行，原回包留证，连续重复或首行含其他正文仍拒绝',async()=>{

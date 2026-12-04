@@ -16,6 +16,10 @@ export async function runSpeechAction({draft,state,save,act,call,notify}){
   notify('配音输入或任务已变化，新产物保留在素材库，未替换当前音频');return;
  }
  draft.value.voice.audioId=result.id;
- notify('音频已生成并通过媒体格式校验，请试听确认','success');
+ if(result.promptExpertReview?.speechReviewAvailability?.status==='unavailable'){
+  notify('本机配音已生成，本次云端审核未完成，请试听确认','warning');
+ }else{
+  notify('音频已生成并通过媒体格式校验，请试听确认','success');
+ }
  return result;
 }

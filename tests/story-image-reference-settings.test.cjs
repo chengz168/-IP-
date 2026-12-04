@@ -41,6 +41,29 @@ test('设置保存拒绝非法值并保留之前有效配置，包括旧界面�
  assert.equal(service.store.data.settings.provider.storyImageDenoise,.38);assert.equal(service.store.data.settings.provider.storyImageReferenceFit,'cover');assert.equal(service.store.data.settings.provider.storyImagePromptLanguage,'english');
 });
 
+test('全新工作区通过模型中心保存的图片和 H3 路由及数值在重开后仍然有效',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'story-model-center-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const {Store}=require('../server/store.cjs');
+ const service=createService(root);
+ const provider={
+  storyImageProtocol:'comfy',storyImageBaseUrl:'http://127.0.0.1:8188',storyImageModel:DEFAULT_CHECKPOINT,
+  storyImageArchitecture:'sdxl',storyImageDenoise:.38,storyImageReferenceFit:'cover',
+  storyVideoProtocol:'comfy-h3',storyVideoBaseUrl:'http://127.0.0.1:8188',
+  storyVideoModel:'minimax_h3_fl2va_pruned_int8_convrot.safetensors',
+  storyReferenceVideoModel:'minimax_h3_ref2va_pruned_int8_convrot.safetensors'
+ };
+ await service.invoke('saveSettings',{outputDir:'',provider});
+ const reopened=new Store(root).data.settings.provider;
+ for(const [key,value] of Object.entries(provider))assert.equal(reopened[key],value,key);
+ await assert.rejects(service.invoke('saveSettings',{outputDir:'',provider:{storyImageDenoise:1.1}}),/SDXL参考图设置无效/);
+ await assert.rejects(service.invoke('saveSettings',{outputDir:'',provider:{storyVideoBaseUrl:'https://other.invalid'}}),/本地ComfyUI/);
+ assert.equal(service.store.data.settings.provider.storyImageDenoise,.38);
+ await service.invoke('saveSettings',{outputDir:'',provider:{storyImageProtocol:'compatible',storyImageBaseUrl:'https://image.invalid/v1',storyImageModel:'configured-image'}});
+ assert.equal(new Store(root).data.settings.provider.storyImageModel,'configured-image');
+ assert.equal(service.store.data.settings.provider.storyVideoModel,provider.storyVideoModel);
+});
+
 test('英文指令编译只接受有界英文JSON，保留来源并可取消',async()=>{
  const source='保留一个三旋钮扒炉，银色炉面和右侧按钮结构不变，单一画面，禁止文字。';
  const providers={text:async(system,user,ctx,options)=>{assert.match(system,/不增加人物、物件/);assert.deepEqual(JSON.parse(user),{source});assert.equal(options.temperature,0);return {text:JSON.stringify({prompt:'One stainless steel tabletop grill with three knobs, same right-side controls, single frame, no text.'})};}};

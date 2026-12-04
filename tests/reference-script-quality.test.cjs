@@ -18,6 +18,46 @@ function fixture(t){
 async function report(f){await f.s.invoke('analyzeReferenceVideo',{id:f.id});return f.s.store.data.runs[0];}
 const facts=()=>[{id:'product',sample:0,name:'扒炉',color:'银色',structure:'板面厚度10毫米',use:'不确定'}];
 
+test('历史报告标记的疑似错词不得作为创作事实或出现在生成稿，原始证据保留',()=>{
+ const report={
+  transcript:{text:'先观察颗粒外观。木属杀使用虫瘦颗粒。接着展示清理工具。'},
+  analysis:{uncertainties:["转写存在疑似识别错误（如'虫瘦'可能为'除臭'、'木属杀'可能为'木薯猫砂'等）"]},
+ };
+ const original=structuredClone(report),context=scriptContext(report);
+ assert.equal(context.user.sourceTranscript.text,'先观察颗粒外观。接着展示清理工具。');
+ assert.doesNotMatch(JSON.stringify(context.user),/虫瘦|木属杀|除臭|木薯猫砂/u);
+ assert.equal(assessScript('这款猫砂使用虫瘦颗粒，接着展示清理工具。',context.basis).status,'rejected');
+ assert.deepEqual(report,original);
+});
+
+test('直接把参考转写送入改写时，待核对词必须先由用户编辑',async t=>{
+ const f=fixture(t);
+ f.analysis.uncertainTranscriptTokens=['局部结构'];
+ const r=await report(f),before=structuredClone(f.s.store.draft(f.id));
+ await assert.rejects(f.s.invoke('useReferenceScript',{id:f.id,runId:r.id,kind:'transcript'}),/先核对.*局部结构/u);
+ assert.deepEqual(f.s.store.draft(f.id),before);
+ const edited='先看产品整体，再观察边缘。最后回到完整设备，尺寸与性能需要另行核对。';
+ const accepted=await f.s.invoke('useReferenceScript',{id:f.id,runId:r.id,kind:'transcript',text:edited});
+ assert.equal(accepted.sourceText,edited);
+ assert.equal(r.output.transcript.text,sample);
+});
+
+test('无标点转写按能拼回原文的分段隔离疑点，保留其余完整分段',()=>{
+ const text='先观察颗粒形状使用虫瘦颗粒最后展示清理工具';
+ const report={transcript:{text,segments:['先观察颗粒形状','使用虫瘦颗粒','最后展示清理工具'].map(text=>({text}))},
+  analysis:{uncertainTranscriptTokens:['虫瘦']}};
+ assert.equal(scriptContext(report).user.sourceTranscript.text,'先观察颗粒形状\n最后展示清理工具');
+ report.transcript.segments[0].text='篡改后的文字';
+ assert.equal(hasFactBasis(factBasis(report)),false);
+});
+
+test('疑似词落在两个识别片段交界时，不把半个词转给创作模型',()=>{
+ const segments=['先观察颗粒','这里添加了虫','瘦颗粒','最后展示工具'].map(text=>({text}));
+ const report={transcript:{text:segments.map(row=>row.text).join(''),segments},
+  analysis:{uncertainTranscriptTokens:['虫瘦']}};
+ assert.equal(scriptContext(report).user.sourceTranscript.text,'先观察颗粒\n最后展示工具');
+});
+
 function silentFixture(t){
  const f=fixture(t);
  f.collected.source.hasAudio=false;
@@ -95,6 +135,12 @@ test('已有来源陈述和有效核对事实可以使用，待核实字段不�
  assert.equal(assessScript('旧款A型炉板面厚度10毫米，材料是合金钢。燃气扒炉有3个旋钮。',basis).status,'checked');
  assert.equal(assessScript('它升温快。',basis).status,'rejected');
  assert.equal(assessScript('它有4个旋钮。',basis).status,'rejected');
+});
+
+test('清理动作中的重复疑问“粘不粘”不被误判为商品性能断言',()=>{
+ const basis=factBasis({});
+ assert.equal(assessScript('每天清理时留意粘不粘盆、剩砂潮不潮。',basis).status,'checked');
+ assert.equal(assessScript('这款猫砂不粘盆。',basis).status,'rejected');
 });
 
 test('来源疑问、否定、条件与不确定句不能支持新的肯定参数',()=>{

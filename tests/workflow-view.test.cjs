@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {Store}=require('../server/store.cjs'),{workflowInput}=require('../server/workflow-state.cjs'),{summarizeTasks}=require('../server/task-state.cjs');
-const {workflowView}=require('../server/workflow-view.mjs');
+const {workflowView,workflowReviewResumeReady}=require('../server/workflow-view.mjs');
 function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'superip-current-view-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const store=new Store(root),draft=store.draft();
  // 文件内容仅用于可读性与引用契约，真实媒体由独立桌面验收证明。
  const asset=(name,type)=>{const file=path.join(root,name);fs.writeFileSync(file,'状态契约测试');return store.addAsset(file,{type});};
@@ -12,3 +12,17 @@ test('文件缺失、空文件、目录和错误素材类型不沿用历史待�
 test('切页/页签/任务名/字号与导出记录不使当前制作过期，发布信息仍须完整',t=>{const {store,draft}=fixture(t);const next=structuredClone(draft);Object.assign(next,{step:5,tab:'brain',title:'改名'});next.publish.recordId='local-export';store.updateDraft(next);store.data.settings.fontSize='large';store.data.publishRecords.push({id:'local-export',draftId:draft.id,status:'exported'});let item=summarizeTasks(store.data)[0];assert.equal(item.workflow.status,'awaiting_publish');assert.equal(item.exportStatus,'exported');store.draft().publish.title='用户修改的真实标题';assert.equal(summarizeTasks(store.data)[0].workflow.status,'awaiting_publish');store.draft().publish.tags=[];item=summarizeTasks(store.data)[0];assert.equal(item.workflow.status,'stale');assert.equal(item.currentStep,6);});
 test('未保存的制作修改立即投影过期，对象属性顺序和封面视频导出不产生误报',t=>{const {draft,job}=fixture(t),available=()=>true;let next=structuredClone(draft);next.edit.speed=1.2;assert.equal(workflowView(job,next,{available}).status,'stale');next=structuredClone(draft);next.edit=Object.fromEntries(Object.entries(next.edit).reverse());next.cover.videoId='valid-cover-video';next.publish.videoId='valid-cover-video';assert.equal(workflowView(job,next,{available}).status,'awaiting_publish');next.publish.videoId='unrelated-video';assert.equal(workflowView(job,next,{available}).pendingStep,6);assert.equal(workflowView(job,next,{available}).status,'stale');});
 test('待确认远程结果优先于历史待发布，缺完成快照不能认定当前有效',t=>{const {store,draft,job}=fixture(t);store.data.runs.push({id:'unknown',draftId:draft.id,type:'avatar',status:'unknown',remoteId:'actual-contract-id'});let item=summarizeTasks(store.data)[0];assert.equal(item.status,'unknown');assert.equal(item.statusLabel,'待确认');assert.equal(item.workflow.status,'unknown');assert.equal(item.deletable,false);store.data.runs=[];delete job.expectedInput;item=summarizeTasks(store.data)[0];assert.equal(item.workflow.status,'stale');assert.equal(item.stages[2].status,'pending');});
+
+test('审核暂停只有当前短剧集已交接且视频可读时允许继续后续剪辑',t=>{
+ const {store,draft,source}=fixture(t),available=(id,type)=>{const item=store.data.assets.find(asset=>asset.id===id);return item?.type===type&&fs.statSync(item.path).size>0;};
+ draft.video.mode='story';draft.story={activeEpisodeId:'episode-a',episodes:[{id:'episode-a',resultId:source.id}]};
+ assert.equal(workflowReviewResumeReady(draft,{available}),true);
+ draft.story.episodes[0].resultId='other-video';assert.equal(workflowReviewResumeReady(draft,{available}),false);
+});
+
+test('审核暂停只有商品视频已交接且选择关系完整时允许继续后续剪辑',t=>{
+ const {store,draft,source,video}=fixture(t),available=(id,type)=>{const item=store.data.assets.find(asset=>asset.id===id);return item?.type===type&&fs.statSync(item.path).size>0;};
+ draft.video.mode='product';draft.productSelection={kind:'script-driven-introduction',baseId:source.id,resultId:video.id};draft.edit.resultId=video.id;
+ assert.equal(workflowReviewResumeReady(draft,{available}),true);
+ draft.productSelection.resultId='missing';assert.equal(workflowReviewResumeReady(draft,{available}),false);
+});

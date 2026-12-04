@@ -9,7 +9,141 @@ function fixture(){const d={id:'draft',confirmed:true,finalText:'小明走进花
  const studio=new StoryStudio({store,providers,runtime:new Runtime(store),media:{},generator});return {studio,d,store,calls,responses,assets,generator};}
 async function oneEpisode(f){const initial=createStory(f.d);initial.episodeDuration=4;await f.studio.save({id:'draft',story:initial,revision:0});await f.studio.splitEpisodes({id:'draft'});const episode=f.d.story.episodes[0];f.responses.push({shots:[{endUnit:require('../server/story-text-ranges.cjs').sourceUnits(episode.text).length,visual:'一人花园浇花',action:'拿起水壶',camera:'中景固定',sound:'环境声',duration:4,imagePrompt:'花园中的小明',videoPrompt:'小明拿起水壶'}]});await f.studio.splitShots({id:'draft',episodeId:episode.id});return {episodeId:episode.id,shotId:f.d.story.episodes[0].shots[0].id};}
 async function imageAndVideo(f,target){const image=await f.studio.generateImage({id:'draft',...target});await f.studio.selectImage({id:'draft',...target,imageId:image.material.id});const video=await f.studio.generateVideo({id:'draft',...target});await f.studio.selectVideo({id:'draft',...target,videoId:video.material.id});return video;}
+
+test('正式分镜按拆集、镜头、资产、图片、视频、合成顺序提交',async()=>{
+ const f=fixture();
+ f.d.video.mode='story';
+ const target=await oneEpisode(f);
+ const request={id:'draft',...target};
+ const options={requireShotAssets:true};
+ const startRuns=f.store.data.runs.length;
+ await assert.rejects(f.studio.generateImage(request,options),/先绑定.*资产/);
+ assert.equal(f.store.data.runs.length,startRuns);
+ f.responses.push({
+  assets:[{key:'garden',kind:'scene',name:'花园',description:'有花坛的花园',prompt:'花坛和石板路'}],
+  bindings:[{shotId:target.shotId,assetKeys:['garden']}]
+ });
+ await f.studio.extractAssets({id:'draft',episodeId:target.episodeId});
+ const assetId=f.d.story.assets[0].id;
+ await assert.rejects(f.studio.generateImage(request,options),/确认镜头引用资产的图片/);
+ const importedFrame={id:'imported-frame',type:'image'};
+ f.assets.set(importedFrame.id,importedFrame);
+ await f.studio.selectImage({...request,imageId:importedFrame.id});
+ await assert.rejects(f.studio.generateVideo(request,options),/确认镜头引用资产的图片/);
+ const reference=await f.studio.generateImage({id:'draft',assetId});
+ await f.studio.selectImage({id:'draft',assetId,imageId:reference.material.id});
+ const frame=await f.studio.generateImage(request,options);
+ await f.studio.selectImage({...request,imageId:frame.material.id});
+ await assert.rejects(f.studio.composeEpisode({id:'draft',episodeId:target.episodeId}),/未确认|过期/);
+ const video=await f.studio.generateVideo(request,options);
+ await f.studio.selectVideo({...request,videoId:video.material.id});
+ const composed=await f.studio.composeEpisode({id:'draft',episodeId:target.episodeId});
+ await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});
+ assert.equal(f.d.story.episodes[0].shots[0].selectedVideoId,video.material.id);
+ assert.equal(f.d.edit.sourceId,composed.material.id);
+ assert.deepEqual(f.calls.filter(call=>call.kind!=='text').map(call=>call.kind),['image','image','video','compose']);
+});
 function narrationFile(t,f){const fs=require('node:fs'),path=require('node:path'),directory=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'story-narration-')),file=path.join(directory,'voice.wav');t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));fs.writeFileSync(file,Buffer.from('first-audio-content'));f.assets.get('narration').path=file;return file;}
+
+test('换首帧撤销下游并保留旧视频为不可选用的历史',async()=>{
+ const f=fixture(),target=await oneEpisode(f),args={id:'draft',...target};
+ const video=await imageAndVideo(f,target);
+ const candidate=await f.studio.generateVideo({...args,instruction:'使用柔和光线'});
+ const composed=await f.studio.composeEpisode({id:'draft',episodeId:target.episodeId});
+ await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});
+ const frame=await f.studio.generateImage({...args,instruction:'从另外一个角度取景'});
+ await f.studio.selectImage({...args,imageId:frame.material.id});
+ const [episode]=f.d.story.episodes,[shot]=episode.shots;
+ const {storyCandidateSelectable,storyCandidateDescription}=await import('../src/story-ui.mjs');
+ assert.equal(shot.selectedVideoId,'');
+ assert.equal(f.d.edit.sourceId,'');
+ assert.equal(episode.results[0].id,composed.material.id);
+ assert.deepEqual(shot.videos.map(item=>item.id),[video.material.id,candidate.material.id]);
+ for(const saved of shot.videos){
+  assert.equal(storyCandidateSelectable(saved,'video'),false);
+  assert.match(storyCandidateDescription(saved,{kind:'video'}),/历史版本/);
+  await assert.rejects(f.studio.selectVideo({...args,videoId:saved.id}),/过期/);
+ }
+ const fresh=await f.studio.generateVideo(args);
+ await f.studio.selectVideo({...args,videoId:fresh.material.id});
+ assert.equal(f.d.story.episodes[0].shots[0].selectedVideoId,fresh.material.id);
+});
+
+test('历史只读取重拆前的旧结构及媒体，跨任务和未写入的拆分不混入',async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ const video=await imageAndVideo(f,target);
+ const composed=await f.studio.composeEpisode({id:'draft',episodeId:target.episodeId});
+ await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});
+ f.responses.push({shots:[{endUnit:2,visual:'从花坛内取景',action:'沿花坛缓慢移动',camera:'低机位',sound:'流水声',imagePrompt:'石板花坛',videoPrompt:'水流映在石板上'}]});
+ await f.studio.splitShots({id:'draft',episodeId:target.episodeId});
+ const currentShotId=f.d.story.episodes[0].shots[0].id;
+ f.d.finalText='换成新剧本。';
+ await f.studio.splitEpisodes({id:'draft'});
+ const {storySplitHistory}=await import('../src/story-history.mjs');
+ const runs=JSON.parse(JSON.stringify(f.store.data.runs));
+ const [splitEpisode,splitShot]=runs;
+ const history=storySplitHistory([
+  {...splitShot,id:'other-draft',draftId:'different-draft'},
+  {...splitEpisode,id:'not-written',output:{...splitEpisode.output,stale:true}},
+  {...splitShot,id:'failed',status:'failed'},
+  ...runs,
+ ],'draft');
+ assert.deepEqual(history.map(item=>item.id),[splitEpisode.id,splitShot.id]);
+ assert.equal(history[0].episodes[0].text,'小明走进花园。他拿起水壶浇花。');
+ assert.equal(history[0].episodes[0].shots[0].id,currentShotId);
+ assert.equal(history[1].episodes[0].resultId,composed.material.id);
+ assert.equal(history[1].episodes[0].shots[0].videos[0].id,video.material.id);
+ assert.equal(f.d.edit.sourceId,'');
+ assert.equal(f.d.story.episodes[0].shots.length,0);
+ assert.deepEqual(storySplitHistory(runs,'draft',{productMode:true}),[]);
+});
+
+test('换生图或视频服务后拒绝选用旧候选，仍保留原参考图与已交接作品',async()=>{
+ const f=fixture(),target=await oneEpisode(f),args={id:'draft',...target};
+ const config={storyImageModel:'first-image.safetensors',storyVideoBaseUrl:'http://127.0.0.1:8188'};
+ f.store.data.settings={provider:config};
+ const first=await imageAndVideo(f,target);
+ const used=await f.studio.composeEpisode({id:'draft',episodeId:target.episodeId});
+ await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});
+ const oldImage=await f.studio.generateImage(args),oldVideo=await f.studio.generateVideo(args);
+ const saved=structuredClone(f.d),generationCalls=f.calls.length;
+ config.storyImageModel='second-image.safetensors';
+ config.storyVideoBaseUrl='http://127.0.0.1:8189';
+ await assert.rejects(f.studio.selectImage({...args,imageId:oldImage.material.id}),/图片模型配置已变化/);
+ await assert.rejects(f.studio.selectVideo({...args,videoId:oldVideo.material.id}),/视频模型配置已变化/);
+ await assert.rejects(f.studio.composeEpisode({id:'draft',episodeId:target.episodeId}),/视频模型配置已变化/);
+ assert.deepEqual(f.d,saved);
+ assert.equal(f.calls.length,generationCalls);
+ assert.equal(f.d.edit.sourceId,used.material.id);
+ assert.equal(f.d.story.episodes[0].shots[0].selectedVideoId,first.material.id);
+ const current=await f.studio.generateVideo(args);
+ await f.studio.selectVideo({...args,videoId:current.material.id});
+ assert.equal(f.d.story.episodes[0].shots[0].selectedVideoId,current.material.id);
+});
+
+test('改生图配置后查询旧任务仍保存产物和原模型计划，只登记为过期候选',async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ const config={storyImageModel:'first-image.safetensors'};
+ f.store.data.settings={provider:config};
+ f.generator.image=async()=>{throw Object.assign(Error('远程结果尚未确认'),{unknown:true});};
+ await assert.rejects(f.studio.generateImage({id:'draft',...target}),/尚未确认/);
+ const run=f.store.data.runs[0],original=structuredClone(run.parameters.input.generationPlan);
+ config.storyImageModel='second-image.safetensors';
+ f.generator.recover=async record=>{
+  assert.equal(record.id,run.id);
+  const asset={id:'recovered-old-image',type:'image'};
+  f.assets.set(asset.id,asset);
+  return asset;
+ };
+ const recovered=await f.studio.recover({runId:run.id});
+ assert.equal(recovered.status,'succeeded');
+ assert.equal(recovered.stale,true);
+ assert.equal(recovered.candidate.status,'stale');
+ assert.deepEqual(recovered.candidate.generationPlan,original);
+ assert.deepEqual(run.parameters.input.generationPlan,original);
+ assert.equal(f.d.story.episodes[0].shots[0].selectedImageId,'');
+ assert(f.assets.has('recovered-old-image'));
+});
 
 test('原声控制新稿自动20%且无旁白100%，旧稿合成输入不变，非法值不保存',async t=>{
  const f=fixture(),target=await oneEpisode(f);narrationFile(t,f);await imageAndVideo(f,target);
@@ -53,6 +187,13 @@ test('视频生成完整传入当前镜头画面动作运镜声音，高级提�
  Object.assign(shot,{visual:'狸花猫坐在窗边',action:'猫咪自然眨眼',camera:'中近景固定机位',sound:'室内低环境声，无音乐',videoPrompt:'Earlier advanced prompt'});await f.studio.save({id:'draft',story:s,revision:s.revision});
  await imageAndVideo(f,target);const input=f.calls.find(item=>item.kind==='video').input;
  for(const value of ['Earlier advanced prompt','Scene: 狸花猫坐在窗边','Action: 猫咪自然眨眼','Camera: 中近景固定机位','Sound: 室内低环境声，无音乐','take precedence'])assert(input.prompt.includes(value));
+ assert.match(input.promptCompilation.executionBinding.compiledPrompt,/integrated_multimodal_description:/);
+ assert.match(input.promptCompilation.executionBinding.compiledPrompt,/overall_soundscape:/);
+ assert.match(input.promptCompilation.executionBinding.compiledPrompt,/non_diegetic_music:/);
+ assert.equal(input.promptExpertReview.executionBinding.compiledPrompt,input.promptCompilation.executionBinding.compiledPrompt);
+ const run=f.store.data.runs.find(item=>item.type==='story-video');
+ assert.equal(run.parameters.promptExpertReview.executionBinding.compiledPrompt,input.promptCompilation.executionBinding.compiledPrompt);
+ assert.equal(run.parameters.promptCompilation.executionBinding.compiledPrompt,input.promptCompilation.executionBinding.compiledPrompt);
  assert.equal(f.d.story.episodes[0].shots[0].videoPrompt,'Earlier advanced prompt');assert.equal(input.duration,4);
 });
 test('当前集交接归档旧标题封面发布正文，无旁白默认不识别环境音，保存失败完整回滚',async()=>{
@@ -75,6 +216,80 @@ test('单集直接保留全部原文不调用模型，多集引用边界且校�
 });
 
 test('单集长文不依赖模型重抄，包含结尾与首尾空白，且不会自动提取资产',async()=>{const f=fixture();f.d.finalText='\n  '+('这是保留原文的长段落。\n'.repeat(1000))+'最后两段必须留下。\n\n结尾🐈。\r\n';f.studio.providers.text=async()=>{throw Error('单集不应访问模型');};const result=await f.studio.splitEpisodes({id:'draft'});assert.equal(result.origin,'local-source-ranges');assert.equal(f.d.story.episodes[0].text,f.d.finalText);assert.deepEqual(f.d.story.assets,[]);assert.deepEqual(f.d.story.episodes[0].shots,[]);assert.equal(f.store.data.runs.length,1);});
+
+test('配置了审核模型时先审分镜提示词，阻断问题保留旧分镜',async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ const oldShots=structuredClone(f.d.story.episodes[0].shots);
+ f.studio.providers.config=()=>({textRoles:{enabled:true,review:{baseUrl:'https://review.example.invalid/v1',model:'gemini-unit'}}});
+ f.calls.length=0;
+ f.responses.push({approved:false,score:65,summary:'关键要求缺失',issues:[{id:'action',severity:'blocking',description:'缺少可见的结束状态'}],warnings:[],suggestions:[]});
+ await assert.rejects(f.studio.splitShots({id:'draft',episodeId:target.episodeId}),/缺少可见的结束状态/);
+ assert.deepEqual(f.calls.map(call=>call.options.role),['review']);
+ assert.equal(f.calls[0].options.textRolesSnapshot.review.model,'gemini-unit');
+ assert.deepEqual(f.d.story.episodes[0].shots,oldShots);
+ assert.equal(f.store.data.runs[0].failureOutput.promptExpertReview.qualityGate.blocking,true);
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ assert.deepEqual(promptExpertHistory(f.store.data,f.d,3)[0].qualityGate.blockingIssues,['缺少可见的结束状态']);
+});
+
+test('分镜模板审核通过后交给推理模型，保留审核凭据和媒体质量待办',async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ f.studio.providers.config=()=>({textRoles:{enabled:true,review:{baseUrl:'https://review.example.invalid/v1',model:'gemini-unit'}}});
+ f.calls.length=0;
+ const endpoint=f.studio.providers.text;
+ f.studio.providers.text=async(system,user,ctx,options)=>{
+  const response=await endpoint(system,user,ctx,options);
+  return options.role==='review'?{...response,returnedModel:'gemini-unit'}:response;
+ };
+ const endUnit=require('../server/story-text-ranges.cjs').sourceUnits(f.d.story.episodes[0].text).length;
+ f.responses.push(
+  {approved:true,score:96,summary:'动作描述明确',issues:[],warnings:[],suggestions:[]},
+  {shots:[{endUnit,visual:'花园里的小明',action:'提起水壶后浇花',camera:'固定中景',sound:'倒水声',imagePrompt:'一人站在花丛旁',videoPrompt:{subject:'小明',startState:'水壶放在花丛旁',mainAction:'提起水壶浇花',endState:'放下水壶',cameraMovement:'固定中景',soundscape:'倒水声'}}]}
+ );
+ const result=await f.studio.splitShots({id:'draft',episodeId:target.episodeId});
+ assert.deepEqual(f.calls.map(call=>call.options.role),['review','reasoning']);
+ const audited=result.promptCompilation.prompt;
+ assert.match(audited.negative,/水印/);
+ assert(f.calls[0].user.includes(audited.negative));
+ assert(f.calls[1].user.includes(audited.negative));
+ assert(f.calls[0].user.includes(audited.user));
+ assert(f.calls[1].user.startsWith(audited.user));
+ assert(f.calls[0].user.includes(audited.system));
+ assert.equal(f.calls[1].system,audited.system);
+ assert(f.calls[0].user.includes(JSON.stringify(f.calls[1].options.schema)));
+ assert.equal(result.story.episodes[0].shots[0].action,'提起水壶后浇花');
+ assert.match(result.story.episodes[0].shots[0].videoPrompt,/【结束状态】放下水壶/);
+ assert.equal(result.promptExpertReview.claudeReview.claudeModel,'gemini-unit');
+ assert.equal(result.promptExpertReview.qualityGate.passed,false);
+ const selected=structuredClone(f.d.story.episodes[0].shots);
+ f.responses.push(
+  {approved:true,score:96,summary:'动作描述明确',issues:[],warnings:[],suggestions:[]},
+  {shots:[{...selected[0],endUnit,videoPrompt:'缺少起止状态'}]}
+ );
+ await assert.rejects(f.studio.splitShots({id:'draft',episodeId:target.episodeId}),/缺少规定的镜头要素/);
+ assert.deepEqual(f.d.story.episodes[0].shots,selected);
+});
+
+test('分镜审核拒绝、截断或输入过期时不进入推理，旧分镜保留',async t=>{
+ for(const scenario of ['未批准','截断','换稿','换模型','改版'])await t.test(scenario,async()=>{
+  const f=fixture(),target=await oneEpisode(f),oldShots=structuredClone(f.d.story.episodes[0].shots);
+  let reviewModel='gemini-unit',calls=0;
+  f.studio.providers.config=()=>({textRoles:{enabled:true,review:{baseUrl:'https://review.example.invalid/v1',model:reviewModel}}});
+  f.studio.providers.text=async(_system,_user,_ctx,options)=>{
+   calls++;assert.equal(options.role,'review');
+   if(scenario==='换稿')f.d.finalText='已经确认的新稿';
+   if(scenario==='换模型')reviewModel='another-model';
+   if(scenario==='改版')f.d.story.revision++;
+   return {finishReason:scenario==='截断'?'length':'stop',text:JSON.stringify({
+    approved:scenario!=='未批准',score:95,summary:'审核结论',issues:[],warnings:[],suggestions:[]
+   })};
+  };
+  await assert.rejects(f.studio.splitShots({id:'draft',episodeId:target.episodeId}),
+   scenario==='未批准'?/分镜提示词审核未通过/:scenario==='截断'?/截断/:/审核期间.*已变化/);
+  assert.equal(calls,1);
+  assert.deepEqual(f.d.story.episodes[0].shots,oldShots);
+ });
+});
 
 test('分镜边界规划后分批设计，完整原文和总时长由程序保持',async()=>{
  const f=fixture();f.d.finalText='\n一。二。三。四。五。六。七。\r\n';const s=createStory(f.d);s.episodeDuration=61;await f.studio.save({id:'draft',story:s,revision:0});await f.studio.splitEpisodes({id:'draft'});const e=f.d.story.episodes[0];
@@ -149,6 +364,135 @@ test('多次模型调用中途停止不登记半套镜头，迟到响应保留�
  const design=endUnit=>({endUnit,visual:'画面'+endUnit,action:'自然动作',camera:'固定',sound:'环境声',imagePrompt:'One subject',videoPrompt:'A natural motion'});
  f.studio.providers.text=async()=>{calls++;if(calls===1)return {text:JSON.stringify({shots:[{endUnit:1},{endUnit:2}]})};if(calls===2)return {text:JSON.stringify({shots:[design(1)]})};return new Promise(resolve=>finish=resolve);};
  const pending=f.studio.splitShots({id:'draft',episodeId:e.id});await new Promise(resolve=>setImmediate(resolve));const run=f.store.data.runs[0];assert.equal(calls,3);f.studio.runtime.cancel(run.id);finish({text:JSON.stringify({shots:[design(2)]})});await assert.rejects(pending,/abort|取消/i);assert.equal(run.status,'cancelled');assert.deepEqual(f.d.story.episodes[0].shots,[]);assert.equal(run.failureOutput.completedBatches.length,3);
+});
+
+test('首次和纠正的资产提取指令各自预审，保存执行凭据与原有绑定校验',async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ f.studio.providers.config=()=>({textRoles:{enabled:true,review:{baseUrl:'https://review.example.invalid/v1',model:'gemini-unit'},reasoning:{baseUrl:'https://plan.example.invalid/v1',model:'claude-unit',protocol:'anthropic'}}});
+ const approved={approved:true,score:94,summary:'资产识别和绑定约束齐全',issues:[],warnings:[],suggestions:[]};
+ const valid={assets:[{key:'person',kind:'character',name:'小明',description:'在花园浇花',prompt:'小明的固定外观'}],bindings:[{shotId:target.shotId,assetKeys:['person']}]};
+ f.calls.length=0;f.responses.push(approved,{assets:[],bindings:[{shotId:target.shotId,assetKeys:[]}]},approved,valid);
+ const text=f.studio.providers.text;
+ f.studio.providers.text=async(...args)=>{
+  const reply=await text(...args);
+  return {...reply,requestId:'asset-'+f.calls.length,returnedModel:args[3].role==='review'?'gemini-unit':'claude-unit',request:{protocol:args[3].role==='review'?'compatible':'anthropic'}};
+ };
+ const result=await f.studio.extractAssets({id:'draft',...target});
+ assert.deepEqual(f.calls.map(call=>call.options.role),['review','reasoning','review','reasoning']);
+ const {hash}=require('../server/story-contract.cjs');
+ for(const [index,attempt] of result.assetExtraction.attempts.entries()){
+  const review=f.calls[index*2],reasoning=f.calls[index*2+1];
+  assert.match(reasoning.system,/## 真实ID复用/);
+  assert.match(reasoning.system,/事实来源优先级[\s\S]*assetLineage[\s\S]*bindingCompleteness/);
+  assert.match(reasoning.user,/## 负面约束\n禁止虚构实体/);
+  assert.match(attempt.promptExpertReview.prompt.negative,/禁止虚构实体/);
+  assert(review.user.includes(reasoning.user));
+  assert(review.user.includes(JSON.stringify(reasoning.options.schema)));
+  assert.equal(attempt.promptExpertReview.executionRequestHash,hash({system:reasoning.system,user:reasoning.user,schema:reasoning.options.schema}));
+ }
+ assert.match(f.calls[2].user,/唯一一次纠正机会/);
+ assert.equal(result.promptExpertReview.claudeReview.requestId,'asset-3');
+ assert.equal(result.promptExpertReview.executionReceipt.model,'claude-unit');
+ assert.equal(result.promptExpertReview.executionReceipt.protocol,'anthropic');
+ assert.equal(result.promptExpertReview.executionReceipt.outputHash,hash(valid));
+ assert.equal(result.promptExpertReview.qualityGate.passed,false);
+ assert.equal(f.d.story.assets.length,1);
+ assert.deepEqual(f.d.story.episodes[0].shots[0].assetIds,[f.d.story.assets[0].id]);
+});
+
+for(const mode of ['通过','第二次拒绝','关闭审核'])test('正式文本适配器登记每次资产提取的实际请求摘要：'+mode,async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ const reviewing=mode!=='关闭审核';
+ const {Providers}=require('../server/providers.cjs');
+ const {createHash}=require('node:crypto');
+ const {hash}=require('../server/story-contract.cjs');
+ const providers=new Providers(f.store,{});
+ providers.config=()=>({baseUrl:'http://127.0.0.1:11500',model:'local-reasoning',textProtocol:'ollama',textRoles:{
+  enabled:reviewing,review:{baseUrl:'https://review.example.invalid/v1',model:'gemini-unit'},
+  reasoning:{baseUrl:'http://127.0.0.1:11500',model:'local-reasoning',protocol:'ollama'}
+ }});
+ providers.headers=async()=>({Authorization:'Bearer isolated-fixture-key'});
+ const run=f.studio.runtime.run.bind(f.studio.runtime);
+ f.studio.runtime.run=(type,id,parameters,work)=>run(type,id,parameters,ctx=>work({...ctx,
+  creativeLearning:{enabled:true,scope:{stage:'assets'},entries:[{id:'feedback-fixture',revision:2,rule:'保留材质细节'}]},
+  techniqueLearning:{scope:{stage:'assets'},entries:[{id:'technique-fixture',revision:3,source:{runId:'reference-fixture'}}]},
+  learningUsed:()=>{},techniquesUsed:()=>{}
+ }));
+ const sent=[];
+ let reviews=0,attempts=0;
+ providers.request=async(url,request)=>{
+  const body=JSON.parse(request.body),review=url.endsWith('/chat/completions'),sequence=sent.length+1;
+  sent.push({raw:request.body,body,review});
+  const denied=review&&++reviews===2&&mode==='第二次拒绝';
+  const value=review?{approved:!denied,score:denied?30:95,summary:'资产审核结果',issues:denied?[{id:'invalid',severity:'blocking',description:'不采用纠正指令'}]:[],warnings:[],suggestions:[]}:{
+   assets:++attempts===1?[]:[{key:'person',kind:'character',name:'小明',description:'花园中的人',prompt:'小明的固定外观'}],
+   bindings:[{shotId:target.shotId,assetKeys:attempts===1?[]:['person']}]
+  };
+  const content=JSON.stringify(value);
+  return new Response(JSON.stringify(review?{id:'asset-'+sequence,model:'gemini-unit',choices:[{message:{content},finish_reason:'stop'}]}:
+   {model:'local-reasoning',message:{content},done_reason:'stop'}),{headers:{'x-request-id':'asset-'+sequence}});
+ };
+ f.studio.providers=providers;
+ const before=structuredClone(f.d.story);
+ const task=f.studio.extractAssets({id:'draft',...target});
+ if(mode==='第二次拒绝'){await assert.rejects(task,/审核未通过|审查未通过/);assert.deepEqual(f.d.story,before);}
+ else await task;
+ const record=f.store.data.runs[0],calls=record.checkpoint.modelCalls;
+ const audit=(record.output||record.failureOutput).assetExtraction;
+ assert.deepEqual(calls.map(call=>call.role),mode==='第二次拒绝'?['review','reasoning','review']:reviewing?['review','reasoning','review','reasoning']:['reasoning','reasoning']);
+ assert.deepEqual(audit.attempts.map(item=>item.validation.status),['failed',mode==='第二次拒绝'?'failed':'passed']);
+ calls.forEach((call,index)=>{
+  const {body,raw,review}=sent[index];
+  assert.equal(call.requestId,'asset-'+(index+1));
+  assert.equal(call.requestHash,createHash('sha256').update(raw).digest('hex'));
+  assert.equal(call.modelVersion,undefined);
+  assert(!JSON.stringify(call).includes('isolated-fixture-key'));
+  if(review){
+   assert.equal(call.promptSource,undefined);
+   assert.equal(call.creativeFeedback,undefined);
+   assert.equal(call.referenceTechniques,undefined);
+   return;
+  }
+  const [system,user]=body.messages.map(message=>message.content);
+  const {attempt,promptHash,skills}=call.promptSource;
+  assert.equal(call.promptSource.compilerVersion,'asset-extraction-v5');
+  assert(skills.some(skill=>skill.id==='asset-binding'));
+  assert.match(system,/本阶段制作技能/);
+  assert.equal(promptHash,hash({system,user,schema:body.format}));
+  assert.equal(audit.attempts[attempt-1].user,user);
+  if(reviewing)assert.equal(audit.attempts[attempt-1].promptExpertReview.executionRequestHash,promptHash);
+  assert.equal(user.split('创作反馈经验').length,2);
+  assert.equal(user.split('对标制作技巧候选').length,2);
+  assert.equal(user.includes('唯一一次纠正机会'),attempt===2);
+  assert.deepEqual(call.creativeFeedback.entries,[{id:'feedback-fixture',revision:2}]);
+  assert.deepEqual(call.referenceTechniques.entries,[{id:'technique-fixture',revision:3}]);
+ });
+ const {stepModelHistory}=await import('../src/workflow-models.mjs');
+ const visible=stepModelHistory(f.store.data,f.d,3).find(item=>item.id===record.id).items.filter(item=>item.requestIndex);
+ assert.deepEqual(visible.map(item=>item.promptSource?.attempt),calls.map(item=>item.promptSource?.attempt));
+ assert.deepEqual(visible.map(item=>item.requestHash),calls.map(item=>item.requestHash));
+});
+
+for(const reason of ['拒绝','换镜头','换模型','取消'])test('资产预审期间'+reason+'阻止推理并保留已有资产绑定',async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ f.responses.push({assets:[{key:'person',kind:'character',name:'小明',description:'花园里的人',prompt:'小明外观'}],bindings:[{shotId:target.shotId,assetKeys:['person']}]});
+ await f.studio.extractAssets({id:'draft'});
+ const before=structuredClone(f.d.story);let model='claude-unit';
+ f.studio.providers.config=()=>({textRoles:{enabled:true,review:{baseUrl:'https://review.example.invalid/v1',model:'gemini-unit'},reasoning:{baseUrl:'https://plan.example.invalid/v1',model}}});
+ f.calls.length=0;
+ f.studio.providers.text=async(system,user,ctx,options)=>{
+  f.calls.push({system,user,options});
+  if(reason==='换镜头')f.d.story.episodes[0].shots[0].action='放下水壶';
+  if(reason==='换模型')model='claude-changed';
+  if(reason==='取消')f.studio.runtime.cancel(f.store.data.runs[0].id);
+  return {requestId:'asset-gate',returnedModel:'gemini-unit',text:JSON.stringify({approved:reason!=='拒绝',score:reason==='拒绝'?40:95,summary:'资产审核',issues:reason==='拒绝'?[{id:'fiction',severity:'blocking',description:'缺少事实约束'}]:[],warnings:[],suggestions:[]})};
+ };
+ await assert.rejects(f.studio.extractAssets({id:'draft',...target}),/审查未通过|已变化|abort|取消/i);
+ assert.deepEqual(f.calls.map(call=>call.options.role),['review']);
+ assert.deepEqual(f.d.story.assets,before.assets);
+ assert.deepEqual(f.d.story.episodes[0].shots[0].assetIds,before.episodes[0].shots[0].assetIds);
+ const run=f.store.data.runs[0];assert.equal(run.status,reason==='取消'?'cancelled':'failed');
+ if(reason!=='取消')assert.equal(run.failureOutput.promptExpertReview.claudeReview.requestId,'asset-gate');
 });
 
 test('资产提取使用唯一key到ID映射，非法绑定失败保留旧镜头',async()=>{const f=fixture(),target=await oneEpisode(f);f.responses.push({assets:[{key:'person',kind:'character',name:'小明',description:'花园里的人',prompt:'小明外观'}],bindings:[{shotId:target.shotId,assetKeys:['missing']}]});await assert.rejects(f.studio.extractAssets({id:'draft'}),/无效ID/);assert.deepEqual(f.d.story.assets,[]);

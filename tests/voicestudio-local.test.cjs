@@ -22,6 +22,22 @@ test('VoiceStudio 生成请求保存 WAV/MP3 格式、输出校验和来源凭�
   assert.equal(asset.type,'audio');assert.equal(asset.origin,'voicestudio-local');assert.equal(asset.speech.format,'wav');assert.equal(requests[0].url,'http://127.0.0.1:3900/v1/audio/speech');assert.equal(requests[0].body.response_format,'wav');assert.equal(requests[0].body.model,'omnivoice');assert.equal(requests[0].body.voice,'voice-c');assert.equal(asset.speech.provenance.outputSha256.length,64);assert(fs.existsSync(asset.path));
 });
 
+test('VoiceStudio 的实际输出能通过商品分镜的当前配音检查，改音色后失效',async t=>{
+  const {service,provider}=fixture(t),draft=service.store.draft(),engine=provider.localVoiceStudio();
+  Object.assign(provider.config(),{voiceStudioBaseUrl:'http://127.0.0.1:3900/v1/',voiceStudioResponseFormat:' WAV '});
+  draft.finalText=' 自然地说完这句。 ';
+  engine.request=async()=>({headers:new Headers({'content-type':'audio/mpeg'}),arrayBuffer:async()=>require('./support/speech-wav.cjs').speechWav()});
+  service.media.probe=async()=>({streams:[{codec_type:'audio'}],format:{duration:1.25}});
+  const asset=await provider.speech(draft,{signal:new AbortController().signal});
+  draft.voice.audioId=asset.id;
+  const {checkedAudio}=require('../server/product-introduction.cjs');
+  assert.equal(checkedAudio(service,draft).id,asset.id);
+  assert.equal(asset.speech.request.responseFormat,'wav');
+  assert.equal(asset.speech.format,'mp3');
+  provider.config().voiceStudioVoice='another-voice';
+  assert.throws(()=>checkedAudio(service,draft),/配音与当前确认稿或音色不匹配/);
+});
+
 test('无音轨、零时长和取消都不写入素材',async t=>{
   const f=fixture(t),engine=f.provider.localVoiceStudio();engine.request=async()=>({headers:new Headers({'content-type':'audio/mpeg'}),arrayBuffer:async()=>Buffer.from('fake')});
   f.service.media.probe=async()=>({streams:[{codec_type:'video'}],format:{duration:1}});await assert.rejects(engine.synthesize({finalText:'测试',voice:{speed:1}},{signal:new AbortController().signal},{provider:f.provider.config()}),/有效音轨/);assert.equal(f.service.store.data.assets.length,0);
@@ -34,8 +50,32 @@ test('模型发现服务未提供音色接口时不伪造音色列表',async t=>
   const result=await discovery.discover({requestId:'vs-test',capability:'tts',provider:f.provider.config()});assert.equal(result.status,'ready');assert.deepEqual(result.models.map(item=>item.id),['m1']);assert.deepEqual(result.voices,[]);assert.equal(result.voicesAvailable,false);
 });
 
-test('兼容 VoiceStudio OpenAI 模型、真实音色详情和仅已安装根目录模型',async t=>{
-  const f=fixture(t),engine=f.provider.localVoiceStudio();engine.health=async()=>({connected:true});
-  engine.json=async url=>{if(url.endsWith('/v1/models'))return {data:[{id:'tts-1',voicestudio:{kind:'tts'}},{id:'whisper-1',voicestudio:{kind:'stt'}},{id:'omnivoice',voicestudio:{kind:'tts'}},{id:'pytorch-whisper',voicestudio:{kind:'stt'}}]};if(url.endsWith('/models'))return {models:[{id:'uninstalled',role:'TTS',installed:false}]};if(url.endsWith('/v1/audio/voices'))return {engines:[{id:'omnivoice'}],voices:[{voice_id:'voice-c',name:'超级IP C参考女声'}]};if(url.endsWith('/engines'))return {tts:{active:'omnivoice',backends:[{id:'omnivoice'}]}};const error=new Error('不存在');error.httpStatus=404;throw error;};
-  const result=await engine.discover(f.provider.config());assert.deepEqual(result.models,['tts-1','omnivoice']);assert.deepEqual(result.voices,['voice-c']);assert.deepEqual(result.voiceDetails,[{id:'voice-c',name:'超级IP C参考女声'}]);assert.deepEqual(result.engines,['omnivoice']);
+test('兼容 VoiceStudio 0.5.x 的 /v1 模型、音色和根路径引擎清单',async t=>{
+  const f=fixture(t),engine=f.provider.localVoiceStudio();
+  engine.health=async()=>({connected:true});
+  engine.json=async url=>{
+    if(url.endsWith('/v1/models'))return {data:[
+      {id:'tts-1',voicestudio:{kind:'tts',alias_for_active_engine:true}},
+      {id:'whisper-1',voicestudio:{kind:'stt',alias_for_active_engine:true}},
+      {id:'omnivoice',voicestudio:{kind:'tts',alias_for_active_engine:false}},
+      {id:'pytorch-whisper',voicestudio:{kind:'stt',alias_for_active_engine:false}},
+    ]};
+    if(url.endsWith('/models'))return {models:[{id:'未安装的目录条目',role:'TTS',installed:false}]};
+    if(url.endsWith('/v1/audio/voices'))return {engines:[{id:'omnivoice'}],voices:[
+      {voice_id:'default',name:'默认音色'},
+      {voice_id:'voice-c',name:'C音色'},
+    ]};
+    if(url.endsWith('/engines'))return {tts:{active:'omnivoice',backends:[
+      {id:'omnivoice',display_name:'OmniVoice'},
+      {id:'indextts',display_name:'IndexTTS'},
+    ]}};
+    const error=new Error('不存在');error.httpStatus=404;throw error;
+  };
+  const result=await engine.discover(f.provider.config());
+  assert.equal(result.status,'ready');
+  assert.deepEqual(result.models,['tts-1','omnivoice']);
+  assert.deepEqual(result.engines,['omnivoice','indextts']);
+  assert.deepEqual(result.voices,['default','voice-c']);
+  assert.deepEqual(result.voiceDetails,[{id:'default',name:'默认音色'},{id:'voice-c',name:'C音色'}]);
+  assert.equal(result.voicesAvailable,true);
 });
