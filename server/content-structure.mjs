@@ -39,7 +39,29 @@ export function contentStructurePrompt(plan) {
 export function contentStructureReviewPrompt(plan) {
  if (!plan) return '';
  const rubric = Object.entries(dimensions).map(([key, label]) => `${key}（权重 ${plan.weights[key]}）：${label}`).join('；');
- return `${contentStructurePrompt(plan)}\n增加 structureAssessment 对象，对审定后的正文分别评估四项：${rubric}。每项包含 score（0 至 4 整数）和 evidence（对应正文逐字摘录，缺少内容时填写空串）。前 3 项 0 表示缺失，4 表示扎实。compliance 仅用 0 或 4，0 时摘录违规原句，4 时填写空串。仅按脚本文字评估，不推断成片秒点。`;
+ return `${contentStructurePrompt(plan)}\n增加 structureAssessment 对象，对审定后的正文分别评估四项：${rubric}。每项包含 score（0 至 4 整数）和 evidence（优先选同一段中的简短原文，逐字保留标点、空格和换行，缺少内容时填写空串）。前 3 项 0 表示缺失，4 表示扎实。compliance 仅用 0 或 4，0 时摘录违规原句，4 时填写空串。仅按脚本文字评估，不推断成片秒点。`;
+}
+
+const paragraphBreak = /(?<=[。！？!?])(?:[ \t\u3000]*\r?\n)+[ \t\u3000]*/gu;
+
+function findOriginalExcerpt(output, excerpt) {
+ if (output.includes(excerpt)) return excerpt;
+ const compactExcerpt = excerpt.replace(paragraphBreak, '');
+ const start = output.replace(paragraphBreak, '').indexOf(compactExcerpt);
+ if (start === -1) return null;
+ const end = start + compactExcerpt.length;
+ let removed = 0;
+ let originalStart = start;
+ let originalEnd = end;
+ // 只忽略句末的排版换行，返回正文原样供复核。
+ for (const match of output.matchAll(paragraphBreak)) {
+  const position = match.index - removed;
+  if (position >= end) break;
+  removed += match[0].length;
+  originalEnd += match[0].length;
+  if (position <= start) originalStart += match[0].length;
+ }
+ return output.slice(originalStart, originalEnd);
 }
 
 export function recordContentStructureAssessment(plan, assessment, output) {
@@ -55,8 +77,10 @@ export function recordContentStructureAssessment(plan, assessment, output) {
   if (!max || typeof evidence !== 'string' || evidence.length > 300) return record;
   const excerpt = evidence.trim();
   const needsExcerpt = key === 'compliance' ? score === 0 : score > 0;
-  if (needsExcerpt && !excerpt || excerpt && !output.includes(excerpt)) return record;
-  scores[key] = {score, evidence: excerpt};
+  if (needsExcerpt && !excerpt) return record;
+  const originalExcerpt = excerpt ? findOriginalExcerpt(output, excerpt) : '';
+  if (originalExcerpt === null) return record;
+  scores[key] = {score, evidence: originalExcerpt};
  }
  const weightedScore = entries.reduce((sum, [key, weight]) => sum + scores[key].score * weight * 25, 0);
  return {...record, status: 'recorded', scores, weightedScore: Math.round(weightedScore * 10) / 10};
