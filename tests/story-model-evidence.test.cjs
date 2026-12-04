@@ -152,6 +152,10 @@ test('SDXL局部重绘拒绝后不会准备或上传参考图，也不会提交�
 
 for(const change of ['审核拒绝','首帧变动','换审核模型','换视频路线','取消'])test('H3首帧'+change+'时不上传也不提交',async t=>{
  const f=fixture(t),reference=f.reference(),controller=new AbortController();
+ const file=f.store.asset(reference.assetId).path;
+ await require('../server/media.cjs').runProcess(f.generator.media.binaries().ffmpeg,[
+  '-v','error','-y','-f','lavfi','-i','color=blue:s=64x112','-frames:v','1','-update','1',file
+ ]);
  const input={prompt:'窗边的人拿起一本书',aspect:'9:16',duration:4,image:{assetId:reference.assetId}};
  let reviewed=false;
  imageReviewer(f,execution=>{
@@ -159,7 +163,8 @@ for(const change of ['审核拒绝','首帧变动','换审核模型','换视频�
   assert.equal(execution.mode,'first-frame');
   assert.match(execution.prompt,/窗边的人拿起一本书/);
   assert.equal(execution.references[0].assetId,reference.assetId);
-  if(change==='首帧变动')fs.writeFileSync(f.store.asset(reference.assetId).path,'改过的首帧');
+  assert.match(execution.references[0].prepared.sha256,/^[a-f0-9]{64}$/);
+  if(change==='首帧变动')fs.writeFileSync(file,'改过的首帧');
   if(change==='换审核模型')f.store.data.settings.provider.textRoles.review.model='other';
   if(change==='换视频路线')f.store.data.settings.provider.storyVideoProtocol='comfy-wan22';
   if(change==='取消')controller.abort();
