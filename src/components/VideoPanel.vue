@@ -15,6 +15,7 @@ import '../video-production-plan.css';
 import {call} from '../api';
 import {shotInputSignature,shotTotal} from '../../server/video-shots.mjs';
 import {videoRouteConfirmationReason} from '../../server/video-route-confirmation.mjs';
+import {contentTypeCatalog} from '../../server/content-types.mjs';
 const emit=defineEmits(['choose','generate']);
 const {state,draft:d,busy,navigate,save,act,workflowLocked,notify,startWorkflow}=inject('studio');
 const shotEditor=ref(false),shotSignature=ref('');
@@ -40,6 +41,11 @@ const total=computed(()=>shotTotal(d.value.video.shots));
 const confirmationReason=computed(()=>videoRouteConfirmationReason(d.value));
 const generationReason=computed(()=>confirmationReason.value||(!audioId.value?'请先选择驱动音频':d.value.video.mode==='multi'?!d.value.video.shots.length?'请先配置镜头':d.value.video.shots.some(shot=>!shot.avatarId)?'请为每个镜头选择形象':'':!d.value.video.avatarId?'请先选择形象':''));
 const selectedAvatar=computed(()=>state.value.avatars.find(avatar=>avatar.id===d.value.video.avatarId)||null);
+const topics=contentTypeCatalog();
+const verifiedTopics=topics.filter(topic=>topic.v2?.status==='ready');
+const candidateTopics=topics.filter(topic=>topic.v2?.status==='candidate');
+const generalTopics=topics.filter(topic=>topic.v2?.status==='draft-v2');
+const unavailableTopics=topics.filter(topic=>topic.v2?.status==='draft');
 const routeNames={single:'单形象口播',multi:'多镜头口播',story:'分镜创作',product:'商品宣传'};
 const presentationNames={'talking-head':'人物出镜口播','narrated-scenes':'分镜画面＋旁白','visual-story':'画面叙事','drama':'角色剧情','product-demo':'产品动态演示','screen-demo':'屏幕操作演示','motion-graphics':'动态图解'};
 // 只展示后端核对过来源与输入版本的摘要，不直接使用草稿中的原始计划。
@@ -109,14 +115,20 @@ async function editShots(){if(locked.value)return;try{await save();shotSignature
         <p v-if="confirmationReason" class="video-production-message" role="status">{{confirmationReason}}</p>
         <p v-if="d.video.routing?.policy==='manual'&&d.video.routing?.suggestion" class="video-production-help">自动建议：{{routeNames[d.video.routing.recommendedMode]}} · 当前保留手动选择。</p>
         <p v-if="productionPlan" class="video-production-help">参考依据：{{referenceBasis}}</p>
-        <details v-if="productionPlan||planCues.length" class="video-production-details">
-          <summary>查看制作步骤与核对事项</summary>
+        <details class="video-production-details">
+          <summary>{{productionPlan||planCues.length?'查看制作步骤与题材支持范围':'查看题材支持范围'}}</summary>
           <div class="video-production-detail-body">
             <p v-if="planCues.length"><b>识别依据：</b>{{planCues.join('；')}}</p>
             <p v-if="productionPlan?.style"><b>画面风格：</b>{{productionPlan.style}}</p>
             <div v-if="productionPlan?.steps?.length"><b>建议步骤</b><ol><li v-for="(step,index) in productionPlan.steps" :key="index">{{step}}</li></ol></div>
             <div v-if="productionPlan?.requirements?.length"><b>制作前核对</b><ul><li v-for="(requirement,index) in productionPlan.requirements" :key="index">{{requirement}}</li></ul></div>
-            <p class="video-production-help">以上是制作建议，服务配置、素材和画面效果需要在对应步骤确认。</p>
+            <div aria-label="题材支持范围">
+              <p v-if="verifiedTopics.length"><b>已通过整片验收：</b>{{verifiedTopics.map(topic=>topic.name).join('、')}}</p>
+              <p v-if="candidateTopics.length"><b>可制作，整片待验收：</b>{{candidateTopics.map(topic=>topic.name).join('、')}}</p>
+              <p v-if="generalTopics.length"><b>可用通用流程：</b>{{generalTopics.map(topic=>topic.name).join('、')}}</p>
+              <p v-if="unavailableTopics.length"><b>专用流程暂未接入：</b>{{unavailableTopics.map(topic=>topic.name).join('、')}}。可在上方手动选制作方式，并在下方补充要求。</p>
+            </div>
+            <p v-if="productionPlan" class="video-production-help">以上是制作建议，服务配置、素材和画面效果需要在对应步骤确认。</p>
           </div>
         </details>
         <details class="video-production-instruction">

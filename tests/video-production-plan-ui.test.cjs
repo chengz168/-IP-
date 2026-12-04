@@ -2,6 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),{computed,ref,watch}=require('vue');
 const {parse,compileScript,compileStyle,compileTemplate}=require('@vue/compiler-sfc');
 const {videoRouteConfirmationReason}=require('../server/video-route-confirmation.mjs');
+const {contentTypeCatalog}=require('../server/content-types.mjs');
 const filename=path.resolve(__dirname,'../src/components/VideoPanel.vue');
 const {descriptor,errors}=parse(fs.readFileSync(filename,'utf8'),{filename});
 const compiled=compileScript(descriptor,{id:'video-production-plan-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
@@ -16,7 +17,7 @@ function fixture(options={}){
  const save=async()=>{events.push('save');if(options.save)await options.save(draft);};
  const studio={draft,state,busy,workflowLocked,save,navigate(){},notify:(...message)=>events.push(message),act:async(label,work)=>{if(busy.value||workflowLocked.value)return;busy.value=label;try{await save();return await work();}catch(error){events.push(['error',error.message]);return undefined;}finally{busy.value='';}}};
  const call=async(action,payload)=>{calls.push({action,payload});events.push(action);return options.call?options.call({draft,state,action,payload}):{plan:plan(),stale:false};};
- const component=new Function('computed','inject','onBeforeUnmount','ref','watch','call','shotInputSignature','shotTotal','videoRouteConfirmationReason',...componentNames,compiled)(computed,()=>studio,callback=>{leave=callback;},ref,watch,call,()=>'',()=>0,videoRouteConfirmationReason,...componentNames.map(()=>({})));
+ const component=new Function('computed','inject','onBeforeUnmount','ref','watch','call','shotInputSignature','shotTotal','videoRouteConfirmationReason','contentTypeCatalog',...componentNames,compiled)(computed,()=>studio,callback=>{leave=callback;},ref,watch,call,()=>'',()=>0,videoRouteConfirmationReason,contentTypeCatalog,...componentNames.map(()=>({})));
  const vm=component.setup({}, {expose(){},emit(){}});
  return {vm,draft,state,busy,workflowLocked,calls,events,unmount:()=>leave()};
 }

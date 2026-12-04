@@ -37,3 +37,11 @@ test('制作方案指向 draft 类型时，创作预设不采用该类型，画�
  const allowed=resolveCreativePreset(make('story-drama'),'shots');
  assert.equal(allowed.contentProfile?.type,'story-drama');
 });
+
+test('发送给推理模型的题材释义和允许选择的枚举一致',async()=>{
+ const p=provider();
+ await inferProductionPlan({draft:draft(),providers:p});
+ const [call]=p.calls;
+ const descriptions=JSON.parse(call.system.match(/题材枚举释义：(\[[^\n]*?\])/u)[1]);
+ assert.deepEqual(descriptions.map(({id})=>id).sort(),[...call.options.schema.properties.contentType.enum].sort());
+});

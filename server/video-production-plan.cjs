@@ -6,7 +6,9 @@ const presentations=['talking-head','narrated-scenes','visual-story','drama','pr
 const names={'talking-head':'人物出镜讲解','narrated-scenes':'旁白配合分镜画面','visual-story':'无旁白画面叙事',drama:'角色剧情','product-demo':'动态商品介绍','screen-demo':'操作演示','motion-graphics':'图形与数据解说'};
 const narrationModes=['none','upstream'],confidences=['low','medium','high'];
 // draft 空壳类型未接入，不允许模型语义判断选中，否则会路由到调用即报错的类型。
-const contentIds=[...contentTypeCatalog().filter(item=>item.v2?.status!=='draft').map(item=>item.id),'unknown'];
+const selectableTopics=contentTypeCatalog().filter(item=>item.v2?.status!=='draft').map(({id,name})=>({id,name}));
+selectableTopics.push({id:'unknown',name:'类型待核对'});
+const contentIds=selectableTopics.map(({id})=>id);
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function text(value,label,max=100000,required=false){if(value===undefined||value===null)value='';if(typeof value!=='string'||value.length>max||required&&!value.trim())throw Error(label+'格式或长度无效');return value;}
 function object(value,label){if(!value||typeof value!=='object'||Array.isArray(value)||![Object.prototype,null].includes(Object.getPrototypeOf(value)))throw Error(label+'格式无效');return value;}
@@ -126,7 +128,7 @@ async function inferProductionPlan({draft,reference,providers,ctx={}}){
  if(!input.text.trim())return fallback('没有可判断的最终文案');
  let config;try{config=route?{...route,textProtocol:route.protocol||'compatible'}:localConfiguration(providers);}catch{return fallback('本地文本配置不可读取');}
  if(!config)return fallback('当前未配置可用的回环地址本地文本模型，未调用云服务');
- const effectiveSystem=system+'\n参考中的抽象方法只供制作方式规划，不能作为当前任务的实体、参数或性能事实；evidenceSha256仅为报告修订校验指纹，不是内容证据。\n题材枚举释义：'+JSON.stringify(contentTypeCatalog().map(({id,name})=>({id,name})))+'。优先选与完整正文含义匹配的题材，仅在确实无法判断时选unknown；例如解释原理或概念可选knowledge，不要求原文必须出现“科普”二字。';
+ const effectiveSystem=system+'\n参考中的抽象方法只供制作方式规划，不能作为当前任务的实体、参数或性能事实；evidenceSha256仅为报告修订校验指纹，不是内容证据。\n题材枚举释义：'+JSON.stringify(selectableTopics)+'。优先选与完整正文含义匹配的题材，仅在确实无法判断时选unknown；例如解释原理或概念可选knowledge，不要求原文必须出现“科普”二字。';
  const user=JSON.stringify(input),bytes=Buffer.byteLength(effectiveSystem+user,'utf8'),context=Number(config.textContextTokens)||32768;
  if(input.text.length>MAX_SOURCE||bytes>MAX_INPUT_BYTES||bytes+1400+512>context)return fallback('完整文案与参考超过本次保守上下文预算，未截断正文或提交模型');
  let response;const settings={schema,maxTokens:1400,thinking:false,temperature:0,...(route?{role:'reasoning',textRolesSnapshot:roles}:{})};
