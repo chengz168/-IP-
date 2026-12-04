@@ -62,6 +62,24 @@ test('Claude 提示词专家 - 审查文案改写阶段',async ()=>{
  assert.equal(result.review.issues[0].severity,'blocking');
 });
 
+test('提示词预审向 Claude 发送受支持的 JSON 契约，并在本地拦截越界分数',async ()=>{
+ const promptRecord={prompt:{system:'保留全部事实。',user:'写一段中文科普。',negative:''}};
+ const review={issues:[],warnings:[],suggestions:[],score:92,approved:true,summary:'规则齐备'};
+ const providers={
+  text:async (_system,_user,_ctx,{schema})=>{
+   assert.equal(schema.additionalProperties,false);
+   for(const key of ['issues','warnings','suggestions']){
+    assert.equal(schema.properties[key].items.additionalProperties,false);
+   }
+   assert.deepEqual(schema.properties.score,{type:'integer',description:'质量评分，取 0 到 100 的整数'});
+   return {text:JSON.stringify(review),finishReason:'end_turn'};
+  }
+ };
+ assert.equal((await reviewPromptWithClaude(providers,'rewrite',promptRecord)).review.score,92);
+ review.score=101;
+ await assert.rejects(reviewPromptWithClaude(providers,'rewrite',promptRecord),/审查结果格式不完整/);
+});
+
 test('Claude 提示词专家 - 审查分镜设计阶段',async ()=>{
  const mockReview={
   issues:[

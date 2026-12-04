@@ -276,7 +276,7 @@ ${stage === 'rewrite' ? '审核文案时，具体事实缺失、说明互相冲�
 4. 给出**质量评分**（score）：0-100，综合考虑完整性、明确性、风险控制
 5. 给出**批准建议**（approved）：true 表示可提交，false 表示必须修复后才能提交
 
-请以 JSON 格式返回审查结果。`;
+只返回一个 JSON 对象，包含 issues、warnings、suggestions、score、approved、summary。无条目用空数组，不输出 Markdown 或说明。`;
 
   return {
     system: titleExecution
@@ -291,11 +291,13 @@ ${stage === 'rewrite' ? '审核文案时，具体事实缺失、说明互相冲�
     user: userRequest,
     schema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         issues: {
           type: 'array',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               id: {type: 'string', description: '问题唯一标识'},
               severity: {type: 'string', enum: ['blocking', 'high', 'medium'], description: '严重程度'},
@@ -310,6 +312,7 @@ ${stage === 'rewrite' ? '审核文案时，具体事实缺失、说明互相冲�
           type: 'array',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               id: {type: 'string'},
               description: {type: 'string'}
@@ -321,6 +324,7 @@ ${stage === 'rewrite' ? '审核文案时，具体事实缺失、说明互相冲�
           type: 'array',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               target: {type: 'string', description: '优化目标（system/user/negative）'},
               description: {type: 'string', description: '建议描述'},
@@ -329,7 +333,8 @@ ${stage === 'rewrite' ? '审核文案时，具体事实缺失、说明互相冲�
             required: ['target', 'description']
           }
         },
-        score: {type: 'integer', minimum: 0, maximum: 100, description: '质量评分'},
+        // Claude 的结构化输出不支持数值范围，业务范围仍由 validateReview 校验。
+        score: {type: 'integer', description: '质量评分，取 0 到 100 的整数'},
         approved: {type: 'boolean', description: '是否批准通过'},
         summary: {type: 'string', description: '总体评价'}
       },
