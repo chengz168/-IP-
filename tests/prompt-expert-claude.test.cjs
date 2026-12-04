@@ -131,7 +131,17 @@ test('Claude 提示词专家 - 优化提示词',async ()=>{
   summary:'已修复2个阻断性问题，强化了事实保真和否定条款保护'
  };
 
- const providers=createMockProviders(mockOptimization);
+ const mockProviders=createMockProviders(mockOptimization);
+ const providers={
+  text:async (system,user,ctx,options)=>{
+   assert.equal(options.role,'review');
+   const {schema}=options;
+   for(const objectSchema of [schema,schema.properties.optimized,schema.properties.changes.items]){
+    assert.equal(objectSchema.additionalProperties,false,'Claude 严格输出要求每个对象明确禁止额外字段');
+   }
+   return mockProviders.text(system,user,ctx,options);
+  }
+ };
  const promptRecord={
   stage:'rewrite',
   prompt:{system:'你是文案改写专家。',user:'请改写。',negative:''}

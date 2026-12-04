@@ -446,9 +446,11 @@ ${suggestions.map((s, i) => `${i + 1}. [${s.target}] ${s.description}${s.example
         ...(ctx.textRolesSnapshot ? {textRolesSnapshot: ctx.textRolesSnapshot} : {}),
         schema: {
           type: 'object',
+          additionalProperties: false,
           properties: {
             optimized: {
               type: 'object',
+              additionalProperties: false,
               properties: {
                 system: {type: 'string', description: '优化后的系统提示词'},
                 user: {type: 'string', description: '优化后的用户请求'},
@@ -460,6 +462,7 @@ ${suggestions.map((s, i) => `${i + 1}. [${s.target}] ${s.description}${s.example
               type: 'array',
               items: {
                 type: 'object',
+                additionalProperties: false,
                 properties: {
                   target: {type: 'string', description: 'system/user/negative'},
                   change: {type: 'string', description: '变更描述'},
