@@ -37,7 +37,7 @@ const copyOptions=snapshot=>({role:'copy',...(snapshot?{textRolesSnapshot:snapsh
 // 按目标总字数预留完整正文和结构开销，最终仍服从创作角色设置的输出上限。
 const copyTokenBudget=(characters,count=1)=>Math.min(32768,Math.max(1800,Math.ceil((Number(characters)||0)*count*2.2)+1000));
 
-async function reviewCopy(providers,{result,source,ctx={},settings,schema:inputSchema,editableFields=[],validate,onDraft}){
+async function reviewCopy(providers,{result,source,ctx={},settings,schema:inputSchema,editableFields=[],validate,onDraft,promptAudit}){
  if(!settings?.enabled)return result;
  const originalText=result?.text||'',record={status:'failed',phase:'preflight',qualityAccepted:false,originalText,model:settings.review?.model||''};
  try{
@@ -51,9 +51,16 @@ async function reviewCopy(providers,{result,source,ctx={},settings,schema:inputS
   const user='【原始资料与要求】\n'+JSON.stringify(source??{})+'\n【完整初稿】\n'+originalText;
   ctx.progress?.(75,'初稿已生成，正在审核并优化完整文案');
   record.phase='request';
-  const response=await providers.text(system,user,ctx,{role:'review',textRolesSnapshot:settings,schema,temperature:.2,maxTokens:copyTokenBudget(originalText.length)});
+  const response=await providers.text(system,user,ctx,{
+   role:'review',textRolesSnapshot:settings,schema,temperature:.2,maxTokens:copyTokenBudget(originalText.length),promptAudit
+  });
   record.requestId=response.requestId||'';
   record.model=response.returnedModel||response.request?.model||record.model;
+  if(promptAudit&&response.modelExecution){
+   record.protocol=response.modelExecution.protocol||'';
+   record.promptHash=response.modelExecution.promptSource?.promptHash||'';
+   record.requestHash=response.modelExecution.requestHash||'';
+  }
   record.rawReviewText=typeof response.text==='string'?response.text.slice(0,100000):'';
   ctx.signal?.throwIfAborted();
   record.phase='parse';

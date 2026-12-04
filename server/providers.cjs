@@ -1,4 +1,5 @@
 const fs=require('node:fs');
+const {createHash}=require('node:crypto');
 const {WindowsSpeech}=require('./windows-speech.cjs');
 const path=require('node:path');
 const {setTimeout:sleep}=require('node:timers/promises');
@@ -50,7 +51,7 @@ class Providers{
     return {text,model,protocol:local?'ollama':'compatible',requestId:data.id||'',usage,...(usageRecord&&!usageRecord.local?{usageRecord}:{})};
     }catch(error){modelCall?.(ctx?.signal?.aborted?'cancelled':'failed');if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
   }
-  async text(system,user,ctx,{schema,model,temperature,maxTokens,thinking,presencePenalty,role,textRolesSnapshot}={}){
+  async text(system,user,ctx,{schema,model,temperature,maxTokens,thinking,presencePenalty,role,textRolesSnapshot,promptAudit}={}){
     ctx?.signal?.throwIfAborted();
     // 固定本次任务的经验快照，后续修改只影响新任务；不介入取证、校对或图像模型。
     const learning=role==='review'?undefined:ctx?.creativeLearning;user+=require('./creative-learning.mjs').learningPrompt(learning);
@@ -87,8 +88,13 @@ class Providers{
     const ticket=this.usageGuard?.reserve({capability:'text',protocol:localOllama(local,baseUrl)?'ollama':'compatible',reservedTokens:Buffer.byteLength(system+user,'utf8')+(limit||2048)});let settled=false;
     let modelCall,returnedModel;try{
     ctx?.signal?.throwIfAborted();if(role!=='review'){ctx?.learningUsed?.();ctx?.techniquesUsed?.();}
-    modelCall=require('./model-call-evidence.cjs').beginModelCall(ctx,{capability:'text',model:requestedModel,protocol:local?'ollama':'compatible',...(route?{role}:{})});
-    const response=await this.request(endpoint,{method:'POST',headers,body:JSON.stringify(body),...(route?{redirect:'error'}:{})},route?{...ctx,redactProviderErrors:true}:ctx,transportTimeoutMs);
+    const requestBody=JSON.stringify(body);
+    const evidence=promptAudit?{
+      promptSource:{...promptAudit,promptHash:createHash('sha256').update(JSON.stringify({system,user,schema})).digest('hex')},
+      requestHash:createHash('sha256').update(requestBody).digest('hex')
+    }:{};
+    modelCall=require('./model-call-evidence.cjs').beginModelCall(ctx,{capability:'text',model:requestedModel,protocol:local?'ollama':'compatible',...(route?{role}:{}),...evidence});
+    const response=await this.request(endpoint,{method:'POST',headers,body:requestBody,...(route?{redirect:'error'}:{})},route?{...ctx,redactProviderErrors:true}:ctx,transportTimeoutMs);
     let data;try{data=await response.json();if(route){if(!data||typeof data!=='object'||Array.isArray(data))throw Error('无效响应');data=redactValue(data,headers.Authorization.slice(7));}}catch(error){if(ctx?.signal?.aborted)throw Error('请求已停止');if(error.name==='AbortError'||error.name==='TimeoutError')throw Error('模型服务请求超时');if(route)throw Error('模型服务未返回有效JSON，原结果保留');throw error;}returnedModel=data.model;const text=local?data.message?.content:data.choices?.[0]?.message?.content;
     const finishReason=local?data.done_reason:data.choices?.[0]?.finish_reason;
     if(typeof text!=='string'||!text.trim()){
@@ -110,8 +116,8 @@ class Providers{
       throw error;
     }
     const usage=local?{prompt_tokens:data.prompt_eval_count,completion_tokens:data.eval_count}:data.usage||null;settled=true;const usageRecord=ticket?this.usageGuard.succeed(ticket,usage):null;
-    modelCall?.('returned',data.model);
-    return {text,requestId:data.id||'',usage,...(route&&typeof data.model==='string'&&data.model?{returnedModel:data.model}:{}),...(learning?.entries?.length?{creativeLearning:structuredClone(learning)}:{}),...(usageRecord&&!usageRecord.local?{usageRecord}:{}),request:{model:requestedModel,protocol:local?'ollama':'compatible',...(route?{role}:{}),transportTimeoutMs,messages,parameters:local?{think:body.think,...body.options,...(schema?{format:schema}:{})}:{...(limit?{max_tokens:limit}:{}),...(temperature!==undefined?{temperature}:{}),...(schema?{response_format:body.response_format}:{})}},finishReason};
+    const modelExecution=modelCall?.('returned',data.model,{requestId:data.id});
+    return {text,requestId:data.id||'',usage,...(promptAudit&&modelExecution?{modelExecution}:{}),...(route&&typeof data.model==='string'&&data.model?{returnedModel:data.model}:{}),...(learning?.entries?.length?{creativeLearning:structuredClone(learning)}:{}),...(usageRecord&&!usageRecord.local?{usageRecord}:{}),request:{model:requestedModel,protocol:local?'ollama':'compatible',...(route?{role}:{}),transportTimeoutMs,messages,parameters:local?{think:body.think,...body.options,...(schema?{format:schema}:{})}:{...(limit?{max_tokens:limit}:{}),...(temperature!==undefined?{temperature}:{}),...(schema?{response_format:body.response_format}:{})}},finishReason};
     }catch(error){modelCall?.(ctx?.signal?.aborted?'cancelled':'failed',returnedModel);if(ticket&&!settled)this.usageGuard.fail(ticket,{usage:error.evidence?.usage,cancelled:!!ctx?.signal?.aborted,upstreamFailure:!ctx?.signal?.aborted});throw error;}
   }
   async speech(draft,ctx,context){

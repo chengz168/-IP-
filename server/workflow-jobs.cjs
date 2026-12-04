@@ -3,7 +3,8 @@ const fs=require('node:fs');
 const {capabilityBaseUrl}=require('./provider-endpoints.mjs');
 const {workflowActive,workflowInput}=require('./workflow-state.cjs');
 const {activeStoryEpisode,downstreamDraft}=require('./story-links.cjs');
-const {reviewCopy,copyOptions,textRolesSnapshot}=require('./text-role-review.cjs');
+const {textRolesSnapshot}=require('./text-role-review.cjs');
+const {generatePublicationCopy,parsePublicationMetadata}=require('./title-copy.cjs');
 const names={speech:'声音生成',avatar:'数字人视频',transcribe:'识别字幕',render:'剪辑视频',title:'封面标题',frame:'封面背景',cover:'封面图片',metadata:'发布信息',publish:'视频发布',prepareStory:'准备短剧分镜与资产',prepareProduct:'准备商品分镜与资产',storyReview:'确认分镜与资产'};
 const stamp=()=>new Date().toISOString();
 
@@ -115,12 +116,14 @@ else if(stage.action==='reuse'){const d=current();if(stage.key==='cover')require
        const schema={type:'object',properties:{title:{type:'string'},description:{type:'string'},tags:{type:'array',items:{type:'string'}}},required:['title','description','tags'],additionalProperties:false};
        const settings=textRolesSnapshot(this.store.data.settings.provider),content=downstreamDraft(d).finalText;
        output=await op('publish-metadata',async ctx=>{
-        const result=await this.service.providers.text('请根据实际文案生成中文发布标题、描述和话题标签。不得虚构事实。仅输出符合JSON格式的对象。','文案：\n'+content,ctx,{schema,...(settings.enabled?copyOptions(settings):{})});
-        this.check(job,signal);
-        return reviewCopy(this.service.providers,{result,source:{content},ctx,settings,schema,editableFields:['title','description']});
+        const result=await generatePublicationCopy(this.service.providers,ctx,{
+         stage:'metadata',source:{content},schema,settings,
+         system:'请根据实际文案生成中文发布标题、描述和话题标签。不得虚构事实。仅输出符合JSON格式的对象。',
+         user:'文案：\n'+content,assertCurrent:()=>this.check(job,signal)
+        });
+        return {...result,metadata:parsePublicationMetadata(result)};
        });
-       let value;try{value=JSON.parse(output.text);}catch{throw new Error('发布信息模型返回无效JSON，请重试或手动填写');}
-       if(typeof value.title!=='string'||!value.title.trim()||typeof value.description!=='string'||!value.description.trim()||!Array.isArray(value.tags)||value.tags.some(v=>typeof v!=='string'||!v.trim()))throw new Error('发布信息模型返回格式不完整');
+       const value=output.metadata;
        this.check(job,signal);this.commit(job,next=>{if(!next.publish.title.trim())next.publish.title=value.title.trim();if(!next.publish.description.trim())next.publish.description=value.description.trim();if(!next.publish.tags.length)next.publish.tags=value.tags;next.publish.videoId=next.edit.resultId||next.video.assetId;next.publish.coverId=next.cover.assetId;});break;
       }
       default:throw new Error('自动流程遇到未知阶段');
