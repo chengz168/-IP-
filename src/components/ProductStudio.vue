@@ -17,12 +17,11 @@ async function handoffToEditing(){
  if(locked.value)return false;
  if(introduction.value){
   if(storyEditor.value)return storyEditor.value.handoffToEditing();
-  notify('请先准备产品介绍分镜并合成当前集，再进入网感剪辑','error');return false;
+  notify(handoffBlockedReason.value,'error');return false;
  }
- if(!previewRun.value?.id||previewStale.value){notify('请先生成并检查有效的商品视频，再进入网感剪辑','error');return false;}
+ if(handoffBlockedReason.value){notify(handoffBlockedReason.value,'error');return false;}
  const id=d.value.id;await useVideo();return d.value.id===id&&d.value.step===4;
 }
-defineExpose({handoffToEditing});
 const defaults=()=>({url:'',sourceRunId:'',title:'',description:'',brand:'',sku:'',price:'',currency:'',specifications:[],selectedIndices:[],assetIds:[],duration:30,aspect:'9:16',brief:'',scriptRunId:'',shots:[],narration:true});
 // 旧任务缺失的制作模式和素材角色仅在界面派生，避免挂载触发自动保存而撤销成片。
 function ensureProduct(){
@@ -96,6 +95,13 @@ const preview=computed(()=>previewRun.value?.output);
 function renderInput(product){if(!product)return '';return JSON.stringify({url:product.url,sourceRunId:product.sourceRunId,title:product.title,description:product.description,brand:product.brand,sku:product.sku,price:product.price,currency:product.currency,specifications:product.specifications,selectedIndices:product.selectedIndices,assetIds:product.assetIds,duration:product.duration,aspect:product.aspect,brief:product.brief,scriptRunId:product.scriptRunId,narration:product.narration,shots:product.shots});}
 function voiceInput(voice){const {audioId,...settings}=voice||{};return JSON.stringify(settings);}
 const previewStale=computed(()=>!preview.value||!!preview.value.stale||!d.value.confirmed||!String(d.value.finalText||'').trim()||renderInput(previewRun.value.snapshot?.product)!==renderInput(p.value)||previewRun.value.snapshot?.language!==d.value.language||voiceInput(previewRun.value.snapshot?.voice)!==voiceInput(d.value.voice)||(p.value.narration&&previewRun.value.snapshot?.voice?.audioId!==d.value.voice?.audioId)||String(previewRun.value.snapshot?.finalText||'')!==String(d.value.finalText||''));
+const handoffBlockedReason=computed(()=>{
+ if(introduction.value)return storyEditor.value?.handoffBlockedReason??'请先准备产品介绍分镜并合成当前集，再进入网感剪辑。';
+ if(previewStale.value)return '请先生成并检查有效的商品视频，再进入网感剪辑。';
+ if(!state.value.assets.some(item=>item.id===preview.value?.asset?.id&&item.type==='video'))return '当前商品视频素材不可用，请重新生成。';
+ return '';
+});
+defineExpose({handoffToEditing,handoffBlockedReason});
 const warnings=computed(()=>sourceRun.value?.output?.product?.warnings||[]);
 function findRun(type,result){return result?.runId||runs.value.find(run=>run.type===type&&run.status==='succeeded'&&run.output?.inputSignature===result?.inputSignature)?.id||'';}
 function showFailure(message){errorAt.value=operation.value||(props.phase==='video'?'video':'collect');error.value=String(message||'操作未完成，请重试或查看任务中心。');}
@@ -230,7 +236,7 @@ watch([()=>d.value.id,()=>p.value.url],()=>{pendingCollection.value=null;});
    <ul v-if="preview?.warnings?.length" class="product-warnings"><li v-for="(warning,index) in preview.warnings" :key="index">{{warning}}</li></ul>
    <p v-if="previewStale&&preview" class="product-notice">当前文案尚未确认，或商品、分镜、正文及配音已变化。这份视频可继续预览，请确认输入并重新生成匹配的版本后选用。</p>
    <p class="product-help">检查商品外观、文字、配音和节奏后，选用进入「网感剪辑」添加音乐、标题与字幕样式。脚本已生成，无需重复改写。</p>
-   <button class="primary" :disabled="locked||previewStale||!preview?.asset?.id" @click="useVideo"><I name="Scissors" :size="16"/>{{operation==='use'?'选用中…':'使用此视频，进入网感剪辑'}}</button>
+   <button class="primary" :disabled="locked||!!handoffBlockedReason" :title="handoffBlockedReason" @click="useVideo"><I name="Scissors" :size="16"/>{{operation==='use'?'选用中…':'使用此视频，进入网感剪辑'}}</button>
   </article>
  </section>
 </template>

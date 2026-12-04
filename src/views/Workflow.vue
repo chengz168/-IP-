@@ -56,19 +56,9 @@ const captionSession=ref(null);
 function showCaptionEditor(){captionSession.value=openCaptionSession(captionSession.value,d.value);subtitleModal.value=true;}
 const tabs=[['extract','提取文案'],['ref-analysis','视频拆解'],['product','商品宣传'],['brain','IP大脑'],['topic','爆款选题'],['marketing','营销文案']];
 const activeStep=computed(()=>d.value.step||0);
-// 故事/商品流程的“进入网感剪辑”必须绑定当前分集的真实合成结果。
-// 不能仅凭视频资产 ID 放行，否则可能把旧版本或未完成的镜头带入后续剪辑。
-const activeStoryEpisode=computed(()=>{
- const story=d.value.story||{},episodes=Array.isArray(story.episodes)?story.episodes:[];
- return episodes.find(item=>item.id&&item.id===story.activeEpisodeId)||episodes[0]||null;
-});
+// 底栏和分镜面板共用当前查看分集的交接条件。
 const storyHandoffMode=computed(()=>activeStep.value===3&&['story','product'].includes(d.value.video?.mode));
-const storyHandoffReady=computed(()=>!storyHandoffMode.value||!!activeStoryEpisode.value?.resultId);
-const nextBlockedReason=computed(()=>{
- if(!storyHandoffMode.value||storyHandoffReady.value)return '';
- if(!activeStoryEpisode.value)return '请先完成当前集分镜并合成当前集，再进入网感剪辑。';
- return '请先完成当前集所有镜头并合成当前集，再进入网感剪辑。';
-});
+const nextBlockedReason=computed(()=>storyHandoffMode.value?(storyStudio.value?.handoffBlockedReason??'请先完成当前视频制作，再进入网感剪辑。'):'');
 const nextDisabled=computed(()=>activeStep.value===6||workflowLocked.value||!!busy.value||stepNavigating.value||!!nextBlockedReason.value);
 const nextActionLabel=computed(()=>{
  const target=stepNames[activeStep.value+1];

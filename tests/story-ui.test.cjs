@@ -189,6 +189,10 @@ test('底部交接使用当前查看分集，缺成片或来源过期不带旧�
   const vm=f.vm;
   assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,0);assert.match(vm.error.value,/合成当前集/);assert.equal(vm.currentCreationStep.value,'assets');
   vm.episodeId.value='e2';vm.episode.value.resultId='e2-result';
+  assert.equal(await vm.handoffToEditing(),false);
+  assert.equal(f.calls.length,0);
+  assert.match(vm.error.value,/成片素材不可用/);
+  f.state.value.assets.push({id:'e2-result',type:'video'});
   assert.equal(await vm.handoffToEditing(),true);assert.equal(f.calls.filter(item=>item.action==='useStoryEpisode').length,1);assert.equal(f.calls.at(-1).payload.episodeId,'e2');
   vm.story.value.episodesSourceHash='old-source';const count=f.calls.length;assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,count);assert.match(vm.error.value,/创作来源/);
  }finally{f.dispose();}

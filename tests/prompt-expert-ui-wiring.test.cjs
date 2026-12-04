@@ -16,14 +16,6 @@ test('提示词专家面板接收生成前预检契约',()=>{
  assert.match(models,/buildPreflight\(step,rows,draft\.value\)/);
 });
 
-test('故事和商品未合成时禁止从第四步进入网感剪辑',()=>{
- const workflow=read('src/views/Workflow.vue');
- assert.match(workflow,/activeStoryEpisode/);
- assert.match(workflow,/!!activeStoryEpisode\.value\?\.resultId/);
- assert.match(workflow,/请先完成当前集所有镜头并合成当前集，再进入网感剪辑。/);
- assert.match(workflow,/:disabled="nextDisabled"/);
-});
-
 test('商品脚本和第一步生成入口的提示词审计记录归属第一步',async()=>{
  const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
  const draft={id:'draft-1'};
