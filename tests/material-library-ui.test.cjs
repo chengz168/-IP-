@@ -1,10 +1,10 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=require('@vue/compiler-sfc');
 
-function fixture(){
+function fixture({refresh=async()=>{}}={}){
  const filename=path.resolve(__dirname,'../src/components/MaterialLibrary.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename}),state=vue.ref({assets:Array.from({length:26},(_,index)=>({id:'asset-'+index,name:'素材'+index,type:index%2?'image':'video',category:'测试分类',description:'素材描述',tags:[]})),runs:[],categories:['全部素材','测试分类']}),calls=[];
- const studio={state,draft:vue.ref({id:'draft'}),busy:vue.ref(''),act:async(_,work)=>work(),refresh:async()=>{},notify(){},showDialog(){}};
+ const notifications=[],studio={state,draft:vue.ref({id:'draft'}),busy:vue.ref(''),act:async(_,work)=>work(),refresh,notify(message,type){notifications.push({message,type});},showDialog(){}};
  const code=sfc.compileScript(descriptor,{id:'material-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return'),names=['computed','inject','onUnmounted','ref','watch','I','Modal','call','mediaUrl','pickFiles','window'],values=[vue.computed,()=>studio,()=>{},vue.ref,vue.watch,{},{},async(action,payload)=>calls.push({action,payload}),id=>id,async()=>[],{studio:{}}],scope=vue.effectScope(),component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({}, {expose(){}}));
- return {vm,state,calls,descriptor,filename,dispose:()=>scope.stop()};
+ return {vm,state,calls,notifications,descriptor,filename,dispose:()=>scope.stop()};
 }
 
 test('素材库与资源卡真实模板和局部断词样式可编译',()=>{
@@ -40,4 +40,27 @@ test('资源保存等待使用固定快照，旧请求返回不关闭新编辑�
  const values=[()=>studio,vue.ref,vue.computed,vue.watch,{},{},{},{},{},{},{},async(action,payload)=>{calls.push({action,payload});return true;},id=>id];
  const code=sfc.compileScript(descriptor,{id:'resource-session'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return'),scope=vue.effectScope(),component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({page:'voices'},{expose(){}}));
  try{vm.editing.value={id:'a',name:'声音A',description:'原描述'};const saving=vm.save();vm.editing.value={id:'b',name:'声音B',description:'新会话'};release();await saving;assert.deepEqual(calls,[{action:'saveResource',payload:{type:'voice',item:{id:'a',name:'声音A',description:'原描述'}}}]);assert.equal(vm.editing.value.id,'b');}finally{scope.stop();}
+});
+
+test('素材详情保存使用固定快照，关闭详情后不读取空对象', async () => {
+ let release;
+ const gate = new Promise(resolve => { release = resolve; });
+ const f = fixture({refresh: () => gate});
+ const original = {id: 'asset-0', name: '素材0', type: 'image', description: '旧描述', size: 1, category: '测试分类'};
+ try {
+  f.vm.detail.value = original;
+  f.vm.description.value = '新描述';
+  f.vm.editing.value = true;
+  const pending = f.vm.saveDescription();
+  f.vm.detail.value = null;
+  release();
+  await pending;
+  assert.deepEqual(f.calls, [{action: 'updateAsset', payload: {id: 'asset-0', description: '新描述'}}]);
+  assert.deepEqual(f.notifications, [{message: '素材描述已保存', type: 'success'}]);
+  assert.equal(f.vm.detail.value, null);
+  assert.equal(f.vm.saving.value, false);
+ } finally {
+  release();
+  f.dispose();
+ }
 });

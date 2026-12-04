@@ -27,7 +27,36 @@ const errorText=e=>String(e.message||e).replace(/^Error invoking remote method '
 function toggle(id){selected.value=selected.value.includes(id)?selected.value.filter(x=>x!==id):[...selected.value,id];}
 function selectAll(){selected.value=visible.value.every(a=>selected.value.includes(a.id))?selected.value.filter(id=>!visible.value.some(a=>a.id===id)):[...new Set([...selected.value,...visible.value.map(a=>a.id)])];}
 async function openDetail(a){try{detail.value=await call('materialDetail',{assetId:a.id});description.value=detail.value.description||'';editing.value=false;detailError.value='';}catch(e){notify(errorText(e),'error');}}
-async function saveDescription(){saving.value=true;detailError.value='';try{await call('updateAsset',{id:detail.value.id,description:description.value});await refresh();await openDetail(detail.value);notify('素材描述已保存','success');}catch(e){detailError.value=errorText(e);}finally{saving.value=false;}}
+async function saveDescription(){
+ const current=detail.value,submitted=description.value;
+ if(!current||saving.value)return;
+ saving.value=true;
+ detailError.value='';
+ const sameDetail=()=>mounted&&detail.value===current;
+ try{
+  await call('updateAsset',{id:current.id,description:submitted});
+  if(mounted)notify('素材描述已保存','success');
+ }catch(e){
+  if(sameDetail())detailError.value=errorText(e);
+  else if(mounted)notify(errorText(e),'error');
+  saving.value=false;
+  return;
+ }
+ try{
+  await refresh();
+  // 仅更新发起保存的详情，用户可以在保存期间关闭它或查看其他素材。
+  if(!sameDetail())return;
+  const updated=await call('materialDetail',{assetId:current.id});
+  if(!sameDetail())return;
+  detail.value=updated;
+  if(description.value===submitted){
+   description.value=updated.description||'';
+   editing.value=false;
+  }
+ }catch(e){
+  if(mounted)notify('素材已保存，但刷新失败：'+errorText(e),'error');
+ }finally{saving.value=false;}
+}
 async function analyze(a){
  const initial=descriptions.value[a.id]??a.description??'',detailInitial=detail.value?.id===a.id?description.value:null;
  const result=await act('素材视觉标记',async()=>{
