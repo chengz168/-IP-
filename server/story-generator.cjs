@@ -153,6 +153,12 @@ function assertH3Preflight(remote){
  if(review.claudeRecommendation?.action!=='approve'||review.executionRequestHash!==graphSignature(request)||request.model!==remote.model||request.model!==graph?.['1']?.inputs?.unet_name||request.mode!==remote.referenceMode||request.prompt!==actualPrompt||remote.promptExecution?.promptHash!==promptHash(actualPrompt)||remote.graphSha256!==graphSignature(graph)){
   throw Error('H3实际提交图与提示词预审凭据不一致');
  }
+ const auditedRefs=request.references||[],actualRefs=remote.references||[];
+ if(auditedRefs.some(ref=>ref.prepared)||actualRefs.some(ref=>ref.prepared)){
+  // 对照送审与任务记录中的输入顺序、原图摘要及准备后图片摘要。
+  const keyframes=refs=>refs.map(({assetId,role,sha256,prepared})=>({assetId,role,sha256,prepared}));
+  if(!isDeepStrictEqual(keyframes(auditedRefs),keyframes(actualRefs)))throw Error('H3实际首尾帧与提示词预审凭据不一致');
+ }
 }
 function videoGraph({input,image,lastImage,model=DEFAULT_H3,seed=42,prefix='superip-story',prompt}){const [width,height]=canvas(input.aspect,true),length=h3FrameLength(input),compiledPrompt=prompt===undefined?boundExecutionPrompt(input,h3Prompt(input)):prompt;if(typeof compiledPrompt!=='string'||!compiledPrompt.trim())throw Error('H3执行提示词不能为空');promptExecutionEvidence(input,compiledPrompt,'h3-image-to-video');if(Boolean(input.lastFrame)!==Boolean(lastImage))throw Error('首尾帧模式缺少对应尾帧输入');return {
  '1':node('UNETLoader',{unet_name:model,weight_dtype:'default'}),
@@ -436,9 +442,9 @@ class StoryGenerator{
   const execution={
    prompt,mode,model,protocol:'comfy-h3',aspect:input.aspect||'9:16',duration:videoDuration(input),
    // 标签对应实际节点输入顺序，素材 ID 用于追踪来源。
-   references:refs.map(({assetId,storyAssetId,role,kind,name,sha256},index)=>({
+   references:refs.map(({assetId,storyAssetId,role,kind,name,sha256,prepared},index)=>({
     pictureTag:`<Picture ${index+1}>`,...(mode==='assets'?{subjectTag:`<Subject ${index+1}>`}:{}),
-    assetId,storyAssetId,role,kind,name,sha256
+    assetId,storyAssetId,role,kind,name,sha256,...(prepared?{prepared}:{})
    })),
    voices:(input.audioReferencePlan?.items||[]).map(({speakerLabel,referenceSha256,audioIndex})=>({
     audioTag:`<Audio ${audioIndex}>`,speakerLabel,referenceSha256
@@ -595,8 +601,13 @@ class StoryGenerator{
  }
  async fitImageAndRegister(file,input,details,directory,ctx){
   const [width,height]=canvas(input.aspect),output=path.join(directory,'validated.png');
-  await this.probe(file,ctx);
-  await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',file,'-vf',`scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,'-frames:v','1','-update','1',output],{signal:ctx.signal});
+  const data=await this.probe(file,ctx),stream=data.streams.find(row=>row.codec_type==='video');
+  if(!stream?.width||!stream?.height)throw Error('模型返回的图片没有有效画面尺寸');
+  const sourceImage={width:stream.width,height:stream.height,sha256:hash(file)};
+  const fit=details.protocol==='compatible'&&input.target?.kind==='shot'?'blur':'contain';
+  const filter=referenceImageFilter(stream.width,stream.height,width,height,fit);
+  await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',file,'-vf',filter,'-frames:v','1','-update','1',output],{signal:ctx.signal});
+  if(hash(file)!==sourceImage.sha256)throw Error('原始图片在画幅适配期间已变化，未登记结果');
   if(details.imagePreflight){
    const {promptCompilation,promptExpertReview:preflight}=details.imagePreflight;
    const execution=details.modelExecution,outputHash=hash(output);
@@ -604,7 +615,38 @@ class StoryGenerator{
    review.executionReceipt={phase:'image-generation',model:execution?.returnedModel||execution?.submittedModel||'',protocol:execution?.protocol||'',requestId:details.promptId||details.requestId||'',requestHash:execution?.requestHash||'',outputHash};
    input={...input,promptCompilation,promptExpertReview:review};
   }
-  return this.register(output,'image',input,{...details,...(input.generationPlan?{generationPlan:input.generationPlan}:{}),fitPolicy:'aspect-fit-black-pad'},ctx);
+  return this.register(output,'image',input,{...details,...(input.generationPlan?{generationPlan:input.generationPlan}:{}),sourceImage,fitPolicy:fit==='blur'?'aspect-fit-blurred-extension':'aspect-fit-black-pad'},ctx);
+ }
+ async legacyShotPadding(asset,ref,aspect,directory,ctx){
+  const evidence=asset.storyGeneration;
+  if(asset.origin!=='story-image'||evidence?.protocol!=='compatible'||evidence.target?.kind!=='shot'||
+   evidence.fitPolicy!=='aspect-fit-black-pad'||evidence.outputSha256!==ref.sha256)return null;
+  const [width,height]=canvas(aspect);
+  const stream=(await this.probe(ref.path,ctx)).streams.find(row=>row.codec_type==='video');
+  if(stream?.width!==width||stream.height!==height)return null;
+  const [requestedWidth,requestedHeight]=compatibleSize(aspect).split('x').map(Number);
+  const scale=Math.min(width/requestedWidth,height/requestedHeight);
+  const contentWidth=Math.round(requestedWidth*scale),contentHeight=Math.round(requestedHeight*scale);
+  const x=Math.floor((width-contentWidth)/2),y=Math.floor((height-contentHeight)/2);
+  if(Math.max(x,y)<16)return null;
+  // 只移除符合旧版补边尺寸的纯黑像素，并逐边确认画面确实延伸到预计边界。
+  const raw=path.join(directory,ref.role+'.rgb');
+  await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',ref.path,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo',raw],{signal:ctx.signal});
+  const pixels=fs.readFileSync(raw);
+  fs.rmSync(raw);
+  if(pixels.length!==width*height*3)return null;
+  let left=false,right=false,top=false,bottom=false;
+  for(let row=0,offset=0;row<height;row++){
+   for(let col=0;col<width;col++,offset+=3){
+    if(!(pixels[offset]||pixels[offset+1]||pixels[offset+2]))continue;
+    if(col<x||col>=x+contentWidth||row<y||row>=y+contentHeight)return null;
+    left||=col===x;
+    right||=col===x+contentWidth-1;
+    top||=row===y;
+    bottom||=row===y+contentHeight-1;
+   }
+  }
+  return left&&right&&top&&bottom?{x,y,width:contentWidth,height:contentHeight}:null;
  }
  async video(input,ctx={}){this.assertCommerceInput(input);
   input={...input,promptCompilerVersion:PROMPT_COMPILER_VERSION};
@@ -625,17 +667,35 @@ class StoryGenerator{
    if(input.keyframeSha256&&input.keyframeSha256[ref.role==='first-frame'?'first':'last']!==ref.sha256)throw Error('首尾帧与提交前冻结内容不一致，未提交任务');
   }
   const compiledPrompt=boundExecutionPrompt(input,h3Prompt(input)),promptExecution=promptExecutionEvidence(input,compiledPrompt,'h3-image-to-video'),referenceMode=last?'first-last-frame':'first-frame';
-  const preflight=await this.reviewH3Submission(input,{base,model,mode:referenceMode,refs,prompt:compiledPrompt},ctx);
-  input=preflight.input;
   const directory=fs.mkdtempSync(path.join(this.store.outputDir(),'.story-video-input-')),uploaded=[];
   try{
    if(last){const info=await this.comfy.json(base,'/object_info',{},ctx);this.assertCommerceInput(input);if(!info.MiniMaxH3ImageToVideo?.input?.optional?.last_frame)throw Error('当前本地H3节点不支持尾帧，请更新节点或清除尾帧；未提交任务');}
+   ctx.assertVideoSource?.();
+   const [width,height]=canvas(input.aspect,true),files=[];
    for(const [i,ref]of refs.entries()){
-    const [width,height]=canvas(input.aspect,true),image=path.join(directory,i?'last-frame.png':'first-frame.png');
-    await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',ref.path,'-vf',`scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,'-frames:v','1','-update','1',image],{signal:ctx.signal});
+    const source=i?last:asset,image=path.join(directory,i?'last-frame.png':'first-frame.png');
+    const sourceCrop=await this.legacyShotPadding(source,ref,input.aspect,directory,ctx);
+    const generation=source.storyGeneration;
+    const alreadyExtended=source.origin==='story-image'&&generation?.protocol==='compatible'&&
+     generation.target?.kind==='shot'&&generation.fitPolicy==='aspect-fit-blurred-extension'&&generation.outputSha256===ref.sha256;
+    const fit=sourceCrop||alreadyExtended?'blur':'contain';
+    const prefix=sourceCrop?`crop=${sourceCrop.width}:${sourceCrop.height}:${sourceCrop.x}:${sourceCrop.y},`:'';
+    const filter=referenceImageFilter(width,height,width,height,fit);
+    await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-i',ref.path,'-vf',prefix+filter,'-frames:v','1','-update','1',image],{signal:ctx.signal});
     this.assertCommerceInput(input);if(hash(ref.path)!==ref.sha256)throw Error('首尾帧图片在准备期间已变化，请重新生成');
+    ref.prepared={width,height,sha256:hash(image),fit,...(sourceCrop?{sourceCrop}:{})};
+    files.push(image);
+   }
+   const preflight=await this.reviewH3Submission(input,{base,model,mode:referenceMode,refs,prompt:compiledPrompt},ctx);
+   input=preflight.input;
+   for(const [i,ref]of refs.entries()){
+    const image=files[i];
     preflight.assertCurrent?.();
-    const result=await this.comfy.upload(base,image,'superip-story/'+tag,ctx);this.assertCommerceInput(input);uploaded.push(result.subfolder+'/'+result.name);
+    if(hash(image)!==ref.prepared.sha256||hash(ref.path)!==ref.sha256)throw Error('首尾帧图片在审核后已变化，未上传');
+    const result=await this.comfy.upload(base,image,'superip-story/'+tag,ctx);this.assertCommerceInput(input);
+    if(hash(image)!==ref.prepared.sha256)throw Error('首尾帧图片在上传期间已变化，未提交任务');
+    if(result.sha256!==ref.prepared.sha256||result.type!=='input')throw Error('首尾帧上传凭据与已准备图片不符，未提交任务');
+    uploaded.push(result.subfolder+'/'+result.name);
    }
    for(const ref of refs)if(hash(ref.path)!==ref.sha256)throw Error('首尾帧图片在上传期间已变化，未提交任务');
    const seed=input.seed??crypto.randomInt(0,4294967296),graph=videoGraph({input,image:uploaded[0],lastImage:uploaded[1],model,seed,prefix:'superip-story/'+tag,prompt:compiledPrompt});
