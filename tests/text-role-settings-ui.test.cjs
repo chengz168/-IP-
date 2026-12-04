@@ -456,7 +456,7 @@ test('实际设置模板渲染三个角色的地址与模型输入，空角色�
 
 test('调用历史按实际 role 展示职责，未知或旧调用不补造角色',async t=>{
  const state=vue.ref({settings:{provider:{}}}),draft=vue.ref({id:'draft',sourceText:'实际原稿'}),roles=['copy','review','reasoning','unknown',''];
- const f=compileSetup('src/components/WorkflowModels.vue',{computed:vue.computed,inject:()=>({state,draft,navigate(){},notify(){},refresh(){}}),ref:vue.ref,watch:vue.watch,configuredStepModels:()=>[],stepModelHistory:()=>[{id:'run',status:'已返回结果',type:'改写文案',items:roles.map((role,index)=>({role,model:'actual-model-'+index,protocol:'compatible',evidence:'实际请求'}))}],modelStepNames:['学习对标','改写文案'],promptExpertHistory:()=>[],PromptExpertPanel:{},call:async()=>{}},{step:1});t.after(f.dispose);
+ const f=compileSetup('src/components/WorkflowModels.vue',{computed:vue.computed,inject:()=>({state,draft,navigate(){},notify(){},refresh(){}}),ref:vue.ref,watch:vue.watch,configuredStepModels:()=>[],currentCopyStructureReview:()=>null,stepModelHistory:()=>[{id:'run',status:'已返回结果',type:'改写文案',items:roles.map((role,index)=>({role,model:'actual-model-'+index,protocol:'compatible',evidence:'实际请求'}))}],modelStepNames:['学习对标','改写文案'],promptExpertHistory:()=>[],PromptExpertPanel:{},call:async()=>{}},{step:1});t.after(f.dispose);
  const render=new Function('Vue',compile(f.descriptor.template.content,{mode:'function',prefixIdentifiers:true}).code)(vue);
  const html=await renderToString(vue.createSSRApp({components:{PromptExpertPanel:{render:()=>null}},setup:()=>({...f.vm,step:1}),render}));
  assert.match(html,/文案生成 · /);assert.match(html,/审核优化 · /);assert.match(html,/结构推理 · /);

@@ -171,3 +171,44 @@ export function stepModelHistory(data,draft,step){
   return {id:run.id,type:typeNames[run.type]||run.type,status:statusNames[run.status]||run.status,createdAt:run.createdAt,error:name(run.error||run.failureOutput?.error||''),items,submitted};
  });
 }
+
+const copyScoreLabels = {
+ hook: '开场',
+ beatDensity: '节拍完整度',
+ ending: '收尾',
+ compliance: '事实与约束',
+};
+
+export function currentCopyStructureReview(data, draft) {
+ const text = draft?.rewrite;
+ if (typeof text !== 'string' || !text.trim()) return null;
+ // 运行记录按提交时间倒序。只使用实际审核过、且与当前编辑区逐字相同的稿件。
+ const run = (data.runs || []).find(run => run.draftId === draft.id && run.type === 'rewrite' && run.status === 'succeeded' &&
+  run.output?.text === text && run.output.stale !== true && run.output.quality?.status !== 'rejected');
+ const review = run?.output?.copyReview;
+ const assessment = review?.structureAssessment;
+ if (review?.status !== 'reviewed' || review.optimizedText !== text || !assessment) return null;
+ const plan = assessment.plan;
+ const beats = (Array.isArray(plan?.beats) ? plan.beats : []).flatMap(beat => {
+  if (!Array.isArray(beat?.atSec)) return [];
+  const [from, to] = beat.atSec;
+  return typeof beat?.name === 'string' && Number.isFinite(from) && Number.isFinite(to) && from >= 0 && to >= from
+   ? [{name: beat.name, from, to}] : [];
+ });
+ const summary = {model: name(review.model), requestId: name(review.requestId), beats};
+ const seconds = plan?.duration ?? plan?.referenceDuration;
+ if (Number.isFinite(seconds) && seconds > 0) {
+  summary.duration = seconds;
+  summary.referenceDuration = plan?.duration == null;
+ }
+ if (assessment.status !== 'recorded' || !Number.isFinite(assessment.weightedScore) || assessment.weightedScore < 0 || assessment.weightedScore > 100) {
+  return {...summary, status: 'unavailable'};
+ }
+ const scores = Object.entries(copyScoreLabels).map(([key, label]) => {
+  const item = assessment.scores?.[key];
+  if (!Number.isInteger(item?.score) || item.score < 0 || item.score > 4 || typeof item.evidence !== 'string' || !text.includes(item.evidence)) return null;
+  return {label, score: item.score, excerpt: item.evidence};
+ });
+ if (scores.includes(null)) return {...summary, status: 'unavailable'};
+ return {...summary, status: 'recorded', weightedScore: assessment.weightedScore, scores};
+}

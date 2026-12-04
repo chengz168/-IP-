@@ -1,6 +1,6 @@
 <script setup>
 import {computed,inject,ref,watch} from 'vue';
-import {configuredStepModels,stepModelHistory,modelStepNames} from '../workflow-models.mjs';
+import {configuredStepModels,currentCopyStructureReview,stepModelHistory,modelStepNames} from '../workflow-models.mjs';
 import {promptExpertHistory} from '../prompt-expert-ui.mjs';
 import PromptExpertPanel from './PromptExpertPanel.vue';
 import {call} from '../api';
@@ -42,6 +42,7 @@ function buildPreflight(step,rows,value){
  return {stageLabel:contract.stageLabel,models:rows.map(item=>`${item.model||'模型未记录'}（${item.protocol||'协议未记录'}）`).join('；')||'模型未记录',source:source.label,sourceReady:source.ready,requirements:contract.requirements,negative:contract.negative,blocking,pending:['生成后登记真实输出哈希、媒体检查和人工复核']};
 }
 const stages=computed(()=>(props.step===null?modelStepNames.map((_,i)=>i):[props.step]).filter(step=>Number.isInteger(step)&&step>=0&&step<modelStepNames.length).map(step=>{const rows=configuredStepModels(state.value,draft.value,step);return {step,name:modelStepNames[step],rows,history:stepModelHistory(state.value,draft.value,step),expert:promptExpertHistory(state.value,draft.value,step),preflight:buildPreflight(step,rows,draft.value)}}));
+const copyStructureReview=computed(()=>currentCopyStructureReview(state.value,draft.value));
 const configuredModelCount=computed(()=>stages.value.reduce((total,stage)=>total+stage.rows.filter(modelReady).length,0));
 const historyCount=computed(()=>stages.value.reduce((total,stage)=>total+stage.history.length,0));
 const blockingCount=computed(()=>stages.value.reduce((total,stage)=>total+stage.preflight.blocking.length,0));
@@ -98,6 +99,21 @@ async function promptExpertDecision({action,record}={}){
   <section v-for="stage in stages" :key="stage.step" class="workflow-model-stage">
    <h4 v-if="step===null">{{stage.step+1}}. {{stage.name}}</h4>
    <PromptExpertPanel :records="stage.expert" :stage="stage.step" :preflight="stage.preflight" :decision-busy="decisionBusy" @decision="promptExpertDecision"/>
+   <details v-if="stage.step===1&&copyStructureReview" class="workflow-model-history copy-structure-review">
+    <summary>当前文案结构评分<span>{{copyStructureReview.status==='recorded'?copyStructureReview.weightedScore+' / 100':'暂无可核实的分数'}}</span></summary>
+    <p v-if="copyStructureReview.model">审核模型 {{copyStructureReview.model}}<template v-if="copyStructureReview.requestId"> · 回执 {{copyStructureReview.requestId}}</template></p>
+    <p>评分依据为当前文案。画面和实际节奏需在成片阶段核对。</p>
+    <p v-if="copyStructureReview.status==='unavailable'">本次回执没有可核对的完整分项和摘录。</p>
+    <dl v-else aria-label="结构评分明细">
+     <div v-for="item in copyStructureReview.scores" :key="item.label" class="workflow-model-row">
+      <dt>{{item.label}}</dt><dd><strong>{{item.score}} / 4</strong><blockquote v-if="item.excerpt">{{item.excerpt}}</blockquote></dd>
+     </div>
+    </dl>
+    <p v-if="copyStructureReview.beats.length"><b>{{copyStructureReview.referenceDuration?'参考节拍':'目标节拍'}}</b><template v-if="copyStructureReview.duration"> · {{copyStructureReview.duration}} 秒</template></p>
+    <ul v-if="copyStructureReview.beats.length">
+     <li v-for="beat in copyStructureReview.beats" :key="beat.name">{{beat.from}}–{{beat.to}} 秒 · {{beat.name}}</li>
+    </ul>
+   </details>
    <dl aria-label="当前已保存模型配置">
     <div v-for="item in stage.rows" :key="item.purpose" class="workflow-model-row">
      <dt>{{item.purpose}}</dt>
@@ -163,6 +179,7 @@ async function promptExpertDecision({action,record}={}){
 .workflow-models header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}.workflow-models header>div{min-width:0;overflow-wrap:anywhere}.workflow-models h3,.workflow-models h4{font-size:14px;margin:0}.workflow-models header p,.workflow-model-history p{font-size:12px;line-height:1.6;color:var(--muted,#b9c6df);margin:5px 0 0}.workflow-models header button{flex:none;min-height:32px}.workflow-model-stage+section{border-top:1px solid var(--border,#354055);margin-top:14px;padding-top:14px}.workflow-model-stage h4{margin-bottom:8px}
 .workflow-models dl{margin:10px 0}.workflow-model-row{display:grid;grid-template-columns:minmax(115px,150px) minmax(0,1fr);gap:12px;padding:6px 0;font-size:13px;line-height:1.6}.workflow-model-row dt{color:var(--muted,#b9c6df)}.workflow-model-row dd{margin:0;min-width:0;overflow-wrap:anywhere}.workflow-model-row strong{font-weight:500}.workflow-model-row dd>span{display:inline-block;font-size:12px;color:var(--muted,#b9c6df);margin-left:12px}.workflow-model-row small{display:block;font-size:12px;color:var(--muted,#b9c6df)}
 .workflow-model-history{border-top:1px solid var(--border,#354055);padding-top:8px}.workflow-model-history summary{cursor:pointer;font-size:12px;line-height:1.6;min-height:28px;padding:4px 0}.workflow-model-history summary span{margin-left:10px;color:var(--muted,#b9c6df)}.workflow-model-history ol{list-style:none;padding:0;margin:4px 0;max-height:300px;overflow:auto;scrollbar-gutter:stable}.workflow-model-history li{padding:10px 0;border-bottom:1px solid var(--border,#354055)}.workflow-model-history li p{overflow-wrap:anywhere}.workflow-model-history small{display:block}.workflow-model-error{color:#ffc2b8!important}.workflow-model-run{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.workflow-model-run time{color:var(--muted,#b9c6df)}.workflow-model-history strong{font-weight:500;color:var(--text,#e8eefc)}.workflow-model-history summary:focus-visible{outline:2px solid var(--primary,#8aaeff);outline-offset:3px}
+.copy-structure-review{margin-top:8px}.copy-structure-review blockquote{margin:4px 0 0;white-space:pre-wrap;color:var(--muted,#b9c6df)}.copy-structure-review ul{margin:4px 0 10px;padding-left:20px}.copy-structure-review li{padding:3px 0;border:0;font-size:12px;line-height:1.6}
 @media(max-width:1150px){.workflow-model-row{grid-template-columns:110px minmax(0,1fr);gap:8px}.workflow-model-row dd>span{display:block;margin-left:0}}
 @media(max-width:600px){.workflow-model-details{max-height:62dvh;padding-right:2px}}
 </style>

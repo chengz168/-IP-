@@ -167,3 +167,22 @@ test('当前单镜提交显示已保存的 H3 凭据，已完成的旧模型记�
  assert.equal(rows[1].items[0].model,'h3-old');
  assert.equal(rows[1].items[0].promptSource,undefined);
 });
+
+test('结构评分只展示同一草稿的当前审核稿，拒绝失效记录，保留无分原因',async()=>{
+ const {currentCopyStructureReview}=await import('../src/workflow-models.mjs');
+ const draft={id:'current',rewrite:'先给结论。\n再讲例子。'};
+ const assessment={status:'recorded',weightedScore:92.5,plan:{beats:[{name:'给出结论',atSec:[1,3]}]},scores:{hook:{score:4,evidence:'先给结论。'},beatDensity:{score:3,evidence:draft.rewrite},ending:{score:3,evidence:'再讲例子。'},compliance:{score:4,evidence:''}}};
+ const run={id:'run',type:'rewrite',draftId:draft.id,status:'succeeded',output:{text:draft.rewrite,copyReview:{status:'reviewed',optimizedText:draft.rewrite,model:'claude-review-model',structureAssessment:assessment}}};
+ const detail=currentCopyStructureReview({runs:[{...run,draftId:'other',output:{...run.output,copyReview:{...run.output.copyReview,model:'wrong-model'}}},run]},draft);
+ assert.equal(detail.weightedScore,92.5);
+ assert.equal(detail.model,'claude-review-model');
+ assert.equal(detail.scores[1].excerpt,draft.rewrite);
+ assert.deepEqual(detail.beats,[{name:'给出结论',from:1,to:3}]);
+ assert.equal(currentCopyStructureReview({runs:[run]},{...draft,rewrite:'改了字的当前稿。'}),null);
+ for(const output of [{...run.output,stale:true},{...run.output,quality:{status:'rejected'}},{...run.output,copyReview:{...run.output.copyReview,optimizedText:'改过的版本'}}])assert.equal(currentCopyStructureReview({runs:[{...run,output}]},draft),null);
+ const unavailable={...run,output:{...run.output,copyReview:{...run.output.copyReview,structureAssessment:{...assessment,status:'unavailable'}}}};
+ const unavailableDetail=currentCopyStructureReview({runs:[unavailable,run]},draft);
+ assert.equal(unavailableDetail.status,'unavailable');
+ assert.equal(unavailableDetail.weightedScore,undefined);
+ assert.equal(unavailableDetail.scores,undefined);
+});
