@@ -62,6 +62,35 @@ test('HTTP错误、错误服务及非法JSON视为端口已有响应，不重复
  }
 });
 
+test('本机 ComfyUI 健康检查超时后复查一次，可继续使用原服务',async t=>{
+ const f=fixture(t,{storyVideoProtocol:'comfy-h3'},{autoStart:false});
+ let probes=0;
+ const manager=f.manager({
+  fetch:async()=>{if(++probes===1)throw new DOMException('探测超时','TimeoutError');return comfyResponse();},
+  spawn:()=>assert.fail('已有服务不可再启动')
+ });
+ await manager.ensureComfy('http://127.0.0.1:8188');
+ assert.equal(probes,2);
+ assert.equal(manager.state().status,'ready');
+});
+
+test('本机 ComfyUI 复查仍超时时，向桌面提示具体原因且不启动进程',async t=>{
+ const f=fixture(t,{storyVideoProtocol:'comfy-h3'});
+ let probes=0,launches=0;
+ const manager=f.manager({
+  fetch:async()=>{probes++;throw new DOMException('探测超时','TimeoutError');},
+  spawn:()=>{launches++;return processMock();}
+ });
+ const {buyerErrorMessage}=require('../server/buyer-errors.cjs');
+ await assert.rejects(manager.ensureComfy('http://127.0.0.1:8188'),error=>{
+  assert.match(buyerErrorMessage(error),/ComfyUI.*健康检查.*超时/);
+  assert.equal(error.environmentFailure,true);
+  return true;
+ });
+ assert.equal(probes,2);
+ assert.equal(launches,0);
+});
+
 test('拿到启动锁后端口才被其他程序占用，也必须停止而不能使用旧探测结果启动',async t=>{
  const f=fixture(t,{storyImageProtocol:'comfy'});let probes=0,launches=0;
  const manager=f.manager({fetch:async()=>{probes++;return probes<3?offline():new Response('another server',{status:401});},spawn:()=>{launches++;return processMock();}});

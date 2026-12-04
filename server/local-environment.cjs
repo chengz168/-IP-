@@ -78,11 +78,15 @@ class LocalEnvironment{
   const services=[...this.entries.values(),...this.workers()],checking=this.checking||this.pending.size>0;
   return structuredClone({status:checking?(services.some(row=>row.status==='starting')?'starting':'checking'):services.some(row=>row.status==='failed')?'degraded':services.length?'ready':'idle',checking,services,updatedAt:this.updatedAt,enabled:this.enabled});
  }
- async probe(item){
-  const timeout=AbortSignal.timeout(this.options.probeTimeoutMs||2000),signal=AbortSignal.any([timeout,this.controller.signal]);
+ async probe(item,timeoutMs=this.options.probeTimeoutMs||2000){
+  const timeout=AbortSignal.timeout(timeoutMs),signal=AbortSignal.any([timeout,this.controller.signal]);
   try{const response=await this.fetch(item.baseUrl+(item.kind==='comfy'?'/system_stats':'/api/tags'),{signal});if(!response.ok)return {ready:false,occupied:true,message:'服务返回 HTTP '+response.status};const data=await response.json();
    const valid=item.kind==='comfy'?data?.system&&Array.isArray(data.devices):Array.isArray(data?.models);return valid?{ready:true}:{ready:false,occupied:true,message:'地址返回的内容不是'+item.name};
-  }catch(error){if(this.controller.signal.aborted)throw error;return {ready:false,occupied:timeout.aborted||error.name==='TimeoutError'||error.name==='SyntaxError',message:error.message};}
+  }catch(error){
+   if(this.controller.signal.aborted)throw error;
+   const timedOut=timeout.aborted||error.name==='TimeoutError';
+   return {ready:false,occupied:timedOut||error.name==='SyntaxError',timedOut,message:error.message};
+  }
  }
  launchSpec(item,settings){
   const env={...(this.options.env||process.env),PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8'},platform=this.options.platform||process.platform;
@@ -161,7 +165,15 @@ class LocalEnvironment{
  async ensure(item,ctx={}){
   ctx.signal?.throwIfAborted();if(!this.enabled)return;
   if(!this.pending.has(item.id)){
-   const promise=(async()=>{this.update(item,'checking','正在检查服务连接…');try{const health=await this.probe(item);if(health.ready){this.update(item,'ready','服务已运行，直接复用');return;}
+   const promise=(async()=>{this.update(item,'checking','正在检查服务连接…');try{
+    let health=await this.probe(item);
+    if(item.local&&item.kind==='comfy'&&health.timedOut){
+     // 只复查健康检查。首次超时后，只有确认原服务可用才允许继续。
+     this.update(item,'checking','ComfyUI 响应较慢，正在复查服务状态…');
+     health=await this.probe(item,6000);
+     if(!health.ready)throw failure('ComfyUI 健康检查超时，复查未确认服务就绪。请检查设置中的本地环境，待服务就绪后重试。');
+    }
+    if(health.ready){this.update(item,'ready','服务已运行，直接复用');return;}
     const settings=this.settings();if(!settings.autoStart)throw failure('本地服务未就绪，自动启动已关闭：'+item.baseUrl);
     if(!item.local)throw failure('远端服务无法连接，请检查服务端：'+item.baseUrl);
     if(health.occupied)throw failure('服务地址已被其他响应占用或响应超时，未启动第二个进程：'+item.baseUrl+'（'+health.message+'）');
