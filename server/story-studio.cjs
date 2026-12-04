@@ -209,7 +209,7 @@ class StoryStudio{
  target(s,args){if(args.assetId){const a=s.assets.find(x=>x.id===args.assetId);if(!a)throw Error('创作资产不存在');return {node:a,input:assetInput(s,a),target:{kind:'asset',assetId:a.id}};}const {shot}=this.shot(s,args.episodeId,args.shotId);return {node:shot,input:shotInput(s,shot),target:{kind:'shot',episodeId:args.episodeId,shotId:shot.id}};}
  async textRun(type,id,input,schema,prompt,apply,{localResult,modelInput=input,maxTokens=4096,produce,negative='',systemRules=''}={}){
   const stage={'story-split-episodes':'episodes','story-split-shots':'shots','story-extract-assets':'assets'}[type],creativePreset=stage?resolveCreativePreset(this.store.draft(id),stage):null,settings=textRolesSnapshot(this.providers.config?.());
-  const system=[policy,systemRules].filter(Boolean).join('\n')+creativePresetPrompt(creativePreset);
+  const system=[policy,systemRules].filter(Boolean).join('\n')+creativePresetPrompt(creativePreset,{duration:input.episodeDuration});
   const compiled=negative?`${prompt}\n## 负面约束\n${negative}`:prompt;
   const records=stageRecords({stage,route:creativePreset?.id,creativePreset,prompt:compiled,user:prompt,system,negative,input,source:modelInput,inputHash:hash(input),compilerVersion:PROMPT_COMPILER_VERSION,model:localResult?'local-rules':'text',protocol:localResult?'local':'text'});
   return this.locked(id+':'+type,()=>this.runtime.run(type,id,{input,promptCompilation:records.promptCompilation,promptExpertReview:records.promptExpertReview,promptExpertPolicy:'strict'},async ctx=>{

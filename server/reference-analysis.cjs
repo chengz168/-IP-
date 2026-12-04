@@ -308,7 +308,7 @@ class ReferenceAnalysis{
      let result=await this.providers.text(prompt.system,prompt.user,ctx,{maxTokens:6000,temperature:.55,...copyOptions(settings)});evidence.response=result;ctx.signal.throwIfAborted();
      const execution=result;
      if(settings.enabled&&await isCurrent()){
-      result=await reviewCopy(this.providers,{result,source:context.user,ctx,settings,validate:text=>{if(required(text,'优化后的正文',20000).length<20)throw Error('创作正文过短');assertScriptQuality(text,context.basis);}});
+      result=await reviewCopy(this.providers,{result,source:context.user,ctx,settings,creativePreset,validate:text=>{if(required(text,'优化后的正文',20000).length<20)throw Error('创作正文过短');assertScriptQuality(text,context.basis);}});
       evidence.response=result;
      }
      const text=required(result.text,'创作正文',20000);if(text.length<20)throw Error('创作正文过短，未接受该结果');

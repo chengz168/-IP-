@@ -100,12 +100,12 @@ class ProductStudio{
   if(!images.some(image=>image.role!=='icon'))throw Error('请至少选择一张商品图或详情图，图标不能替代商品主体');return images;
  }
  async checkImage(asset){const info=await this.media.probe(asset.path),video=info.streams.find(s=>s.codec_type==='video');if(!video||video.width<100||video.height<100||video.width*video.height>80000000)throw Error('商品图片无法读取，或尺寸不在100像素至8000万像素范围内');}
- async create({id},workflow){return this.locked(id,async()=>{const currentDraft=()=>workflow?.productDraft?.(this.store.draft(id))||this.store.draft(id),d=structuredClone(currentDraft()),input=form(d,this.store.data),inputSignature=signature(d),creativePreset=resolveCreativePreset(d,'script',{kind:'product'}),promptRecords=stageRecords({stage:'rewrite',route:creativePreset.id,model:d.product?.model||'text',protocol:'text',prompt:require('./product-prompt.cjs').scriptSystem+creativePresetPrompt(creativePreset),user:JSON.stringify(input),source:input,inputHash:digest(input),compilerVersion:'product-prompt-v1'});return this.run('product-script',id,{input,inputSignature,creativePreset,contentProfile:creativePreset.contentProfile,sourceRunId:d.product.sourceRunId||'',...promptRecords},async ctx=>{
+ async create({id},workflow){return this.locked(id,async()=>{const currentDraft=()=>workflow?.productDraft?.(this.store.draft(id))||this.store.draft(id),d=structuredClone(currentDraft()),input=form(d,this.store.data),inputSignature=signature(d),creativePreset=resolveCreativePreset(d,'script',{kind:'product'}),promptRecords=stageRecords({stage:'rewrite',route:creativePreset.id,model:d.product?.model||'text',protocol:'text',prompt:require('./product-prompt.cjs').scriptSystem+creativePresetPrompt(creativePreset,{duration:input.duration}),user:JSON.stringify(input),source:input,inputHash:digest(input),compilerVersion:'product-prompt-v1'});return this.run('product-script',id,{input,inputSignature,creativePreset,contentProfile:creativePreset.contentProfile,sourceRunId:d.product.sourceRunId||'',...promptRecords},async ctx=>{
   const config=structuredClone(this.providers.config?.()||{}),settings=textRolesSnapshot(config);
   const images=await this.imageAssets(id,d.product,ctx,{requireLocalProduct:!!input.reference});
   const system=require('./product-prompt.cjs').scriptSystem;
   const schema={type:'object',properties:{shots:{type:'array',minItems:3,maxItems:8,items:{type:'object',properties:{text:{type:'string',maxLength:Math.max(4,Math.floor(input.duration))},sellingPoint:{type:'string'},evidence:{type:'string'},stage:{type:'string'},visual:{type:'string'},action:{type:'string'},camera:{type:'string'},videoPrompt:{type:'string'},imageIndex:{type:'integer'},iconIndices:{type:'array',items:{type:'integer'}},duration:{type:'number'}},required:['text','sellingPoint','evidence','visual','action','camera','videoPrompt','imageIndex','iconIndices','duration'],additionalProperties:false}}},required:['shots'],additionalProperties:false};
-  const actualSystem=system+creativePresetPrompt(creativePreset)+(input.reference?'\n参考报告只用于安排开场钩子、段落节奏和展示顺序。商品外观、卖点和具体演示动作只根据本次用户提供的商品资料与图片设计。':'');
+  const actualSystem=system+creativePresetPrompt(creativePreset,{duration:input.duration})+(input.reference?'\n参考报告只用于安排开场钩子、段落节奏和展示顺序。商品外观、卖点和具体演示动作只根据本次用户提供的商品资料与图片设计。':'');
   // 审核模型可在修复后重选。创作模型、视觉配置、商品证据及图片字节仍须匹配。
   const modelFields=['baseUrl','model','textProtocol','textMaxTokens','textContextTokens','visionBaseUrl','visionModel','visionProtocol'];
   const draftKey=hash({version:1,input,inputSignature,images,actualSystem,schema,copy:settings.copy,modelFields:modelFields.map(field=>config[field]??'')});
@@ -182,7 +182,7 @@ class ProductStudio{
   if(settings.enabled&&inputCurrent()){
    try{
     ctx.checkpoint({productScriptDraft:{key:draftKey,attempts,visual,promptRecords:effectivePromptRecords,...(resumed?{resumedFromRunId:resumed.runId}:{})}});
-    result=await reviewCopy(this.providers,{result,source:input,ctx,settings,schema,editableFields:['text'],validate:output=>{
+    result=await reviewCopy(this.providers,{result,source:input,ctx,settings,schema,editableFields:['text'],creativePreset,duration:input.duration,validate:output=>{
      const issues=productScriptIssues(JSON.parse(output).shots,input.duration);
      if(issues.length)throw Error(issues.join('；'));
     }});

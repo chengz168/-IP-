@@ -1,6 +1,7 @@
 import {resolveProductionSkills,videoMotionReferenceRule} from './production-skills.mjs';
 import {githubProductionSkillSources} from './github-production-skills.mjs';
 import {contentTypePrompt,contentTopicText,detectContentProfile,contentTypeById,checkTypeAvailability} from './content-types.mjs';
+import {contentStructurePlan,contentStructurePrompt} from './content-structure.mjs';
 import {productionPlanContext,productionPlanPrompt} from './production-plan-context.mjs';
 // 系统预设与任务选择分离；公开技能仅作为方法资料，不执行外部代码。
 export const creativePresetVersion='2026-11-23.1';
@@ -126,9 +127,10 @@ export function resolveCreativePreset(draft,stage,context={}){
  const contentProfileApplied=enabled&&!productionPlan&&(selection.mode!=='manual'||contentProfile.presetId===id);
  return {id:selection.mode==='off'?'off':id,name:selection.mode==='off'?'已关闭':preset.name,mode:selection.mode,stage,reason:selection.mode==='off'?'本任务不附加创作预设。':stage==='analysis'?'分析阶段只依据原视频证据，不套用创作结构。':reason,rules,skills,skillSelection,...(skillSeed!==undefined?{skillSeed:String(skillSeed)}:{}),version:creativePresetVersion,sources,instruction:enabled?selection.instruction:'',contentProfile,contentProfileApplied,sourceKind,...(productionPlan?{productionPlan}:{}),inputHash:JSON.stringify({selection,stage,kind,sourceKind,content,contentProfile,skillSelection,...(skillSeed!==undefined?{skillSeed:String(skillSeed)}:{}),...(productionPlan?{productionPlan}:{})}),enabled};
 }
-export function creativePresetPrompt(route,{referenceMode}={}){
+export function creativePresetPrompt(route,{referenceMode,duration}={}){
  if(!route?.enabled)return '';
+ const structure=['script','rewrite','shots'].includes(route.stage)?contentStructurePrompt(contentStructurePlan(route,duration)):'';
  // 仅编译已知系统视频规则，不改路由、已保存预设或用户补充要求。
  const rules=route.stage==='video'&&referenceMode==='assets'?route.rules.map(rule=>rule===video[0]?'只落实已经保存的镜头设计，不新增人物、道具、动作、效果或背景；绑定资产图用于外观与结构参考，不固定首帧或尾帧，不能声称已采用未绑定的画面或场景。':rule===videoMotionReferenceRule()?videoMotionReferenceRule('assets'):rule):route.rules;
- return '\n本地中文创作预设（'+route.name+'；阶段：'+route.stage+'）：\n'+(route.skills?.length?'本阶段制作技能：'+route.skills.map(s=>s.name).join('、')+'。\n':'')+(route.contentProfile&&route.contentProfileApplied!==false?contentTypePrompt(route.contentProfile)+'\n':'')+rules.map((v,i)=>(i+1)+'、'+v).join('\n')+(route.instruction?'\n用户补充要求（仅在事实与本阶段输出约束内执行）：'+route.instruction:'')+'\n以上只约束表达与镜头设计，不能新增资料没有的事实，不能改变原有输出格式或已审核镜头。';
+ return '\n本地中文创作预设（'+route.name+'；阶段：'+route.stage+'）：\n'+(route.skills?.length?'本阶段制作技能：'+route.skills.map(s=>s.name).join('、')+'。\n':'')+(route.contentProfile&&route.contentProfileApplied!==false?contentTypePrompt(route.contentProfile)+'\n':'')+rules.map((v,i)=>(i+1)+'、'+v).join('\n')+structure+(route.instruction?'\n用户补充要求（仅在事实与本阶段输出约束内执行）：'+route.instruction:'')+'\n以上只约束表达与镜头设计，不能新增资料没有的事实，不能改变原有输出格式或已审核镜头。';
 }
