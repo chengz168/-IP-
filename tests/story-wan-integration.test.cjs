@@ -33,10 +33,22 @@ test('Wan能力不符、冻结首帧/配方变化与上传中换图均不提交G
  await assert.rejects(f.generator.video(input()),/上传期间已变化/);assert.equal(uploads,1);assert.equal(submits,0);
 });
 
-test('Wan真实静音媒体收取补边为标准画幅，不误标H3或伪造声音',async t=>{
+test('Wan提交记录冻结实际工作流与权重，收取静音媒体并保留回执',async t=>{
  const f=fixture(t),file=await imageFixture(f),source=path.join(f.root,'generated.mp4');await runProcess(f.media.binaries().ffmpeg,['-v','error','-y','-f','lavfi','-i','testsrc2=size=1280x704:rate=24','-t','4.05','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',source]);
  const planned=input(),weights={architecture:'wan22-ti2v-5b',model:WAN_DEFAULTS.storyWanModel,clip:WAN_DEFAULTS.storyWanClip,vae:WAN_DEFAULTS.storyWanVae},remote={kind:'story-comfy-video-v1',engine:'wan22-ti2v-5b',videoProtocol:'comfy-wan22',mediaKind:'video',input:planned,model:weights.model,weights,architecture:weights.architecture,recipeVersion:1,frameLength:97,nativeSize:{width:1280,height:704,outputWidth:1280,outputHeight:720},graph:wanGraph({input:planned,image:'first.png',weights,seed:315}),references:[{assetId:'first',sha256:sha(file)}]};
- f.generator.comfy.request=async()=>new Response(fs.readFileSync(source));const result=await f.generator.collectComfy({filename:'generated.mp4',type:'output'},'original-remote',remote);const probe=await f.generator.probe(result.path);
+ const records=[];
+ f.generator.comfy.observe=async()=>({bind(){},check(){},collecting(){},close(){}});
+ f.generator.comfy.submit=async(_base,graph)=>{assert.deepEqual(graph,remote.graph);assert.equal(records.length,1);return 'original-remote';};
+ f.generator.comfy.json=async(_base,route)=>{assert.equal(route,'/history/original-remote');return {'original-remote':{status:{status_str:'success'},outputs:{'16':{videos:[{filename:'generated.mp4',type:'output'}]}}}};};
+ f.generator.comfy.request=async()=>new Response(fs.readFileSync(source));
+ const result=await f.generator.executeComfy({...remote,baseUrl:'http://127.0.0.1:8188',clientId:'wan-client',outputNode:'16'}, {remote:(id,details)=>records.push({id,details})});
+ const probe=await f.generator.probe(result.path),workflow=records[0].details.workflow;
+ assert.equal(records[0].id,'');
+ assert.equal(workflow.id,'wan22-image-video');
+ assert.equal(workflow.phase,'compiled');
+ assert(workflow.graphNodes.includes('Wan22ImageToVideoLatent'));
+ assert.deepEqual(workflow.graphModels,[weights.model,weights.clip,weights.vae].sort());
+ assert.deepEqual(result.storyGeneration.workflow,workflow);
  assert.equal(result.storyGeneration.protocol,'comfy-wan22');assert.equal(result.storyGeneration.engine,'wan22-ti2v-5b');assert.equal(result.storyGeneration.seed,315);assert.equal(result.storyGeneration.qualityAccepted,false);assert.match(result.storyGeneration.frameGridPolicy,/Wan-4k\+1/);assert.equal(probe.streams[0].width,1280);assert.equal(probe.streams[0].height,720);assert.equal(probe.streams.filter(s=>s.codec_type==='audio').length,0);assert(Math.abs(Number(probe.format.duration)-4)<.06);
 });
 

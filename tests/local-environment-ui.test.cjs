@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
 async function fixture(options={}){
  const filename=path.resolve(__dirname,'../src/components/LocalEnvironment.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename});
- const helpers=await import('../src/local-environment-ui.mjs'),state=vue.ref({settings:{localEnvironment:{autoStart:true,comfyRoot:'D:/ComfyUI',comfyPython:'',ollamaExecutable:''}},localEnvironment:{status:'ready',checking:false,services:[]}}),calls=[];
+ const helpers=await import('../src/local-environment-ui.mjs'),state=vue.ref({settings:{localEnvironment:{autoStart:true,comfyRoot:'D:/ComfyUI',comfyPython:'',ollamaExecutable:'',voiceStudioExecutable:''}},localEnvironment:{status:'ready',checking:false,services:[]}}),calls=[];
  const call=async(action,payload)=>{calls.push({action,payload});if(options.call)return options.call(action,payload,state);if(action==='saveLocalEnvironment')state.value.settings.localEnvironment=structuredClone(payload.settings);return {status:'ready',checking:false,services:[]};};
  const studio={state,refresh:options.refresh||(async()=>{})};
  const code=sfc.compileScript(descriptor,{id:'local-environment-test'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');

@@ -13,6 +13,7 @@ const {preflightPromptExpert}=require('./prompt-expert-runtime.cjs');
 const {reviewPromptExpert}=require('./prompt-expert.cjs');
 const {textRolesSnapshot}=require('./text-role-review.cjs');
 const {isDeepStrictEqual}=require('node:util');
+const {WORKFLOWS}=require('./comfy-workflow-registry.cjs');
 const node=(class_type,inputs)=>({class_type,inputs});
 const DEFAULT_CHECKPOINT='sd_xl_base_1.0.safetensors';
 const DEFAULT_H3='minimax_h3_fl2va_pruned_int8_convrot.safetensors';
@@ -20,6 +21,20 @@ const DEFAULT_REFERENCE_H3='minimax_h3_ref2va_pruned_int8_convrot.safetensors';
 const REFERENCE_H3_LORA='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors';
 const Z_IMAGE_DEFAULTS={storyImageZUnet:'z_image_turbo_bf16.safetensors',storyImageZClip:'qwen_3_4b.safetensors',storyImageZVae:'ae.safetensors'};
 const PROMPT_COMPILER_VERSION=10;
+// 根据实际编译出的图确定工作流身份；这里不把“节点存在”冒充成“任务成功”。
+function workflowReceipt(remote){
+ const workflowId=remote.mediaKind==='image'
+  ?(remote.architecture==='z-image-turbo'?'zimage-image':'sdxl-image')
+  :(remote.engine==='wan22-ti2v-5b'?'wan22-image-video':remote.referenceMode==='assets'?'h3-reference-video':'h3-avatar');
+ const definition=WORKFLOWS[workflowId];
+ const graphNodes=[...new Set(Object.values(remote.graph||{}).map(item=>item?.class_type).filter(Boolean))].sort();
+ const graphModels=[...new Set(Object.values(remote.graph||{}).flatMap(item=>{
+  const inputs=item?.inputs||{};return Object.entries(inputs).filter(([key])=>/^(?:ckpt|unet|clip|vae|lora)_name$/.test(key)&&typeof inputs[key]==='string').map(([,value])=>value);
+ }))].sort();
+ return {id:workflowId,version:definition?.version||1,label:definition?.label||workflowId,
+  selectionReason:`根据媒体类型 ${remote.mediaKind||'unknown'}、参考方式 ${remote.referenceMode||'unknown'} 和实际模型路由选择`,
+  graphNodes,graphModels,phase:'compiled'};
+}
 // 绑定描述与提示词都可能包含外观约束，不能用二选一回退丢掉其中一份。
 function referenceRequirements(ref){return [...new Set([ref.description,ref.prompt].filter(value=>typeof value==='string'&&value.trim()).map(value=>value.trim()))].join('; ');}
 function imageArchitecture(config={}){const value=config.storyImageArchitecture||'sdxl';if(!['sdxl','z-image-turbo'].includes(value))throw Error('图片架构尚未接入，请选择SDXL或Z-Image Turbo');return value;}
@@ -808,6 +823,7 @@ class StoryGenerator{
      }
      remote={...remote,modelExecution:execution};
     }
+    remote={...remote,workflow:workflowReceipt(remote)};
     ctx.remote?.('',remote);this.assertCommerceInput(remote.input);this.assertAudioRemote(remote);this.assertAudioBindings(remote.input);
     if(ctx.assertImageSource||ctx.assertVideoSource)assertSubmission?.();
     assertH3Preflight(remote);
@@ -860,6 +876,7 @@ class StoryGenerator{
     protocol:remote.mediaKind==='image'?'comfy':remote.videoProtocol||'comfy-h3',
     ...(remote.engine?{engine:remote.engine,recipeVersion:remote.recipeVersion,frameLength:remote.frameLength,nativeSize:remote.nativeSize,silentVideo:true}:{}),
     model:remote.model,architecture:remote.architecture,weights:remote.weights,promptId,clientId:remote.clientId,graphSha256:remote.graphSha256,
+    ...(remote.workflow?{workflow:structuredClone(remote.workflow)}:{}),
     seed:remote.graph?.['8']?.inputs?.noise_seed??remote.graph?.['5']?.inputs?.seed??remote.graph?.['9']?.inputs?.seed,
     referenceMode:remote.referenceMode,references:remote.references,
     ...(remote.input.audioReferencePlan?{audioReferencePlan:audioReferenceProjection(remote.input.audioReferencePlan),audioReferenceHash:remote.input.audioReferenceHash,audioReferences:structuredClone(remote.audioReferences)}:{}),

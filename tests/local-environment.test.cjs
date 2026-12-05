@@ -22,6 +22,7 @@ function fixture(t,provider={},settings={}){
 function processMock(){const child=new EventEmitter();child.pid=process.pid;child.unref=()=>{};child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.kill=()=>{throw Error('不能终止已有或共享服务');};return child;}
 const comfyResponse=()=>new Response(JSON.stringify({system:{os:'win32'},devices:[]}),{status:200,headers:{'content-type':'application/json'}});
 const ollamaResponse=()=>new Response(JSON.stringify({models:[]}),{status:200,headers:{'content-type':'application/json'}});
+const voiceStudioResponse=()=>new Response(JSON.stringify({status:'ok',device:'cuda',engine:'omnivoice'}),{status:200,headers:{'content-type':'application/json'}});
 const offline=()=>Promise.reject(Object.assign(Error('连接未建立'),{cause:{code:'ECONNREFUSED'}}));
 
 test('未选择本地协议时不探测、不启动、不修改业务数据',async t=>{
@@ -145,6 +146,49 @@ test('关闭管理器停止等待但不kill进程，后续管理器复用原启�
 test('Ollama使用现有可执行文件serve且将配置地址写入子进程环境',async t=>{
  const f=fixture(t,{textProtocol:'ollama',baseUrl:'http://127.0.0.1:11434/v1'});let ready=false,launch;
  const manager=f.manager({fetch:async url=>{assert.equal(url,'http://127.0.0.1:11434/api/tags');return ready?ollamaResponse():offline();},spawn:(file,args,options)=>{launch={file,args,options};return processMock();},sleep:async()=>{ready=true;}});await manager.start();assert.equal(manager.state().status,'ready');assert.equal(launch.file,f.ollamaExecutable);assert.deepEqual(launch.args,['serve']);assert.equal(launch.options.env.OLLAMA_HOST,'http://127.0.0.1:11434');
+});
+
+test('VoiceStudio本地配音服务在启动时自动检查并使用后台参数启动',async t=>{
+ const f=fixture(t,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900'});
+ fs.writeFileSync(path.join(f.root,'VoiceStudio.exe'),'测试夹具');
+ f.store.data.settings.localEnvironment.voiceStudioExecutable=path.join(f.root,'VoiceStudio.exe');
+ let launches=0,launch;
+ const sequence=[offline,offline,offline,offline,voiceStudioResponse];
+ const manager=f.manager({
+  fetch:async()=>sequence.shift()(),
+  spawn:(file,args,options)=>{launches++;launch={file,args,options};return processMock();},
+  sleep:async()=>{}
+ });
+ const result=await manager.start();
+ assert.equal(result.status,'ready');
+ assert.equal(launches,1);
+ assert.equal(launch.file,path.join(f.root,'VoiceStudio.exe'));
+ assert.deepEqual(launch.args,['--voicestudio-background']);
+ assert.equal(launch.options.cwd,f.root);
+ assert.equal(launch.options.windowsHide,true);
+ assert.equal(launch.options.detached,false);
+ assert.equal(result.services[0].name,'VoiceStudio 本地配音服务');
+});
+
+test('VoiceStudio地址统一去除兼容API后缀，生成前可复用同一启动入口',async t=>{
+ const f=fixture(t,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900/v1'});
+ const manager=f.manager({fetch:async url=>{assert.equal(url,'http://127.0.0.1:3900/health');return voiceStudioResponse();},spawn:()=>{throw Error('已运行服务不应重复启动');}});
+ const descriptors=manager.descriptors();
+ assert.equal(descriptors.length,1);
+ assert.equal(descriptors[0].kind,'voicestudio');
+ assert.equal(descriptors[0].baseUrl,'http://127.0.0.1:3900');
+ await manager.ensureVoiceStudio('http://127.0.0.1:3900/v1');
+ assert.equal(manager.state().services[0].status,'ready');
+});
+
+test('VoiceStudio 返回 503 后等待原进程就绪，即使暂时拒绝连接也不重复启动',async t=>{
+ const f=fixture(t,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900'});
+ const booting=()=>new Response('{}',{status:503});
+ const probes=[booting,offline,offline,voiceStudioResponse];
+ const manager=f.manager({fetch:async()=>probes.shift()(),spawn:()=>assert.fail('初始化中的服务不可重复启动'),sleep:async()=>{}});
+ await manager.ensureVoiceStudio('http://127.0.0.1:3900');
+ assert.equal(manager.state().status,'ready');
+ assert.equal(probes.length,0);
 });
 
 test('本地按需语音环境只预检文件，不提前加载模型或启动常驻服务',async t=>{

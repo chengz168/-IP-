@@ -6,7 +6,7 @@ function fixture(t,options={}){const root=fs.mkdtempSync(path.join(os.tmpdir(),'
 
 test('默认服务不自动拉起本机环境，专用保存只修改启动配置',async t=>{
  const service=fixture(t),before=structuredClone(service.store.data);assert.equal(service.localEnvironment.enabled,false);assert.equal(service.store.localEnvironment,undefined);
- const settings={autoStart:false,comfyRoot:path.join(os.tmpdir(),'comfy'),comfyPython:'',ollamaExecutable:''};await service.invoke('saveLocalEnvironment',{settings});
+ const settings={autoStart:false,comfyRoot:path.join(os.tmpdir(),'comfy'),comfyPython:'',ollamaExecutable:'',voiceStudioExecutable:''};await service.invoke('saveLocalEnvironment',{settings});
  const after=structuredClone(service.store.data);assert.deepEqual(after.settings.localEnvironment,settings);delete after.settings.localEnvironment;assert.deepEqual(after,before);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(service.store.root,'studio.json'),'utf8')).settings.localEnvironment,settings);
 });
 

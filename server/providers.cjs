@@ -404,7 +404,11 @@ class Providers{
   async speechOutput(draft,ctx,context){
     const {speechContext,speechRequest,speechEvidence}=require('./speech-request.cjs');context=context||speechContext(this.store.data);const config=context.provider,request=speechRequest(draft,context);if(config.ttsProtocol==='windows')return new WindowsSpeech(this.store,this.media).synthesize(draft,ctx,config);
     if(config.ttsProtocol==='indextts-local')return this.localIndexTTS().synthesize(draft,ctx,context);
-    if(config.ttsProtocol==='voicestudio-local')return this.localVoiceStudio().synthesize(draft,ctx,context);
+    if(config.ttsProtocol==='voicestudio-local'){
+      const base=String(config.voiceStudioBaseUrl||'').trim();
+      if(base)await this.store.localEnvironment?.ensureVoiceStudio(base,ctx);
+      return this.localVoiceStudio().synthesize(draft,ctx,context);
+    }
     const {speechInput}=await import('./speech-config.mjs'),input=speechInput(draft,config);
     const baseUrl=capabilityBaseUrl(config,'tts');if(!baseUrl||!input.model)throw new Error('请先配置语音服务与模型');
     const profile=context.voices.find(v=>v.id===draft.voice.profile);

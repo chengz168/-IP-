@@ -52,6 +52,7 @@ defineExpose({dirty,blocked,pending,save:()=>operate('saveLocalEnvironment')});
   <label>ComfyUI 安装目录<input v-model="config.comfyRoot" :disabled="!!pending" aria-label="ComfyUI 安装目录" placeholder="留空自动识别现有 ComfyUI 目录"/></label>
   <label>ComfyUI Python 程序<input v-model="config.comfyPython" :disabled="!!pending" aria-label="ComfyUI Python 程序" placeholder="留空自动识别；或填写 python.exe 完整路径"/></label>
   <label>Ollama 程序<input v-model="config.ollamaExecutable" :disabled="!!pending" aria-label="Ollama 程序" placeholder="留空自动识别；或填写 ollama.exe 完整路径"/></label>
+  <label>VoiceStudio 程序<input v-model="config.voiceStudioExecutable" :disabled="!!pending" aria-label="VoiceStudio 程序" placeholder="留空自动识别 E 盘 VoiceStudio.exe；或填写完整路径"/></label>
   <p class="hint">模型来源和服务地址仍在本页对应能力中配置并保存；本区仅保存启动方式。</p>
  </div>
  <p v-if="error" class="environment-error" role="alert">{{error}}</p><p v-if="message" class="hint" role="status">{{message}}</p>
