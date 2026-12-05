@@ -861,13 +861,15 @@ class StoryStudio{
    if(d.cover.scene?.layers)for(const layer of d.cover.scene.layers)if(['main','sub'].includes(layer.id)||['title','subtitle'].includes(layer.binding))layer.text='';
    d.publish={...d.publish,title:'',description:'',tags:[]};
   }
-  d.edit={...d.edit,sourceId:material.id,resultId:''};d.video={...d.video,mode:s.productIntroduction?'product':'story',assetId:material.id};
-  d.cover={...d.cover,assetId:'',videoId:''};d.publish={...d.publish,videoId:'',coverId:'',recordId:''};
-  require('./caption-history.cjs').archiveOnSourceChange(before,d);
-  // 先归档旧来源字幕，再绑定当前商品旁白字幕，避免换源归档清空新时间轴。
-  if(s.productIntroduction){d.productSelection={kind:'script-driven-introduction',scriptRunId:s.productIntroduction.scriptRunId,baseId:material.id,resultId:material.id,episodeId,selectedAt:new Date().toISOString()};d.video.audioId=input.narration.assetId;d.edit={...d.edit,captions:structuredClone(s.productIntroduction.captions),subtitlesEnabled:true,speed:1,volume:1,cutSilence:false,pipEnabled:false};}
-  // 无旁白不自动识别环境声为字幕，用户仍可在剪辑页面手动开启。
-  if(!input.narration)d.edit.subtitlesEnabled=false;
+  if(changed){
+   d.edit={...d.edit,sourceId:material.id,resultId:''};d.video={...d.video,mode:s.productIntroduction?'product':'story',assetId:material.id};
+   d.cover={...d.cover,assetId:'',videoId:''};d.publish={...d.publish,videoId:'',coverId:'',recordId:''};
+   require('./caption-history.cjs').archiveOnSourceChange(before,d);
+   // 先归档旧来源字幕，再绑定当前商品旁白字幕，避免换源归档清空新时间轴。
+   if(s.productIntroduction){d.productSelection={kind:'script-driven-introduction',scriptRunId:s.productIntroduction.scriptRunId,baseId:material.id,resultId:material.id,episodeId,selectedAt:new Date().toISOString()};d.video.audioId=input.narration.assetId;d.edit={...d.edit,captions:structuredClone(s.productIntroduction.captions),subtitlesEnabled:true,speed:1,volume:1,cutSilence:false,pipEnabled:false};}
+   // 无旁白不自动识别环境声为字幕，用户仍可在剪辑页面手动开启。
+   if(!input.narration)d.edit.subtitlesEnabled=false;
+  }
   s.activeEpisodeId=episodeId;s.revision++;d.story=s;d.step=4;
   try{this.store.save();}catch(error){for(const key of Object.keys(d))delete d[key];Object.assign(d,before);throw error;}
   return {story:s,assetId:material.id,episodeId};

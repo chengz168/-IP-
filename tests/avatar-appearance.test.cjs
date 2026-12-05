@@ -96,6 +96,27 @@ realTest('处理过程中停止等待工作器退出，无资产登记并回收�
  assert.deepEqual(f.store.data,f.before);assert.deepEqual(fs.readFileSync(f.store.file),f.disk);assert.deepEqual(fs.readdirSync(f.store.outputDir()),[],cleanupDiagnostic);assert.equal(digest(f.source.path),f.hash);
 });
 
+if(process.platform==='win32')realTest('取消人物优化后短时 EPERM 可恢复，临时目录被清理且不产生告警',async t=>{
+ const f=fixture(t),controller=new AbortController(),remove=fs.rmSync;
+ let ownedDirectory,blocked=false;
+ fs.rmSync=function(target,options){
+  if(target===ownedDirectory&&options?.recursive&&!blocked){
+   blocked=true;
+   throw Object.assign(Error('模拟进程退出后目录暂时被占用'),{code:'EPERM'});
+  }
+  return remove.call(this,target,options);
+ };
+ try{
+  await assert.rejects(processAvatarAppearance(f.store,f.media,input(f.avatar),{
+   signal:controller.signal,local:({directory})=>{ownedDirectory=directory;controller.abort();}
+  }),/已取消/);
+ }finally{fs.rmSync=remove;}
+ assert.equal(blocked,true);
+ assert.deepEqual(fs.readdirSync(f.store.outputDir()),[]);
+ assert.equal(fs.existsSync(path.join(f.store.root,'avatar-appearance-cleanup-warnings.jsonl')),false);
+ assert.deepEqual(fs.readFileSync(f.store.file),f.disk);
+});
+
 test('停止等待本次子进程树退出后才结束',async t=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'avatar-stop-test-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));const marker=path.join(directory,'heartbeat'),controller=new AbortController();let pid;
  const childCode="require('node:fs').appendFileSync(process.argv[1],'started');setInterval(()=>require('node:fs').appendFileSync(process.argv[1],'.'),10)";

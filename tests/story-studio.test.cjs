@@ -202,6 +202,20 @@ test('当前集交接归档旧标题封面发布正文，无旁白默认不识�
  const prior=structuredClone(f.d),save=f.store.save;f.store.save=()=>{throw Error('磁盘保存失败');};await assert.rejects(f.studio.useEpisode({id:'draft',episodeId:target.episodeId}),/保存失败/);assert.deepEqual(f.d,prior);f.store.save=save;
  await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});assert.equal(f.d.video.mode,'story');assert.equal(f.d.step,4);assert.equal(f.d.edit.title,'');assert.equal(f.d.edit.subtitlesEnabled,false);assert.equal(f.d.cover.backgroundId,'');assert.equal(f.d.cover.scene.layers[0].text,'');assert.equal(f.d.publish.title,'');assert.deepEqual(f.d.publish.tags,[]);assert.equal(f.d.artifacts.storyHandoffs[0].publish.description,'旧集发布信息');assert.equal(f.d.finalText,prior.finalText);
 });
+test('返回视频生成后再次交接同一集，保留剪辑、手动字幕、封面和发布记录',async()=>{
+ const f=fixture(),target=await oneEpisode(f);
+ await imageAndVideo(f,target);
+ await f.studio.composeEpisode({id:'draft',episodeId:target.episodeId});
+ await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});
+ f.d.step=3;
+ Object.assign(f.d.edit,{resultId:'已剪辑',subtitlesEnabled:true,captions:[{start:0,end:1,text:'手动字幕'}]});
+ Object.assign(f.d.cover,{assetId:'已选封面',videoId:'封面视频'});
+ Object.assign(f.d.publish,{videoId:'发布视频',coverId:'发布封面',recordId:'已有记录'});
+ const before=structuredClone(f.d);
+ await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});
+ assert.equal(f.d.step,4);
+ for(const key of ['edit','cover','publish','artifacts'])assert.deepEqual(f.d[key],before[key],key);
+});
 test('镜头主参考纳入版本指纹，换主参考使已选图和视频过期',async()=>{
  const f=fixture(),target=await oneEpisode(f);let s=structuredClone(f.d.story);s.assets=[{id:'prop-a',kind:'prop',name:'红船',description:'红色纸船',prompt:'red boat',images:[],selectedImageId:''},{id:'scene-a',kind:'scene',name:'溪流',description:'溪流',prompt:'stream',images:[],selectedImageId:''}];s.episodes[0].shots[0].assetIds=['prop-a','scene-a'];s.episodes[0].shots[0].primaryReferenceAssetId='prop-a';await f.studio.save({id:'draft',story:s,revision:s.revision});
  for(const assetId of ['prop-a','scene-a']){const r=await f.studio.generateImage({id:'draft',assetId});await f.studio.selectImage({id:'draft',assetId,imageId:r.material.id});}await imageAndVideo(f,target);assert(f.d.story.episodes[0].shots[0].selectedVideoId);

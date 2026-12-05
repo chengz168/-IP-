@@ -1,4 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{spawn}=require('node:child_process');
+const {setTimeout:delay}=require('node:timers/promises');
 const {appearanceOptions,appearanceRuntime,appearanceVideoPlan}=require('./avatar-appearance-config.mjs');
 const digest=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const running=new WeakSet();
@@ -23,6 +24,20 @@ function runAppearanceProcess(command,args,{signal,onEvent,onStart,timeoutMs=4*6
   child.once('error',error=>{failure=Error('人物优化进程启动失败：'+error.message);});
   child.once('close',async code=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);if(termination)await termination;if(signal?.aborted)return reject(Error('人物优化已取消，未保存新形象'));if(failure)return reject(failure);if(code!==0)return reject(Error('人物优化处理失败（退出码'+code+'）：'+stderr.slice(-2500)));resolve(stdout);});
  });
+}
+
+async function removeAppearanceDirectory(directory){
+ const retryable=new Set(['EPERM','EBUSY','ENOTEMPTY']);
+ for(let attempt=0;;attempt++){
+  try{
+   fs.rmSync(directory,{recursive:true,force:true});
+   return;
+  }catch(error){
+   if(process.platform!=='win32'||!retryable.has(error.code)||attempt>=4)throw error;
+   // 进程退出后目录仍可能暂时被占用，等待期间继续持有本次处理锁。
+   await delay(80*(attempt+1));
+  }
+ }
 }
 
 async function processAvatarAppearance(store,media,input,ctx={}){
@@ -89,10 +104,14 @@ async function processAvatarAppearance(store,media,input,ctx={}){
   for(const target of ownedTargets)try{fs.rmSync(target.path,{force:true});}catch(cleanupError){cleanupWarning(cleanupError,target.path);}
   throw error;
  }finally{
-  running.delete(store);if(directory)try{fs.rmSync(directory,{recursive:true,force:true});}catch(error){cleanupWarning(error,directory);}
-  if(cleanupWarnings.length){
-   if(operationError)operationError.cleanupWarnings=cleanupWarnings;
-   if(committed&&avatar){avatar.appearance.cleanupWarnings=cleanupWarnings;try{store.save();}catch(error){cleanupWarning(error,store.file);}}
+  try{
+   if(directory)try{await removeAppearanceDirectory(directory);}catch(error){cleanupWarning(error,directory);}
+   if(cleanupWarnings.length){
+    if(operationError)operationError.cleanupWarnings=cleanupWarnings;
+    if(committed&&avatar){avatar.appearance.cleanupWarnings=cleanupWarnings;try{store.save();}catch(error){cleanupWarning(error,store.file);}}
+   }
+  }finally{
+   running.delete(store);
   }
  }
 }
