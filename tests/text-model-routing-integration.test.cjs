@@ -226,13 +226,13 @@ test('文案任务保留提示词预审、初稿和成稿审核三次实际调�
  ];
  const requests=[];
  t.mock.method(globalThis,'fetch',async(_url,options)=>{
-  requests.push(JSON.parse(options.body).model);
+  requests.push(options.body);
   assert(replies.length,'出现额外模型调用');
   return replies.shift();
  });
  const result=await f.service.invoke('text',{id:f.id,kind:'topic'});
  assert.equal(result.text,optimizedText);
- assert.deepEqual(requests,['gemini-integration','doubao-integration','gemini-integration']);
+ assert.deepEqual(requests.map(body=>JSON.parse(body).model),['gemini-integration','doubao-integration','gemini-integration']);
  const run=JSON.parse(fs.readFileSync(f.service.store.file,'utf8')).runs[0];
  assert.deepEqual(run.checkpoint.modelCalls.map(({role,returnedModel,phase})=>[role,returnedModel,phase]),[
   ['review','gemini-served','returned'],
@@ -240,6 +240,17 @@ test('文案任务保留提示词预审、初稿和成稿审核三次实际调�
   ['review','gemini-served','returned']
  ]);
  const hash=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
+ const reviewRequest=JSON.parse(requests[2]);
+ const [system,user]=reviewRequest.messages.map(message=>message.content);
+ const reviewSchema=reviewRequest.response_format.json_schema.schema;
+ const auditCall=run.checkpoint.modelCalls[2];
+ assert.equal(auditCall.promptVersion,'copy-review-prompt-v1');
+ assert.deepEqual(auditCall.skillSources,[]);
+ assert.equal(auditCall.requestHash,hash(requests[2]));
+ assert.equal(auditCall.promptSource.promptHash,hash(JSON.stringify({system,user,schema:reviewSchema})));
+ assert.equal(auditCall.requestId,'review-id');
+ assert.equal(result.copyReview.requestHash,auditCall.requestHash);
+ assert.equal(result.copyReview.promptHash,auditCall.promptSource.promptHash);
  const audit=run.output.promptExpertReview;
  assert.equal(audit.executionReceipt.model,'doubao-served');
  assert.equal(audit.executionReceipt.requestId,'copy-id');

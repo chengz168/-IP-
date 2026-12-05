@@ -11,6 +11,7 @@ const structureDimension={type:'object',properties:{score:{type:'integer',minimu
 const structureFields=['hook','beatDensity','ending','compliance'];
 const structureAssessmentSchema={type:'object',properties:Object.fromEntries(structureFields.map(key=>[key,structureDimension])),required:structureFields,additionalProperties:false};
 const structuredReviewSchema={...schema,properties:{...schema.properties,structureAssessment:structureAssessmentSchema},required:[...schema.required,'structureAssessment']};
+const copyReviewPromptAudit={compilerVersion:'copy-review-prompt-v1',skills:[],stage:'copy-review'};
 const numberTokens=value=>new Set(String(value).match(/(?<![\p{L}\d])\d+(?:[.,]\d+)*(?:%|％)?|\d+(?:[.,]\d+)*(?:%|％)?/gu)||[]);
 
 function validateText(before,after){
@@ -48,7 +49,7 @@ function measureRewriteLength(text,adjustment){
  return {...adjustment,outputCharacters,inRange};
 }
 
-async function reviewCopy(providers,{result,source,ctx={},settings,schema:inputSchema,editableFields=[],validate,onDraft,promptAudit,lengthAdjustment,creativePreset,duration}){
+async function reviewCopy(providers,{result,source,ctx={},settings,schema:inputSchema,editableFields=[],validate,onDraft,promptAudit=copyReviewPromptAudit,lengthAdjustment,creativePreset,duration}){
  if(!settings?.enabled)return result;
  const structurePlan=contentStructurePlan(creativePreset,duration);
  const originalText=result?.text||'',record={status:'failed',phase:'preflight',qualityAccepted:false,originalText,model:settings.review?.model||''};
