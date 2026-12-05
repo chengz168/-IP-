@@ -165,6 +165,9 @@ test('真实首尾帧收片保留生成末段，完整时间轴变速而非裁�
  generator.comfy.request=async()=>({ok:true,arrayBuffer:async()=>fs.readFileSync(original)});
  const material=await generator.collectComfy({filename:'original.mp4'},'original-task',{baseUrl:'http://127.0.0.1:8188',mediaKind:'video',referenceMode:'first-last-frame',references:[],input:{...input(),duration:5.31,lastFrame:{assetId:'last'}}});
  assert.equal(material.storyGeneration.frameGridPolicy,'H3-full-keyframe-timeline-retimed-to-planned-duration');assert(Math.abs(material.duration-5.31)<.15);
+ assert(material.storyGeneration.qualityEvidence.analyzedFrames>120);
+ assert.equal(material.storyGeneration.qualityEvidence.manualReviewRequired,true);
+ assert.equal(material.storyGeneration.qualityAccepted,false);
  const pixel=path.join(root,'last.rgb');await runProcess(ffmpeg,['-v','error','-y','-sseof','-0.1','-i',material.path,'-frames:v','1','-vf','scale=1:1','-pix_fmt','rgb24','-f','rawvideo',pixel]);const bytes=fs.readFileSync(pixel);assert(bytes[2]>bytes[0]+100,'尾帧蓝色末段必须保留，不能只得到裁剪后的红色前段');
 });
 

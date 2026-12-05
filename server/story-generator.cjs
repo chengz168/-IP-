@@ -6,6 +6,7 @@ const {dialoguePrompt,assertDialogueProtocol,nativeShotDialogue}=require('./stor
 const {projectVoiceReference,buildAudioReferencePlan,audioReferenceProjection,audioReferenceHash}=require('./story-audio-reference.cjs');
 const {StoryAudioReferenceRuntime,sourceError}=require('./story-audio-reference-runtime.cjs');
 const {ComfyH3,localBase,graphSignature}=require('./comfy-h3.cjs');
+const {inspectH3VisualQuality}=require('./h3-quality.cjs');
 const {modelRoute}=require('./model-call-evidence.cjs');
 const {stageRecords,assertPromptExpertTransition}=require('./prompt-expert-bridge.cjs');
 const {preflightPromptExpert}=require('./prompt-expert-runtime.cjs');
@@ -346,6 +347,12 @@ class StoryGenerator{
  async register(file,kind,input,details,ctx={}){
   this.assertRegisteredSources(input,details);
   const verified=await this.verify(file,kind,input,ctx);
+  if(kind==='video'&&details.protocol==='comfy-h3'){
+   const qualityEvidence=await inspectH3VisualQuality(this.media,file,{
+    width:verified.width,height:verified.height,signal:ctx.signal
+   });
+   details={...details,qualityEvidence};
+  }
   ctx.signal?.throwIfAborted();
   this.assertRegisteredSources(input,details);
   const outputSha256=hash(file);
