@@ -28,17 +28,57 @@ function successfulTechniqueUse(run,entryId){
  // 旧任务没有逐次关联，保留其原有验收路径。新任务的失败调用不计入已复用。
  return !calls.length||calls.some(call=>call.phase==='returned'&&call.referenceTechniques.entries.some(item=>item.id===entry.id&&item.revision===entry.revision));
 }
-function videoIntegrity(asset){
+const isSha256=value=>typeof value==='string'&&/^[a-f0-9]{64}$/i.test(value);
+function videoAssetIds(run){
+ const output=run.output;
+ const renderedId=run.type==='render'&&output?.origin==='render'&&output.type==='video'?output.id:undefined;
+ return [output?.material?.id,output?.asset?.id,output?.assetId,renderedId].filter(Boolean);
+}
+function registeredVideoHashes(asset){
+ return [asset.storyGeneration?.outputSha256,asset.h3?.outputSha256,asset.lipSync?.outputSha256,asset.appearance?.outputSha256].filter(value=>value!==undefined);
+}
+function videoIntegrity(asset,renderHashes=[]){
  if(!asset?.path)throw Error('请选择有真实视频产物的成功任务');
  let stat;try{stat=fs.statSync(asset.path);}catch{throw Error('视频文件不存在，不能记录成片反馈');}
  if(!stat.isFile()||stat.size===0)throw Error('视频文件无效，不能记录成片反馈');
  // 只读取实际生产模块已登记的最终产物哈希，不能用当前字节补签历史凭据。
- const expected=[asset.storyGeneration?.outputSha256,asset.h3?.outputSha256,asset.lipSync?.outputSha256,asset.appearance?.outputSha256].filter(value=>value!==undefined);
+ const expected=[...registeredVideoHashes(asset),...renderHashes];
  if(!expected.length)throw Error('此历史成片未登记原始产物哈希，无法核验完整性，不能记录成片反馈；请重新生成或使用可核对的原始凭据重新核验');
- if(expected.some(value=>typeof value!=='string'||!(/^[a-f0-9]{64}$/i).test(value)))throw Error('视频的已登记产物哈希无效，不能记录成片反馈');
+ if(expected.some(value=>!isSha256(value)))throw Error('视频的已登记产物哈希无效，不能记录成片反馈');
  const actual=crypto.createHash('sha256').update(fs.readFileSync(asset.path)).digest('hex');
  if(expected.some(value=>value.toLowerCase()!==actual))throw Error('视频文件与生成时登记的产物哈希不一致，不能作为原成片反馈依据');
  return {status:'matched',productionHashAvailable:true,sha256:actual};
+}
+function renderFeedbackEvidence(data,run,asset){
+ const expectedSourceId=run.snapshot?.edit?.sourceId||run.snapshot?.video?.assetId;
+ const receipts=[run.output?.promptExpertReview,asset.promptExpertReview];
+ if(asset.origin!=='render'||asset.stale||receipts.some(receipt=>!receipt))throw Error('此剪辑没有登记可核对的原始产物哈希，请重新导出');
+ const hashes=[],sourceHashes=[];
+ for(const receipt of receipts){
+  const {qualityGate,executionRenderPlan:plan}=receipt;
+  const mediaChecks=qualityGate?.checks?.filter(check=>check.id?.startsWith('media:'))||[];
+  if(receipt.stale||receipt.status==='rejected'||qualityGate?.status==='rejected'||qualityGate?.evidence?.modelExecuted!==true||
+   !mediaChecks.length||mediaChecks.some(check=>check.passed!==true))throw Error('此剪辑未执行或媒体检查拒绝，不能记录成片反馈');
+  const source=plan?.mediaInputs?.find(input=>input.kind==='source');
+  if(receipt.stage!=='edit'||receipt.model?.protocol!=='ffmpeg'||receipt.prompt?.compilerVersion!=='render-execution-review-v1'||
+   !expectedSourceId||source?.assetId!==expectedSourceId||!isSha256(plan?.sourceSha256)||source.sha256!==plan.sourceSha256||
+   receipt.sourceSnapshot?.sourceHash!==digest(plan))throw Error('此剪辑没有可核对的同一草稿视频来源');
+  sourceHashes.push(plan.sourceSha256.toLowerCase());
+  hashes.push(qualityGate.evidence.outputHash);
+ }
+ const sourceAsset=data.assets.find(item=>item.id===expectedSourceId&&item.type==='video'&&!item.stale);
+ const registered=sourceAsset?registeredVideoHashes(sourceAsset):[];
+ // 剪辑使用的源片必须由同一草稿生成，且剪辑时读取的字节摘要与源片生产回执一致。
+ const matchingSourceHash=registered.length>0&&registered.every(sha=>isSha256(sha)&&sourceHashes.every(sourceSha=>sourceSha===sha.toLowerCase()));
+ const sourceRuns=matchingSourceHash?data.runs.filter(sourceRun=>{
+  if(sourceRun.id===run.id||sourceRun.draftId!==run.draftId||sourceRun.status!=='succeeded'||
+   (sourceRun.endedAt||sourceRun.createdAt)>run.createdAt||sourceRun.output?.stale||rejectedOutput(sourceRun.output))return false;
+  if(sourceRun.type==='avatar'&&sourceRun.output?.type==='video')return sourceRun.output.id===expectedSourceId;
+  return videoAssetIds(sourceRun).includes(expectedSourceId);
+ }):[];
+ if(!sourceRuns.length||rejectedOutput(sourceAsset)||[sourceAsset.storyGeneration,sourceAsset.h3,sourceAsset.lipSync,sourceAsset.appearance].some(rejectedOutput))
+  throw Error('此剪辑没有可核对的同一草稿视频来源');
+ return {hashes,sourceRuns};
 }
 function contentLineage(applied,video){
  const snapshot=video.snapshot||{},used=applied.output;
@@ -131,7 +171,8 @@ class ReferenceTechniques{
    modelCalls:(r.checkpoint?.modelCalls||[]).filter(call=>call.referenceTechniques?.entries.length)
   }));
   const videos=this.store.data.runs.filter(r=>r.status==='succeeded'&&(!id||r.draftId===id)).flatMap(r=>{
-   const assetId=r.output?.material?.id||r.output?.asset?.id||r.output?.assetId;
+   if(r.type==='render'&&r.output?.stale)return [];
+   const assetId=videoAssetIds(r)[0];
    return this.store.data.assets.some(a=>a.id===assetId&&a.type==='video')?[{runId:r.id,draftId:r.draftId,assetId,title:r.snapshot?.title||'视频结果'}]:[];
   }).slice(0,30);
   return {...structuredClone(state),preview,history,videos,stages,entries:state.entries.map(e=>({...structuredClone(e),sourceAvailable:!!sourceRecord(this.store.data,e)}))};
@@ -144,10 +185,12 @@ class ReferenceTechniques{
   if(!['pass','fail'].includes(verdict)||typeof note!=='string'||note.trim().length<8||note.length>1000)throw Error('请填写8至1000字的真实成片对照意见，并选择通过或待改进');
   const data=this.store.data,run=data.runs.find(r=>r.id===runId&&r.status==='succeeded');
   const asset=data.assets.find(a=>a.id===assetId&&a.type==='video');
-  if(!run||run.output?.stale||![run.output?.material?.id,run.output?.asset?.id,run.output?.assetId].includes(assetId)||!asset)throw Error('请选择有真实视频产物的成功任务');
+  if(!run||run.output?.stale||!videoAssetIds(run).includes(assetId)||!asset)throw Error('请选择有真实视频产物的成功任务');
   if(rejectedOutput(run.output)||[asset,asset.storyGeneration,asset.h3,asset.lipSync,asset.appearance].some(rejectedOutput))throw Error('此成片明确未执行模型或已被检查拒绝，不能作为成功成片反馈依据');
-  const integrity=videoIntegrity(asset);
-  const applied=data.runs.find(r=>r.draftId===run.draftId&&r.status==='succeeded'&&r.createdAt<=run.createdAt&&successfulTechniqueUse(r,entryId)&&contentLineage(r,run));
+  const renderEvidence=run.type==='render'?renderFeedbackEvidence(data,run,asset):null;
+  const integrity=videoIntegrity(asset,renderEvidence?.hashes);
+  const applied=data.runs.find(r=>r.draftId===run.draftId&&r.status==='succeeded'&&r.createdAt<=run.createdAt&&successfulTechniqueUse(r,entryId)&&contentLineage(r,run)&&
+   (!renderEvidence||renderEvidence.sourceRuns.some(sourceRun=>(r.endedAt||r.createdAt)<=sourceRun.createdAt&&contentLineage(r,sourceRun))));
   if(!applied)throw Error('此视频任务之前没有该技能的成功调用记录，不能把无关成片作为验证依据');
   return this.commit(revision,next=>{const entry=next.entries.find(e=>e.id===entryId);if(!entry||entry.revision!==entryRevision)throw Error('技能版本已变化，请刷新');entry.feedback.push({runId,assetId,applicationRunId:applied.id,usedRevision:applied.techniqueLearning.snapshot.entries.find(e=>e.id===entryId).revision,verdict,note:note.trim(),reviewer:'user',integrity,createdAt:new Date().toISOString()});entry.status=verdict==='pass'?'user-reviewed':'needs-improvement';if(verdict==='fail')entry.enabled=false;entry.revision++;entry.updatedAt=new Date().toISOString();});
  }

@@ -167,6 +167,68 @@ test('已登记的分镜、H3、MuseTalk与人物优化最终哈希都可核验�
  }
 });
 
+function renderedVideo(f){
+ const source=video(f);
+ source.run.createdAt='2099-01-01T00:00:00.000Z';
+ const file=path.join(f.s.store.root,'rendered.mp4');
+ fs.writeFileSync(file,'隔离剪辑产物，用于验证成片回执和来源绑定');
+ const outputHash=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+ const sourceSha256=source.asset.storyGeneration.outputSha256;
+ const executionRenderPlan={sourceSha256,mediaInputs:[{kind:'source',assetId:source.asset.id,sha256:sourceSha256}]};
+ const {stageRecords,digest}=require('../server/prompt-expert-bridge.cjs');
+ const {reviewPromptExpert}=require('../server/prompt-expert.cjs');
+ const {promptExpertReview}=stageRecords({stage:'edit',model:{name:'FFmpeg / libx264',protocol:'ffmpeg'},sourceHash:digest(executionRenderPlan),assetIds:[source.asset.id],prompt:'镜头顺序与音画衔接沿用当前确认的设置。',compilerVersion:'render-execution-review-v1'});
+ const receipt=reviewPromptExpert({...promptExpertReview,executionRenderPlan},{modelExecuted:true,outputHash,mediaChecks:[{label:'音视频完整解码',passed:true}]});
+ const asset=f.s.store.addAsset(file,{origin:'render',promptExpertReview:receipt});
+ const snapshot=structuredClone(source.run.snapshot);
+ snapshot.edit.sourceId=source.asset.id;
+ const run={id:crypto.randomUUID(),draftId:f.d.id,type:'render',status:'succeeded',createdAt:'2099-01-01T00:00:01.000Z',snapshot,output:structuredClone(asset)};
+ f.s.store.data.runs.unshift(run);
+ return {source,run,asset,outputHash};
+}
+
+test('第五步真实回执形状可在本草稿选择并反馈，保留剪辑产物摘要和前序技巧版本',async t=>{
+ const f=fixture(t),{entry}=await learn(f),applied=await plan(f),v=renderedVideo(f);
+ const state=await f.s.invoke('referenceTechniquesState',{id:f.d.id});
+ assert.ok(state.videos.some(row=>row.runId===v.run.id&&row.assetId===v.asset.id));
+ const result=await review(f,entry,v.run,v.asset),feedback=result.entries[0].feedback[0];
+ assert.equal(feedback.applicationRunId,applied.id);
+ assert.equal(feedback.usedRevision,entry.revision);
+ assert.equal(feedback.integrity.sha256,v.outputHash);
+});
+
+test('第五步拒绝别的草稿的源片、过期或未执行回执、被篡改的已登记摘要和成片',async t=>{
+ const f=fixture(t),{entry}=await learn(f);await plan(f);const v=renderedVideo(f);
+ const before=structuredClone(f.s.store.data.referenceTechniques);
+ const assertNoFeedback=async pattern=>{
+  await assert.rejects(review(f,entry,v.run,v.asset),pattern);
+  assert.deepEqual(f.s.store.data.referenceTechniques,before);
+ };
+ v.source.run.draftId='另一个草稿';
+ await assertNoFeedback(/同一草稿.*来源/);
+ v.source.run.draftId=f.d.id;
+ v.source.run.snapshot.rewrite='同一草稿中后来导入的无关视频内容。';
+ await assertNoFeedback(/成功调用记录/);
+ v.source.run.snapshot.rewrite=v.run.snapshot.rewrite;
+ v.run.output.stale=true;
+ await assertNoFeedback(/请选择有真实视频产物/);
+ delete v.run.output.stale;
+ v.run.output.promptExpertReview.qualityGate.evidence.modelExecuted=false;
+ await assertNoFeedback(/未执行|检查拒绝/);
+ v.run.output.promptExpertReview.qualityGate.evidence.modelExecuted=true;
+ v.run.output.promptExpertReview.qualityGate.status='rejected';
+ await assertNoFeedback(/未执行|检查拒绝/);
+ v.run.output.promptExpertReview.qualityGate.status=v.asset.promptExpertReview.qualityGate.status;
+ v.source.asset.storyGeneration.outputSha256='0'.repeat(64);
+ await assertNoFeedback(/同一草稿.*来源/);
+ v.source.asset.storyGeneration.outputSha256=v.asset.promptExpertReview.executionRenderPlan.sourceSha256;
+ v.run.output.promptExpertReview.qualityGate.evidence.outputHash='0'.repeat(64);
+ await assertNoFeedback(/哈希不一致/);
+ v.run.output.promptExpertReview.qualityGate.evidence.outputHash=v.outputHash;
+ fs.writeFileSync(v.asset.path,'被替换的剪辑成片');
+ await assertNoFeedback(/哈希不一致/);
+});
+
 test('无原始哈希的历史成片不能反馈通过或待改进，且不读取现有字节补签凭据',async t=>{
  const f=fixture(t),{entry}=await learn(f);await plan(f);const v=video(f);delete v.asset.storyGeneration;const originalAsset=structuredClone(v.asset),before=structuredClone(f.s.store.data.referenceTechniques);
  await assert.rejects(review(f,entry,v.run,v.asset),/历史成片.*原始产物哈希/);assert.deepEqual(f.s.store.data.referenceTechniques,before);
