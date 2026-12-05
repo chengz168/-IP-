@@ -16,7 +16,7 @@ async function workflowFixture(t,{mode='manual',videoMode='single'}={}){
  const studio={draft,state:vue.ref({assets:[],runs:[],publishRecords:[]}),busy:vue.ref(''),activeRecognition:vue.ref(null),workflowLocked:vue.ref(false),stepNames:['提取文案','改写文案','声音生成','视频生成','网感剪辑','标题封面','一键发布'],save:(...args)=>f.ctx.save(...args),act:(...args)=>f.ctx.act(...args),notify:(...args)=>f.ctx.notify(...args),startWorkflow:(...args)=>f.ctx.startWorkflow(...args)};
  const filename=path.resolve(__dirname,'../src/views/Workflow.vue'),parsed=sfc.parse(fs.readFileSync(filename,'utf8'),{filename});assert.deepEqual(parsed.errors,[]);
  const compiled=sfc.compileScript(parsed.descriptor,{id:'copy-confirmation-workflow'}),code=compiled.content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
- const overrides={inject:()=>studio,call:(...args)=>f.ctx.call(...args),confirmCopyAction:(await import('../src/copy-confirmation-action.mjs')).confirmCopyAction,moveWorkflowStep:(await import('../src/workflow-navigation.mjs')).moveWorkflowStep};
+ const overrides={inject:key=>key==='studio'?studio:null,provide:()=>{},call:(...args)=>f.ctx.call(...args),confirmCopyAction:(await import('../src/copy-confirmation-action.mjs')).confirmCopyAction,moveWorkflowStep:(await import('../src/workflow-navigation.mjs')).moveWorkflowStep};
  const names=Object.keys(compiled.imports),values=names.map(name=>overrides[name]??vue[name]??{}),scope=vue.effectScope();
  t.after(()=>scope.stop());
  const component=new Function(...names,code)(...values),vm=scope.run(()=>component.setup({view:'new'},{expose(){}}));

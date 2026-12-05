@@ -25,7 +25,7 @@ const planning=ref(false),planError=ref(''),planNotice=ref('');
 let alive=true;
 onBeforeUnmount(()=>{alive=false;});
 async function handoffToEditing(){
- if(!storyEditor.value){notify(handoffBlockedReason.value,'error');return false;}
+ if(!storyEditor.value){notify('请先完成当前视频制作，再交接网感剪辑','error');return false;}
  return storyEditor.value.handoffToEditing();
 }
 const activeVideo=computed(()=>state.value.runs.some(run=>run.draftId===d.value.id&&(['avatar','avatar-optimize','avatar-background','product-video','product-introduction','video-plan'].includes(run.type)||String(run.type).startsWith('story-'))&&['running','queued','unknown'].includes(run.status)));
@@ -38,8 +38,7 @@ const audioSource=computed(()=>audioId.value?d.value.video.audioId?'手动音频
 const total=computed(()=>shotTotal(d.value.video.shots));
 // 生成前明确提示缺失输入，与原版无驱动音频时的禁用状态一致。
 const confirmationReason=computed(()=>videoRouteConfirmationReason(d.value));
-const handoffBlockedReason=computed(()=>storyEditor.value?.handoffBlockedReason??(confirmationReason.value||'请先完成当前视频制作，再交接网感剪辑。'));
-defineExpose({handoffToEditing,handoffBlockedReason});
+defineExpose({handoffToEditing});
 const generationReason=computed(()=>confirmationReason.value||(!audioId.value?'请先选择驱动音频':d.value.video.mode==='multi'?!d.value.video.shots.length?'请先配置镜头':d.value.video.shots.some(shot=>!shot.avatarId)?'请为每个镜头选择形象':'':!d.value.video.avatarId?'请先选择形象':''));
 const selectedAvatar=computed(()=>state.value.avatars.find(avatar=>avatar.id===d.value.video.avatarId)||null);
 const topics=contentTypeCatalog();

@@ -6,7 +6,7 @@ const vue=require('vue');
 const sfc=require('@vue/compiler-sfc');
 
 // 直接运行真实组件 setup，验证用户操作的前置条件和调用范围。
-async function fixture({existing=false,stale=false,component='ProductStudio',productMode=false,legacy=false,callResult}={}){
+async function fixture({existing=false,stale=false,component='ProductStudio',productMode=false,legacy=false,callResult,registerStoryHandoffStatus}={}){
  const product={url:'',sourceRunId:'',title:'羽毛玩具',description:'彩色羽毛',brand:'',sku:'',price:'',currency:'',specifications:[],selectedIndices:[],assetIds:['image'],imageRoles:{},duration:12,aspect:'9:16',brief:'',scriptRunId:existing?'script':'',shots:existing?[{text:'看看这款玩具。',visual:'商品近景',imageId:'image',duration:12,action:'羽毛轻轻摆动',camera:'近景'}]:[],narration:true};
  if(legacy)delete product.imageRoles;
  const draft=vue.ref({id:'task',product,confirmed:true,finalText:'看看这款玩具。',language:'zh',voice:{audioId:'audio'},story:{version:1,revision:0,sourceMode:'upstream',sourceText:'看看这款玩具。',episodeCount:1,episodeDuration:12,narrationMode:'upstream',episodes:[],assets:[]}});
@@ -20,8 +20,8 @@ async function fixture({existing=false,stale=false,component='ProductStudio',pro
  const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  const scope=vue.effectScope(),call=async(action,payload)=>{calls.push({action,payload});return callResult||{stale,story:JSON.parse(JSON.stringify(draft.value.story))};};
  const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','MediaPreview','StoryStudio','AssetPicker','Modal','StoryModelSettings','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)];
- const values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
- const componentObject=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech','StorySplitHistory',...names,compiled)({},{},{},{},...values),vm=scope.run(()=>componentObject.setup({phase:'video',productMode},{expose(){}}));
+ const values=[vue.computed,key=>key==='studio'?studio:registerStoryHandoffStatus,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
+ const componentObject=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech','StorySplitHistory','VideoQualityCheck',...names,compiled)({},{},{},{},{},...values),vm=scope.run(()=>componentObject.setup({phase:'video',productMode},{expose(){}}));
  await vue.nextTick();
  return {vm,draft,state,calls,currentWorkflow,workflowCalls,notices,descriptor,filename,initialDraftJson,dispose:()=>scope.stop()};
 }
@@ -86,6 +86,31 @@ test('缺少新字段的旧商品挂载不写回草稿，默认角色与模式�
   f.vm.renderMode.value='introduction';assert.equal(f.draft.value.product.renderMode,'introduction');assert.equal(f.vm.introduction.value,true);assert.equal(Object.hasOwn(f.draft.value.product,'imageRoles'),false);
   f.vm.renderMode.value='presentation';assert.equal(f.vm.renderMode.value,'presentation');assert.equal(f.vm.introduction.value,false);
   f.vm.setImageRole('image','icon');assert.deepEqual(f.draft.value.product.imageRoles,{image:'icon'});assert.equal(f.vm.imageRole('image'),'icon');assert.equal(f.vm.scriptStale.value,true);assert.equal(f.calls.length,0);
+ }finally{f.dispose();}
+});
+
+test('旧商品原图展示的底部交接绑定当前候选，缺文件或输入变化拒绝交接',async()=>{
+ let registration;
+ const f=await fixture({existing:true,legacy:true,registerStoryHandoffStatus:(id,reason)=>{
+  registration={id,reason};
+  return ()=>{registration=null;};
+ }});
+ try{
+  assert.equal(registration.id,'task');
+  assert.match(registration.reason.value,/有效的商品视频/);
+  const snapshot=JSON.parse(JSON.stringify(f.draft.value));
+  f.state.value.runs.push({id:'video',draftId:'task',type:'product-video',status:'succeeded',snapshot,output:{asset:{id:'video-asset'}}});
+  assert.match(registration.reason.value,/不可用/);
+  await f.vm.handoffToEditing();assert.equal(f.calls.length,0);
+  f.state.value.assets.push({id:'video-asset',type:'video'});
+  assert.equal(registration.reason.value,'');
+  f.draft.value.product.shots[0].duration=13;
+  assert.match(registration.reason.value,/有效的商品视频/);
+  f.draft.value.product.shots[0].duration=12;
+  await f.vm.handoffToEditing();
+  assert.deepEqual(f.calls,[{action:'useProductVideo',payload:{id:'task',runId:'video'}}]);
+  f.vm.renderMode.value='introduction';assert.equal(registration,null);
+  f.vm.renderMode.value='presentation';assert.equal(registration.reason.value,'');
  }finally{f.dispose();}
 });
 

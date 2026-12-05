@@ -1,5 +1,5 @@
 <script setup>
-import {inject,ref,computed,nextTick,watch} from 'vue';
+import {inject,provide,ref,shallowRef,computed,nextTick,watch} from 'vue';
 import I from '../components/Icon.vue';
 import WordLimit from '../components/WordLimit.vue';
 import DropdownSelect from '../components/DropdownSelect.vue';
@@ -56,9 +56,20 @@ const captionSession=ref(null);
 function showCaptionEditor(){captionSession.value=openCaptionSession(captionSession.value,d.value);subtitleModal.value=true;}
 const tabs=[['extract','提取文案'],['ref-analysis','视频拆解'],['product','商品宣传'],['brain','IP大脑'],['topic','爆款选题'],['marketing','营销文案']];
 const activeStep=computed(()=>d.value.step||0);
-// 底栏和分镜面板共用当前查看分集的交接条件。
+// 底部和分镜页内的交接入口共用当前编辑器的分集状态。
+const storyHandoffStatus=shallowRef(null);
+provide('registerStoryHandoffStatus',(draftId,blockedReason)=>{
+ const current={draftId,blockedReason};
+ storyHandoffStatus.value=current;
+ return ()=>{if(storyHandoffStatus.value===current)storyHandoffStatus.value=null;};
+});
 const storyHandoffMode=computed(()=>activeStep.value===3&&['story','product'].includes(d.value.video?.mode));
-const nextBlockedReason=computed(()=>storyHandoffMode.value?(storyStudio.value?.handoffBlockedReason??'请先完成当前视频制作，再进入网感剪辑。'):'');
+const nextBlockedReason=computed(()=>{
+ if(!storyHandoffMode.value)return '';
+ const current=storyHandoffStatus.value;
+ if(current?.draftId===d.value.id)return current.blockedReason.value;
+ return '请先完成当前视频制作，再进入网感剪辑。';
+});
 const nextDisabled=computed(()=>activeStep.value===6||workflowLocked.value||!!busy.value||stepNavigating.value||!!nextBlockedReason.value);
 const nextActionLabel=computed(()=>{
  const target=stepNames[activeStep.value+1];

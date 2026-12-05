@@ -94,7 +94,9 @@ test('实际视频候选模板按视频预设禁用历史选用，合成栏采�
  assert.deepEqual(compileTemplate({id:'candidate-validity',filename,source:descriptor.template.content}).errors,[]);
  const fragment=descriptor.template.content.match(/<div v-if="shot.videos.length" class="story-video-candidates">[\s\S]*?<\/article><\/div>/)?.[0];assert(fragment);
  const presets=ui.storyCandidatePresets(f.draft,f.story),render=new Function('Vue',compile(fragment,{mode:'function',prefixIdentifiers:true}).code)(vue);
- const html=await renderToString(vue.createSSRApp({render,setup:()=>({shot:f.shot,locked:false,localVideo:false,mediaUrl:id=>id,candidateSeed:()=>undefined,candidateVideoSubmission:()=>undefined,candidateReady:(item,kind)=>ui.storyCandidateAvailable(item,kind,presets),describeCandidate:(item,kind)=>ui.storyCandidateDescription(item,{kind,presets,selected:true})})}));
+ const app=vue.createSSRApp({render,setup:()=>({shot:f.shot,state:{assets:[]},locked:false,seedVideo:false,mediaUrl:id=>id,candidateSeed:()=>undefined,candidateVideoSubmission:()=>undefined,candidateReady:(item,kind)=>ui.storyCandidateAvailable(item,kind,presets),describeCandidate:(item,kind)=>ui.storyCandidateDescription(item,{kind,presets,selected:true})})});
+ app.component('VideoQualityCheck',{render:()=>null});
+ const html=await renderToString(app);
  assert.match(html,/创作预设已变化/);assert.match(html,/<button disabled>历史版本<\/button>/);assert.doesNotMatch(html,/已选用/);
  assert.match(descriptor.template.content,/progress.counts.videosReady[\s\S]*?镜头已确认可合成/);
 });

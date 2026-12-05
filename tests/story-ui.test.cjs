@@ -135,8 +135,8 @@ async function componentFixture(options={}){
  const studio={state,draft,busy:vue.ref(''),workflowLocked:vue.ref(false),act:async(_,work)=>work(),refresh:async()=>{},notify:(...args)=>notices.push(args),navigate:value=>navigation.push(value),registerDraftFlusher:()=>()=>{}};
  const call=async(action,payload)=>{calls.push({action,payload});return options.call?options.call(action,payload,{draft,state}):{story:structuredClone(JSON.parse(JSON.stringify(draft.value.story)))};};
  const compiled=sfc.compileScript(descriptor,{id:'story-ui-test'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return'),scope=vue.effectScope();
- const names=['computed','inject','nextTick','onBeforeUnmount','ref','watch','I','AssetPicker','Modal','StoryModelSettings','StoryVoiceReference','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.nextTick,()=>{},vue.ref,vue.watch,{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
- const component=new Function('StoryImageEdit','StoryShotSpeech','StorySplitHistory',...names,compiled)({},{},{},...values),vm=scope.run(()=>component.setup({}, {expose(){}}));await vue.nextTick();vm.inputFingerprint.value=await helpers.storyEpisodeFingerprint(vm.story.value);await vue.nextTick();return {vm,draft,state,calls,navigation,notices,dispose:()=>scope.stop(),descriptor,sfc,filename};
+ const names=['computed','inject','nextTick','onBeforeUnmount','ref','watch','I','AssetPicker','Modal','StoryModelSettings','StoryVoiceReference','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,key=>key==='studio'?studio:options.registerStoryHandoffStatus,vue.nextTick,()=>{},vue.ref,vue.watch,{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
+ const component=new Function('StoryImageEdit','StoryShotSpeech','StorySplitHistory','VideoQualityCheck',...names,compiled)({},{},{},{},...values),vm=scope.run(()=>component.setup({}, {expose(){}}));await vue.nextTick();vm.inputFingerprint.value=await helpers.storyEpisodeFingerprint(vm.story.value);await vue.nextTick();return {vm,draft,state,calls,navigation,notices,dispose:()=>scope.stop(),descriptor,sfc,filename};
 }
 
 test('真实组件模板可编译，视频页就地绑定，错误恢复仅版本冲突提供',async()=>{
@@ -185,22 +185,22 @@ test('制作入口按分镜资产镜头合成排序，下一步有前置要求�
 });
 
 test('底部交接使用当前查看分集，缺成片或来源过期不带旧视频进入剪辑',async()=>{
- const f=await componentFixture();try{
+ let registration;
+ const f=await componentFixture({registerStoryHandoffStatus:(id,reason)=>{registration={id,reason};}});try{
   const vm=f.vm;
   assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,0);assert.match(vm.error.value,/合成当前集/);assert.equal(vm.currentCreationStep.value,'assets');
   vm.episodeId.value='e2';vm.episode.value.resultId='e2-result';
-  assert.equal(await vm.handoffToEditing(),false);
-  assert.equal(f.calls.length,0);
-  assert.match(vm.error.value,/成片素材不可用/);
+  assert.equal(registration.id,'task');assert.match(registration.reason.value,/成片.*不可用/);
+  assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,0);
   f.state.value.assets.push({id:'e2-result',type:'video'});
+  assert.equal(registration.reason.value,'');
+  vm.selectEpisode('e1');assert.match(registration.reason.value,/合成当前集/);
+  vm.selectEpisode('e2');assert.equal(registration.reason.value,'');
   assert.equal(await vm.handoffToEditing(),true);assert.equal(f.calls.filter(item=>item.action==='useStoryEpisode').length,1);assert.equal(f.calls.at(-1).payload.episodeId,'e2');
   vm.story.value.episodesSourceHash='old-source';const count=f.calls.length;assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,count);assert.match(vm.error.value,/创作来源/);
  }finally{f.dispose();}
 });
 
-test('分镜来源过期或尚未拆集时导航到创作来源，保持原生成门禁',async()=>{
- const f=await componentFixture();try{
-  f.vm.story.value.episodesSourceHash='previous-source';assert.equal(f.vm.visibleProgressAction.value.target.section,'source');assert.equal(f.vm.visibleProgressAction.value.label,'检查创作来源');assert.equal(f.vm.visibleProgressStage.value,'shots');
 test('重新打开分镜恢复已交接的集，手动切换优先，已删除的集回退到第一集',async()=>{
  const saved=await componentFixture({activeEpisodeId:'e2'});
  try{
@@ -217,6 +217,9 @@ test('重新打开分镜恢复已交接的集，手动切换优先，已删除�
  }finally{missing.dispose();}
 });
 
+test('分镜来源过期或尚未拆集时导航到创作来源，保持原生成门禁',async()=>{
+ const f=await componentFixture();try{
+  f.vm.story.value.episodesSourceHash='previous-source';assert.equal(f.vm.visibleProgressAction.value.target.section,'source');assert.equal(f.vm.visibleProgressAction.value.label,'检查创作来源');assert.equal(f.vm.visibleProgressStage.value,'shots');
   f.vm.story.value.episodes=[];assert.equal(f.vm.visibleProgressAction.value.target.section,'source');assert.equal(f.vm.visibleProgressAction.value.label,'设置创作来源与集数');assert.equal(f.calls.length,0);
  }finally{f.dispose();}
 });

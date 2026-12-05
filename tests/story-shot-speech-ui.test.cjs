@@ -79,8 +79,8 @@ async function studioFixture(t,options={}){
   return {story:saved};
  };
  const parentFile=path.resolve(__dirname,'../src/components/StoryStudio.vue'),{descriptor}=sfc.parse(fs.readFileSync(parentFile,'utf8'),{filename:parentFile}),source=sfc.compileScript(descriptor,{id:'shot-speech-studio'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
- const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','StoryImageEdit','StoryVoiceReference','StoryShotSpeech','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
- const scope=vue.effectScope(),component=new Function('StorySplitHistory',...names,source)({},...values);vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));
+ const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','StoryImageEdit','StoryVoiceReference','StoryShotSpeech','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,key=>key==='studio'?studio:null,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
+ const scope=vue.effectScope(),component=new Function('StorySplitHistory','VideoQualityCheck',...names,source)({},{},...values);vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));
  t.after(()=>{scope.stop();helpers.storyUiDrafts.delete(id);});await vue.nextTick();vm.inputFingerprint.value=await helpers.storyEpisodeFingerprint(vm.story.value);await vue.nextTick();return{vm,draft,state,calls,descriptor,id};
 }
 

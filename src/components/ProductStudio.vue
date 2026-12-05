@@ -9,6 +9,7 @@ import {fields,needsTranslation,productShotView} from '../../server/shot-localiz
 
 const props=defineProps({phase:{type:String,default:'source'}});
 const {state,draft:d,busy,currentWorkflow,workflowLocked,act,save,refresh,importAssets,notify,startWorkflow}=inject('studio');
+const registerStoryHandoffStatus=inject('registerStoryHandoffStatus',null);
 const pendingReferenceProduct=computed(()=>currentWorkflow?.value?.status==='awaiting_product_input'&&currentWorkflow.value.reference?.sourceUrl===d.value.sourceUrl?currentWorkflow.value:null);
 const error=ref(''),errorAt=ref('collect'),operation=ref(''),manualEntry=ref(false),failedImages=ref({}),previewRunId=ref('');
 const pendingCollection=ref(null);
@@ -17,11 +18,12 @@ async function handoffToEditing(){
  if(locked.value)return false;
  if(introduction.value){
   if(storyEditor.value)return storyEditor.value.handoffToEditing();
-  notify(handoffBlockedReason.value,'error');return false;
+  notify('请先准备产品介绍分镜并合成当前集，再进入网感剪辑','error');return false;
  }
- if(handoffBlockedReason.value){notify(handoffBlockedReason.value,'error');return false;}
+ if(presentationHandoffReason.value){notify(presentationHandoffReason.value,'error');return false;}
  const id=d.value.id;await useVideo();return d.value.id===id&&d.value.step===4;
 }
+defineExpose({handoffToEditing});
 const defaults=()=>({url:'',sourceRunId:'',title:'',description:'',brand:'',sku:'',price:'',currency:'',specifications:[],selectedIndices:[],assetIds:[],duration:30,aspect:'9:16',brief:'',scriptRunId:'',shots:[],narration:true});
 // 旧任务缺失的制作模式和素材角色仅在界面派生，避免挂载触发自动保存而撤销成片。
 function ensureProduct(){
@@ -95,13 +97,18 @@ const preview=computed(()=>previewRun.value?.output);
 function renderInput(product){if(!product)return '';return JSON.stringify({url:product.url,sourceRunId:product.sourceRunId,title:product.title,description:product.description,brand:product.brand,sku:product.sku,price:product.price,currency:product.currency,specifications:product.specifications,selectedIndices:product.selectedIndices,assetIds:product.assetIds,duration:product.duration,aspect:product.aspect,brief:product.brief,scriptRunId:product.scriptRunId,narration:product.narration,shots:product.shots});}
 function voiceInput(voice){const {audioId,...settings}=voice||{};return JSON.stringify(settings);}
 const previewStale=computed(()=>!preview.value||!!preview.value.stale||!d.value.confirmed||!String(d.value.finalText||'').trim()||renderInput(previewRun.value.snapshot?.product)!==renderInput(p.value)||previewRun.value.snapshot?.language!==d.value.language||voiceInput(previewRun.value.snapshot?.voice)!==voiceInput(d.value.voice)||(p.value.narration&&previewRun.value.snapshot?.voice?.audioId!==d.value.voice?.audioId)||String(previewRun.value.snapshot?.finalText||'')!==String(d.value.finalText||''));
-const handoffBlockedReason=computed(()=>{
- if(introduction.value)return storyEditor.value?.handoffBlockedReason??'请先准备产品介绍分镜并合成当前集，再进入网感剪辑。';
- if(previewStale.value)return '请先生成并检查有效的商品视频，再进入网感剪辑。';
- if(!state.value.assets.some(item=>item.id===preview.value?.asset?.id&&item.type==='video'))return '当前商品视频素材不可用，请重新生成。';
+const presentationHandoffReason=computed(()=>{
+ if(locked.value)return '当前商品制作任务正在处理或等待确认。';
+ if(!previewRun.value?.id||previewStale.value)return '请先生成并检查有效的商品视频，再进入网感剪辑。';
+ if(!state.value.assets.some(asset=>asset.id===preview.value?.asset?.id&&asset.type==='video'))return '当前商品视频不可用，请重新生成后选用。';
  return '';
 });
-defineExpose({handoffToEditing,handoffBlockedReason});
+// 旧图文展示没有分集编辑器，切换为动态介绍后由分镜编辑器接管交接状态。
+watch([()=>props.phase,introduction,()=>d.value.id],([phase,isIntroduction,id],_,onCleanup)=>{
+ if(phase!=='video'||isIntroduction)return;
+ const unregister=registerStoryHandoffStatus?.(id,presentationHandoffReason);
+ onCleanup(()=>unregister?.());
+},{immediate:true,flush:'sync'});
 const warnings=computed(()=>sourceRun.value?.output?.product?.warnings||[]);
 function findRun(type,result){return result?.runId||runs.value.find(run=>run.type===type&&run.status==='succeeded'&&run.output?.inputSignature===result?.inputSignature)?.id||'';}
 function showFailure(message){errorAt.value=operation.value||(props.phase==='video'?'video':'collect');error.value=String(message||'操作未完成，请重试或查看任务中心。');}
@@ -151,7 +158,7 @@ async function prepareIntroduction(){
  try{await save();const result=await request('准备产品介绍分镜','prepareProductIntroduction',{id});if(!result)return;if(result.stale||d.value.id!==id){showFailure('商品资料或配音已变化，未替换当前分镜，请核对后重新准备。');return;}await refresh(true);notify('产品介绍分镜已关联商品原图和旁白，请逐镜生成动态视频并确认。','success');}catch(e){showFailure(e.message);}finally{operation.value='';}
 }
 async function useVideo(){
- if(locked.value||previewStale.value||!previewRun.value?.id)return;error.value='';operation.value='use';const id=d.value.id;
+ if(presentationHandoffReason.value)return;error.value='';operation.value='use';const id=d.value.id;
  try{await save();const result=await request('选用商品宣传视频','useProductVideo',{id,runId:previewRun.value.id});if(!result)return;await refresh(true);notify('已选用商品视频、文案和配音，进入网感剪辑。','success');}catch(e){showFailure(e.message);}finally{operation.value='';}
 }
 async function useScript(){
@@ -236,7 +243,7 @@ watch([()=>d.value.id,()=>p.value.url],()=>{pendingCollection.value=null;});
    <ul v-if="preview?.warnings?.length" class="product-warnings"><li v-for="(warning,index) in preview.warnings" :key="index">{{warning}}</li></ul>
    <p v-if="previewStale&&preview" class="product-notice">当前文案尚未确认，或商品、分镜、正文及配音已变化。这份视频可继续预览，请确认输入并重新生成匹配的版本后选用。</p>
    <p class="product-help">检查商品外观、文字、配音和节奏后，选用进入「网感剪辑」添加音乐、标题与字幕样式。脚本已生成，无需重复改写。</p>
-   <button class="primary" :disabled="locked||!!handoffBlockedReason" :title="handoffBlockedReason" @click="useVideo"><I name="Scissors" :size="16"/>{{operation==='use'?'选用中…':'使用此视频，进入网感剪辑'}}</button>
+   <button class="primary" :disabled="!!presentationHandoffReason" :title="presentationHandoffReason" @click="useVideo"><I name="Scissors" :size="16"/>{{operation==='use'?'选用中…':'使用此视频，进入网感剪辑'}}</button>
   </article>
  </section>
 </template>

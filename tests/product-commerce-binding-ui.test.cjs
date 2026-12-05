@@ -37,7 +37,7 @@ async function fixture(t,{collected=false,empty=false,withBinding=false}={}){
  const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  // 每例只清理隔离进程内的样例草稿，避免真实恢复逻辑读到前例故意留下的脏稿。
  helpers.storyUiDrafts.delete('task');
- const overrides={...helpers,inject:()=>studio,onBeforeUnmount:fn=>hooks.push(fn),call,mediaUrl:id=>'/fixture-media/'+encodeURIComponent(id)};
+ const overrides={...helpers,inject:key=>key==='studio'?studio:null,onBeforeUnmount:fn=>hooks.push(fn),call,mediaUrl:id=>'/fixture-media/'+encodeURIComponent(id)};
  const names=Object.keys(script.imports),values=names.map(name=>overrides[name]??vue[name]??{}),scope=vue.effectScope();
  const component=new Function('StorySplitHistory',...names,'setTimeout','clearTimeout',compiled)({},...values,()=>1,()=>{}),vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));
  t.after(()=>{scope.stop();helpers.storyUiDrafts.delete('task');});
