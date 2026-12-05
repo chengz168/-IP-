@@ -9,14 +9,23 @@ function modelRoute({protocol,baseUrl,fallback=false,fallbackReason=''}={}){
  return {provider,source,origin:source,fallback:fallback===true,fallbackReason:fallback===true?reason:''};
 }
 // 记录模型身份、阶段和采用的技巧版本，不记录地址、请求正文、图片或密钥。
-function beginModelCall(ctx,{capability,model,protocol,role,baseUrl,fallback=false,fallbackReason,referenceTechniques,creativeFeedback,promptSource,requestHash}){
+// 提示词来源中的编译版本和技能来源会复制到调用记录顶层，便于质量门禁逐次核对。
+function beginModelCall(ctx,{capability,model,protocol,role,baseUrl,fallback=false,fallbackReason,referenceTechniques,creativeFeedback,promptSource,requestHash,modelVersion,qualityGate}){
  ctx?.signal?.throwIfAborted();
  const recorded=typeof ctx?.checkpoint==='function';
  const calls=recorded?(callsByCheckpoint.get(ctx.checkpoint)||[]):[];
  const entry={capability,model,requestedModel:model,protocol,...modelRoute({protocol,baseUrl,fallback,fallbackReason}),...(role?{role}:{}),phase:'requesting',startedAt:new Date().toISOString()};
  if(referenceTechniques)entry.referenceTechniques=structuredClone(referenceTechniques);
  if(creativeFeedback)entry.creativeFeedback=structuredClone(creativeFeedback);
- if(promptSource)entry.promptSource=structuredClone(promptSource);
+ if(promptSource){
+  entry.promptSource=structuredClone(promptSource);
+  const version=promptSource.compilerVersion??promptSource.version;
+  if((typeof version==='string'&&version.trim())||Number.isSafeInteger(version))entry.promptVersion=version;
+  const skills=promptSource.skills||promptSource.sourceSkills;
+  if(Array.isArray(skills))entry.skillSources=structuredClone(skills);
+ }
+ if(typeof modelVersion==='string'&&modelVersion.trim())entry.modelVersion=modelVersion;
+ if(qualityGate&&typeof qualityGate==='object')entry.qualityGate=structuredClone(qualityGate);
  if(requestHash)entry.requestHash=requestHash;
  if(recorded){calls.push(entry);if(calls.length>100)calls.shift();callsByCheckpoint.set(ctx.checkpoint,calls);}
  const save=()=>{if(recorded)ctx.checkpoint({modelCalls:structuredClone(calls)});};save();

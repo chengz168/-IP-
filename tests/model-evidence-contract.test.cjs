@@ -45,6 +45,37 @@ test('通用调用明确记录requestedModel和origin，兼容旧model且不补�
  assert(!JSON.stringify(result).includes('private.invalid'));
 });
 
+test('模型调用把提示词版本、技能来源和质量门禁提升到可核对字段',()=>{
+ const patches=[];
+ const finish=beginModelCall({checkpoint:value=>patches.push(value)},{
+  capability:'video',model:'h3',protocol:'comfy-h3',modelVersion:'weights-r7',
+  promptSource:{compilerVersion:'prompt-compiler-9',skills:[{id:'knowledge-shot',version:'v2'}]},
+  qualityGate:{status:'pending',passed:false}
+ });
+ const call=finish('returned');
+ assert.equal(call.modelVersion,'weights-r7');
+ assert.equal(call.promptVersion,'prompt-compiler-9');
+ assert.deepEqual(call.skillSources,[{id:'knowledge-shot',version:'v2'}]);
+ assert.deepEqual(call.qualityGate,{status:'pending',passed:false});
+ assert.equal(patches.at(-1).modelCalls[0].promptSource.compilerVersion,'prompt-compiler-9');
+});
+
+test('其他阶段的编译版本和质量门禁不会误归入实际模型调用',()=>{
+ const patches=[];
+ const finish=beginModelCall({
+  checkpoint:value=>patches.push(value),
+  promptCompilation:{compilerVersion:'compiler-from-context',skills:[{id:'story-beat',version:'v1'}],model:{revision:'weights-v3'}},
+  promptExpertReview:{qualityGate:{status:'proposed',passed:false}}
+ },{
+  capability:'speech',model:'voicestudio',protocol:'voicestudio-local',promptSource:{compilerVersion:8}
+ });
+ const call=finish('returned');
+ assert.equal(call.promptVersion,8);
+ assert.equal(call.modelVersion,undefined);
+ assert.equal(call.skillSources,undefined);
+ assert.equal(call.qualityGate,undefined);
+});
+
 test('文本成功回包的正文编号写入任务模型调用历史',async()=>{
  const f=providerFixture({model:'requested-text',visionModel:'requested-vision'});
  f.provider.request=async()=>({json:async()=>({id:'text-success-1',model:'reported-text',choices:[{message:{content:'文本正文'},finish_reason:'stop'}]})});

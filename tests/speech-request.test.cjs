@@ -115,6 +115,10 @@ test('正式配音预审期间换音色不会提交旧请求，批准后只选�
  assert.deepEqual(calls,['review','speech']);
  assert.equal(service.store.draft(d.id).voice.audioId,asset.id);
  assert.equal(asset.promptExpertReview.claudeReview.model,'gemini-test');
+ assert.equal(asset.modelExecution.promptVersion,'voice-execution-review-v1');
+ assert.equal(asset.modelExecution.qualityGate.reviewId,asset.promptExpertReview.id);
+ assert.equal(asset.modelExecution.qualityGate.passed,false);
+ assert.equal(service.store.data.runs[0].checkpoint.modelCalls.find(call=>call.capability==='speech').qualityGate.reviewId,asset.promptExpertReview.id);
  assert(asset.promptExpertReview.qualityGate.checks.some(check=>check.label==='实际音频完整解码'&&check.passed));
  assert.equal(asset.promptExpertReview.qualityGate.passed,false);
  assert.equal(asset.promptExpertReview.qualityGate.evidence.manualReview,false);
