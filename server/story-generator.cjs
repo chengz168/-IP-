@@ -751,7 +751,10 @@ class StoryGenerator{
    if(!stream||!Number.isInteger(stream.width)||!Number.isInteger(stream.height)||stream.width<16||stream.height<16||stream.width*stream.height>33554432)throw Error('参考图片尺寸无效或过大，未提交任务');
    if(hash(ref.path)!==ref.sha256)throw Error('参考图片在检查期间已变化，未提交任务');
    preflight.assertCurrent?.();
-   const result=await this.comfy.upload(base,ref.path,'superip-story/'+tag,ctx);this.assertCommerceInput(input);audioGuard();uploaded.push(result.subfolder+'/'+result.name);
+   const result=await this.comfy.upload(base,ref.path,'superip-story/'+tag,ctx);
+   this.assertCommerceInput(input);audioGuard();
+   if(result.sha256!==ref.sha256||result.type!=='input')throw Error('H3参考图片上传凭据与冻结素材不一致，未提交生成');
+   uploaded.push(result.subfolder+'/'+result.name);
   }
   for(const item of audio?.items||[]){
    ctx.signal?.throwIfAborted();audioGuard();const material=this.audioReferences.material(item.referenceSampleId);

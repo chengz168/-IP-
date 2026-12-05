@@ -32,7 +32,7 @@ function fixture(t){
  });
  generator.probe=async()=>({streams:[{codec_type:'video',width:768,height:1344}]});
  const uploaded=[];
- generator.comfy.upload=async(_base,file)=>{uploaded.push(path.basename(file));return {subfolder:'test-refs',name:path.basename(file)};};
+ generator.comfy.upload=async(_base,file)=>{uploaded.push(path.basename(file));return {subfolder:'test-refs',name:path.basename(file),type:'input',sha256:require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex')};};
  generator.preparePrimary=async ref=>ref.path;
  return {generator,references,story,uploaded};
 }

@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {StoryGenerator,referenceVideoGraph,inspectReferenceVideoModels,DEFAULT_REFERENCE_H3,DEFAULT_H3,REFERENCE_H3_LORA,PROMPT_COMPILER_VERSION}=require('../server/story-generator.cjs');
 const digest=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const uploadedImage=(file,subfolder='refs')=>({subfolder,name:path.basename(file),type:'input',sha256:digest(file)});
 function info(){return {
  ...Object.fromEntries(['MiniMaxH3SigmaShift','VAEDecodeAudio','CreateVideo','SaveVideo','BasicGuider','SamplerCustomAdvanced','RandomNoise','VAEDecode','LoadImage'].map(name=>[name,{}])),
  UNETLoader:{input:{required:{unet_name:[[DEFAULT_REFERENCE_H3,DEFAULT_H3]]}}},
@@ -13,7 +14,7 @@ function info(){return {
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'story-reference-video-')),assets=['product','room'].map(id=>{const file=path.join(root,id+'.png');fs.writeFileSync(file,'独立参考夹具:'+id);return {id,type:'image',path:file};});
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const store={data:{assets,settings:{provider:{storyVideoProtocol:'comfy-h3',storyVideoModel:DEFAULT_H3}}},outputDir:()=>root,asset(id){const value=assets.find(asset=>asset.id===id);if(!value)throw Error('素材不存在');return value;}};
- const generator=new StoryGenerator(store,{},{});generator.comfy.json=async()=>info();generator.probe=async()=>({streams:[{codec_type:'video',width:768,height:1344}]});generator.comfy.upload=async(_base,file)=>({subfolder:'references',name:path.basename(file)});
+ const generator=new StoryGenerator(store,{},{});generator.comfy.json=async()=>info();generator.probe=async()=>({streams:[{codec_type:'video',width:768,height:1344}]});generator.comfy.upload=async(_base,file)=>uploadedImage(file,'references');
  return {root,store,generator,assets};
 }
 const input=()=>({prompt:'厨房场景里介绍扒炉，展示完整商品及清理动作。',aspect:'9:16',duration:5,seed:0,referenceMode:'assets',references:[{assetId:'product',storyAssetId:'stove',kind:'prop',name:'扒炉'},{assetId:'room',storyAssetId:'kitchen',kind:'scene',name:'厨房'}]});
@@ -45,7 +46,7 @@ test('兼容本机真实V3 COMBO选项格式，不把已支持的采样器误报
 });
 
 test('无首帧合法，所有原始参考真实上传并保留来源ID、摘要与引用顺序',async t=>{
- const {generator,store}=fixture(t),before=JSON.stringify(store.data.settings),uploads=[];generator.comfy.upload=async(_base,file)=>{uploads.push(path.basename(file));return {subfolder:'refs',name:path.basename(file)};};let submitted=0;
+ const {generator,store}=fixture(t),before=JSON.stringify(store.data.settings),uploads=[];generator.comfy.upload=async(_base,file)=>{uploads.push(path.basename(file));return uploadedImage(file);};let submitted=0;
  generator.executeComfy=async remote=>{submitted++;assert.equal(remote.referenceMode,'assets');assert.equal(remote.model,DEFAULT_REFERENCE_H3);assert.equal(remote.input.image,undefined);assert.deepEqual(remote.usedReferenceAssetIds,['product','room']);assert.deepEqual(remote.usedStoryAssetIds,['stove','kitchen']);assert.deepEqual(remote.unusedVisualReferenceAssetIds,[]);assert.deepEqual(remote.references.map(ref=>ref.assetId),['product','room']);for(const ref of remote.references){assert.equal(ref.path,undefined);assert.equal(ref.sha256,digest(store.asset(ref.assetId).path));}assert.equal(remote.graph['17'].inputs.image,'refs/product.png');assert.equal(remote.graph['18'].inputs.image,'refs/room.png');return {id:'candidate'};};
  assert.equal((await generator.video(input())).id,'candidate');assert.equal(submitted,1);assert.deepEqual(uploads,['product.png','room.png']);assert.equal(JSON.stringify(store.data.settings),before);
 });
@@ -75,7 +76,7 @@ test('资产参考模式沿用普通单镜4至15秒边界，不用填帧或循�
 
 test('参考文件在探测或后续图片上传期间变化，拒绝整批提交',async t=>{
  const {generator,store}=fixture(t);let submits=0;generator.executeComfy=async()=>{submits++;};generator.probe=async file=>{fs.writeFileSync(file,'探测后被替换');return {streams:[{codec_type:'video',width:768,height:1344}]};};await assert.rejects(generator.video(input()),/检查期间已变化/);assert.equal(submits,0);
- generator.probe=async()=>({streams:[{codec_type:'video',width:768,height:1344}]});generator.comfy.upload=async(_base,file)=>{if(file===store.asset('room').path)fs.writeFileSync(store.asset('product').path,'第二图上传期间首图替换');return {subfolder:'refs',name:path.basename(file)};};await assert.rejects(generator.video(input()),/上传期间已变化/);assert.equal(submits,0);
+ generator.probe=async()=>({streams:[{codec_type:'video',width:768,height:1344}]});generator.comfy.upload=async(_base,file)=>{if(file===store.asset('room').path)fs.writeFileSync(store.asset('product').path,'第二图上传期间首图替换');return uploadedImage(file);};await assert.rejects(generator.video(input()),/上传期间已变化/);assert.equal(submits,0);
 });
 
 test('观察器建立期间参考变化在提交前再次复核，不写提交凭据',async t=>{
@@ -97,7 +98,7 @@ test('参考视频审核通过后按原顺序上传，最终节点和恢复记�
   calls.push('审核');
   return {text:JSON.stringify({approved:true,score:94,summary:'动作明确',issues:[],warnings:[],suggestions:[]}),request:{model:'gemini-test',protocol:'compatible'}};
  };
- generator.comfy.upload=async(_base,file)=>{const name=path.basename(file);calls.push(name);return {subfolder:'refs',name};};
+ generator.comfy.upload=async(_base,file)=>{const name=path.basename(file);calls.push(name);return uploadedImage(file);};
  generator.comfy.observe=async()=>({bind(){},close(){}});
  generator.comfy.submit=async(_base,graph)=>{calls.push('提交');assert.equal(graph['6'].inputs.prompt,request.prompt);return 'original-prompt';};
  generator.waitComfy=async(id,remote)=>({id,remote});
@@ -209,7 +210,7 @@ test('翻译预设与 H3 实际提示词按请求分别保存，商品介绍不�
 
 test('已取消的资产参考任务不上传，上传期间取消不提交',async t=>{
  const {generator}=fixture(t),controller=new AbortController();controller.abort();let uploads=0,submits=0;generator.comfy.upload=async()=>{uploads++;};generator.executeComfy=async()=>{submits++;};await assert.rejects(generator.video(input(),{signal:controller.signal}));assert.equal(uploads,0);assert.equal(submits,0);
- const active=new AbortController();generator.comfy.upload=async()=>{uploads++;active.abort();return {subfolder:'refs',name:'a.png'};};await assert.rejects(generator.video(input(),{signal:active.signal}));assert.equal(uploads,1);assert.equal(submits,0);
+ const active=new AbortController();generator.comfy.upload=async(_base,file)=>{uploads++;active.abort();return uploadedImage(file);};await assert.rejects(generator.video(input(),{signal:active.signal}));assert.equal(uploads,1);assert.equal(submits,0);
 });
 
 test('参考模式提交回包丢失保留完整引用凭据，恢复只查询原图不重交',async t=>{
@@ -219,4 +220,26 @@ test('参考模式提交回包丢失保留完整引用凭据，恢复只查询�
 
 test('参考模式取消只定向当前任务且保留待查询状态',async t=>{
  const {generator}=fixture(t),controller=new AbortController(),requests=[];generator.comfy.observe=async()=>({bind(){},close(){}});generator.comfy.submit=async()=> 'only-ref-task';generator.waitComfy=async()=>{controller.abort();controller.signal.throwIfAborted();};const query=generator.comfy.json;generator.comfy.json=async(base,route,options)=>{if(route==='/object_info')return query();requests.push([route,JSON.parse(options.body)]);return {};};await assert.rejects(generator.video(input(),{signal:controller.signal}),error=>error.unknown===true);assert.deepEqual(requests,[['/queue',{delete:['only-ref-task']}],['/interrupt',{prompt_id:'only-ref-task'}]]);
+});
+
+test('H3 已审核的参考图与上传摘要不符时，不登记或提交生成',async t=>{
+ const {generator,store}=fixture(t),calls=[];
+ store.data.settings.provider.textRoles={enabled:true,review:{baseUrl:'https://review.invalid/v1',model:'gemini-test'}};
+ generator.providers.text=async(_system,user,_ctx,options)=>{
+  assert.equal(options.role,'review');
+  const audited=JSON.parse(user.split('\n\n')[1]);
+  assert.equal(audited.model,DEFAULT_REFERENCE_H3);
+  assert.equal(audited.references[0].sha256,digest(store.asset('product').path));
+  calls.push('审核');
+  return {text:JSON.stringify({approved:true,score:94,summary:'动作明确',issues:[],warnings:[],suggestions:[]}),request:{model:'gemini-test',protocol:'compatible'}};
+ };
+ generator.comfy.upload=async(_base,file)=>{
+  calls.push('上传');
+  return {subfolder:'refs',name:path.basename(file),type:'input',sha256:'0'.repeat(64)};
+ };
+ generator.comfy.observe=async()=>({bind(){},close(){}});
+ generator.comfy.submit=async()=>{calls.push('提交');return 'unexpected-prompt';};
+ generator.waitComfy=async()=>({});
+ await assert.rejects(generator.video(input(),{assertVideoSource(){},remote(){calls.push('登记');}}),/参考图片上传凭据与冻结素材不一致/);
+ assert.deepEqual(calls,['审核','上传']);
 });

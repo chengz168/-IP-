@@ -95,3 +95,22 @@ test('提交期间取消且未取得ID时仍保留未知和提交凭据，阻止
  const run=service.store.data.runs[0];assert.equal(run.status,'unknown');assert.equal(run.remoteId,'');assert.equal(run.failureOutput.clientId,'own-client');assert.match(run.error,/不能直接重交/);
  await assert.rejects(service.invoke('avatar',{id:draft.id}),/待确认/);
 });
+
+test('ComfyUI 上传回执使用实际表单字节的摘要',async t=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'comfy-upload-receipt-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const file=path.join(root,'reference.png'),original=Buffer.from('上传前的素材');
+ fs.writeFileSync(file,original);
+ const runner=new ComfyH3({},{});
+ let uploaded;
+ runner.json=async(_base,route,{body})=>{
+  assert.equal(route,'/upload/image');
+  fs.writeFileSync(file,'请求进行时被替换的素材');
+  uploaded=Buffer.from(await body.get('image').arrayBuffer());
+  return {type:'input',subfolder:'refs',name:'reference.png'};
+ };
+ const result=await runner.upload('http://localhost:8188',file,'refs');
+ assert.deepEqual(uploaded,original);
+ assert.equal(result.sha256,crypto.createHash('sha256').update(uploaded).digest('hex'));
+});

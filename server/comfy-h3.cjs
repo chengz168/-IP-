@@ -61,7 +61,18 @@ class ComfyH3{
   if(!response.ok){const error=new Error('ComfyUI 返回HTTP '+response.status+'：'+localBase(base)+(parseError?'，服务未返回有效JSON':'：'+JSON.stringify(result).slice(0,1000)),parseError?{cause:parseError}:undefined);error.httpStatus=response.status;throw error;}
   if(parseError)throw new Error('ComfyUI 响应不是有效JSON：'+localBase(base),{cause:parseError});return result;
  }
- async upload(base,file,subfolder,ctx){const form=new FormData();form.set('image',new Blob([fs.readFileSync(file)]),path.basename(file));form.set('type','input');form.set('subfolder',subfolder);const result=await this.json(base,'/upload/image',{method:'POST',body:form},ctx);if(typeof result.name!=='string'||typeof result.subfolder!=='string'||result.type!=='input')throw Error('ComfyUI 没有返回有效输入文件');return {...result,sha256:sha(file)};}
+ async upload(base,file,subfolder,ctx){
+  // 表单和摘要使用同一份字节，避免等待响应时源文件变化使回执失真。
+  const bytes=fs.readFileSync(file);
+  const sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+  const form=new FormData();
+  form.set('image',new Blob([bytes]),path.basename(file));
+  form.set('type','input');
+  form.set('subfolder',subfolder);
+  const result=await this.json(base,'/upload/image',{method:'POST',body:form},ctx);
+  if(typeof result.name!=='string'||typeof result.subfolder!=='string'||result.type!=='input')throw Error('ComfyUI 没有返回有效输入文件');
+  return {...result,sha256};
+ }
  async submit(base,graph,tag,ctx){
   try{
    const result=await this.json(base,'/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:graph,client_id:tag})},ctx);
