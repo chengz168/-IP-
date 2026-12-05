@@ -145,17 +145,17 @@ test('改生图配置后查询旧任务仍保存产物和原模型计划，只�
  assert(f.assets.has('recovered-old-image'));
 });
 
-test('原声控制新稿自动20%且无旁白100%，旧稿合成输入不变，非法值不保存',async t=>{
+test('原声控制新稿有旁白时自动仅保留旁白且无旁白100%，旧稿合成输入不变，非法值不保存',async t=>{
  const f=fixture(),target=await oneEpisode(f);narrationFile(t,f);await imageAndVideo(f,target);
  assert.equal(f.d.story.originalAudioVolume,null);assert.equal(f.studio.composition(f.d.story,target.episodeId,'draft').audioMix.originalAudioVolume,1);
- let s=structuredClone(f.d.story);s.narrationMode='upstream';await f.studio.save({id:'draft',story:s,revision:s.revision});assert.equal(f.studio.composition(f.d.story,target.episodeId,'draft').audioMix.originalAudioVolume,.2);
+ let s=structuredClone(f.d.story);s.narrationMode='upstream';await f.studio.save({id:'draft',story:s,revision:s.revision});assert.equal(f.studio.composition(f.d.story,target.episodeId,'draft').audioMix.originalAudioVolume,0);
  s=structuredClone(f.d.story);delete s.originalAudioVolume;await f.studio.save({id:'draft',story:s,revision:s.revision});assert(!Object.hasOwn(f.studio.composition(f.d.story,target.episodeId,'draft'),'audioMix'));
  for(const volume of [-.1,1.1,NaN,'0.2']){s=structuredClone(f.d.story);s.originalAudioVolume=volume;const prior=structuredClone(f.d);await assert.rejects(f.studio.save({id:'draft',story:s,revision:s.revision}),/原声音量/);assert.deepEqual(f.d,prior);}
 });
 
 test('修改原声只使合成与交接失效，保留首帧和动态视频，执行中更改保留过期合成',async t=>{
  const f=fixture(),target=await oneEpisode(f);narrationFile(t,f);await imageAndVideo(f,target);let s=structuredClone(f.d.story);s.narrationMode='upstream';await f.studio.save({id:'draft',story:s,revision:s.revision});await f.studio.composeEpisode({id:'draft',episodeId:target.episodeId});await f.studio.useEpisode({id:'draft',episodeId:target.episodeId});
- const old=structuredClone(f.d.story.episodes[0]);s=structuredClone(f.d.story);s.originalAudioVolume=0;await f.studio.save({id:'draft',story:s,revision:s.revision});const e=f.d.story.episodes[0];assert.equal(e.resultId,'');assert.equal(f.d.edit.sourceId,'');assert.equal(e.shots[0].selectedImageId,old.shots[0].selectedImageId);assert.equal(e.shots[0].selectedVideoId,old.shots[0].selectedVideoId);assert.deepEqual(e.shots[0].videos,old.shots[0].videos);
+ const old=structuredClone(f.d.story.episodes[0]);s=structuredClone(f.d.story);s.originalAudioVolume=.25;await f.studio.save({id:'draft',story:s,revision:s.revision});const e=f.d.story.episodes[0];assert.equal(e.resultId,'');assert.equal(f.d.edit.sourceId,'');assert.equal(e.shots[0].selectedImageId,old.shots[0].selectedImageId);assert.equal(e.shots[0].selectedVideoId,old.shots[0].selectedVideoId);assert.deepEqual(e.shots[0].videos,old.shots[0].videos);
  const compose=f.generator.compose;f.generator.compose=async(...args)=>{const out=await compose(...args);const changed=structuredClone(f.d.story);changed.originalAudioVolume=.4;await f.studio.save({id:'draft',story:changed,revision:changed.revision});return out;};const result=await f.studio.composeEpisode({id:'draft',episodeId:target.episodeId});assert.equal(result.stale,true);assert.equal(f.d.story.episodes[0].resultId,'');assert.equal(f.d.story.episodes[0].results.at(-1).status,'stale');
 });
 

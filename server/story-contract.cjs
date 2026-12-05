@@ -13,7 +13,7 @@ function storyAudioMix(story){
  if(story.productIntroduction||story.originalAudioVolume===undefined)return undefined;
  const volume=story.originalAudioVolume;
  if(volume!==null&&(!Number.isFinite(volume)||volume<0||volume>1))throw Error('镜头原声音量请输入0至100%');
- return {version:1,originalAudioVolume:volume===null?(story.narrationMode==='upstream'?.2:1):volume,limiter:.95};
+ return {version:1,originalAudioVolume:volume===null?(story.narrationMode==='upstream'?0:1):volume,limiter:.95};
 }
 function candidate(item){if(!item||typeof item.id!=='string')throw Error('候选素材记录无效');return {...item};}
 // 图标权限来自服务端冻结的商品来源，不采信可编辑资产上的角色标签。
