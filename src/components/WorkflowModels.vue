@@ -53,6 +53,7 @@ function toggleCollapsed(){
 }
 const protocolNames={ollama:'Ollama',compatible:'兼容文本服务','openai-responses':'OpenAI Responses（Codex）',anthropic:'Claude 原生接口',comfy:'ComfyUI',comfyui:'ComfyUI','comfy-h3':'ComfyUI · H3','comfy-wan22':'ComfyUI · Wan 2.2','musetalk-local':'本地 MuseTalk','indextts-local':'本地 IndexTTS','voicestudio-local':'本机 VoiceStudio','local-whisper':'本地 Whisper',windows:'Windows 系统语音',local:'本地处理',http:'HTTP 服务',https:'HTTPS 服务'};
 const audioStatusLabels={verified:'音频完整解码通过',failed:'音频检查未通过',cancelled:'音频检查已停止'};
+const speechPreflightLabels={approved:'配音提示词预审通过',unavailable:'云端预审不可用，待补审'};
 function protocolLabel(value){
  if(!value)return '协议待确认';
  if(value==='本地处理'||String(value).startsWith('local-ffmpeg'))return '本地处理';
@@ -154,6 +155,7 @@ async function promptExpertDecision({action,record}={}){
        <small v-if="item.feedback?.length">创作反馈 {{item.feedback.map(entry=>entry.id+'（修订 '+entry.revision+'）').join('、')}}</small>
        <small v-if="item.techniques?.length">对标技巧 {{item.techniques.map(entry=>entry.id+'（修订 '+entry.revision+'）').join('、')}}</small>
        <small v-if="item.requestHash" :title="item.requestHash">请求摘要 {{item.requestHash.slice(0,12)}}…</small>
+       <small v-if="item.speechPreflight" :title="item.speechPreflight.reviewId">{{speechPreflightLabels[item.speechPreflight.status]}} · 审核编号 {{item.speechPreflight.reviewId}}</small>
        <small v-if="item.audioStatus" :title="item.outputSha256">{{audioStatusLabels[item.audioStatus]}}</small>
       </p>
       <p v-if="run.error" class="workflow-model-error">失败原因 {{run.error}}</p>

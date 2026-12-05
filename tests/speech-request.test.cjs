@@ -117,6 +117,7 @@ test('正式配音预审期间换音色不会提交旧请求，批准后只选�
  assert.equal(asset.promptExpertReview.claudeReview.model,'gemini-test');
  assert.equal(asset.modelExecution.promptVersion,'voice-execution-review-v1');
  assert.equal(asset.modelExecution.qualityGate.reviewId,asset.promptExpertReview.id);
+ assert.equal(asset.modelExecution.qualityGate.preflightStatus,'approved');
  assert.equal(asset.modelExecution.qualityGate.passed,false);
  assert.equal(service.store.data.runs[0].checkpoint.modelCalls.find(call=>call.capability==='speech').qualityGate.reviewId,asset.promptExpertReview.id);
  assert(asset.promptExpertReview.qualityGate.checks.some(check=>check.label==='实际音频完整解码'&&check.passed));
@@ -144,6 +145,7 @@ test('云端审核暂停时，手动 VoiceStudio 仍可在本机合成并标明�
  const result=await service.invoke('speech',{id:d.id});
  assert.equal(result.promptExpertReview.speechReviewAvailability.status,'unavailable');
  assert.equal(result.promptExpertReview.claudeReview,undefined);
+ assert.equal(result.modelExecution.qualityGate.preflightStatus,'unavailable');
  assert.equal(result.promptExpertReview.qualityGate.passed,false);
  assert(result.promptExpertReview.qualityGate.needs.includes('待完成云端提示词审核'));
  assert.equal(service.store.draft(d.id).voice.audioId,result.id);

@@ -1,6 +1,26 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fixture=()=>({settings:{provider:{textProtocol:'ollama',baseUrl:'http://127.0.0.1:11434',model:'global',asrProtocol:'local-whisper',asrModelPath:'C:/models/whisper-small',ttsProtocol:'indextts-local',storyVideoProtocol:'comfy-wan22',storyImageProtocol:'comfy',avatarProtocol:'musetalk-local'}},prompts:[{id:'default',type:'copy',content:'写正文',model:'template-model'},{id:'title',type:'title',content:'写标题',model:'title-model'}],voices:[],runs:[]});
 const draft=()=>({id:'current',template:'default',tab:'extract',voice:{model:'fast'},video:{mode:'single'}});
+test('配音请求展示冻结的预审结果，区分过审、暂停与旧记录，并保留音频后审',async()=>{
+ const {stepModelHistory}=await import('../src/workflow-models.mjs');
+ const s=fixture(),d=draft(),sha256='a'.repeat(64);
+ const speechCall={model:'omnivoice',capability:'speech',protocol:'voicestudio-local',phase:'returned',
+  promptSource:{stage:'voice',compilerVersion:'voice-execution-review-v1'},audioValidation:{status:'verified',outputSha256:sha256}};
+ s.runs=[{id:'voices',draftId:d.id,type:'speech',status:'succeeded',checkpoint:{modelCalls:[
+  {...speechCall,qualityGate:{reviewId:'voice-review-one',status:'proposed',passed:false,preflightStatus:'approved',rawResponse:'private'}},
+  {...speechCall,qualityGate:{reviewId:'voice-review-two',status:'proposed',passed:false,preflightStatus:'unavailable'}},
+  {...speechCall,qualityGate:{reviewId:'voice-review-three',status:'proposed',passed:false}},
+  {...speechCall,qualityGate:{reviewId:'invalid review',status:'proposed',passed:false,preflightStatus:'approved'}}
+ ]}}];
+ const [{items}]=stepModelHistory(s,d,2);
+ assert.deepEqual(items.map(item=>item.speechPreflight),[
+  {status:'approved',reviewId:'voice-review-one'},{status:'unavailable',reviewId:'voice-review-two'},undefined,undefined
+ ]);
+ assert.equal(items[0].audioStatus,'verified');
+ assert.equal(items[0].outputSha256,sha256);
+ assert.equal(items[0].promptSource.compilerVersion,'voice-execution-review-v1');
+ assert(!JSON.stringify(items).includes('private'));
+});
 test('七步均展示模型或明确的本地处理，模板指定模型优先',async()=>{const {configuredStepModels}=await import('../src/workflow-models.mjs'),s=fixture(),d=draft();for(let i=0;i<7;i++)assert(configuredStepModels(s,d,i).length);assert.equal(configuredStepModels(s,d,1)[0].model,'template-model');assert.equal(configuredStepModels(s,d,1)[1].model,'global');assert.equal(configuredStepModels(s,d,2)[0].model,'IndexTTS-2.5');assert.equal(configuredStepModels(s,d,3)[0].model,'MuseTalk 1.5');assert.equal(configuredStepModels(s,d,5)[0].model,'title-model');assert.match(configuredStepModels(s,d,4).at(-1).source,/不调用生成模型/);});
 test('阶段模型配置同时提供协议与可识别版本，未知版本明确待返回',async()=>{const {configuredStepModels}=await import('../src/workflow-models.mjs'),s=fixture(),d=draft();const voice=configuredStepModels(s,d,2)[0],video=configuredStepModels(s,{...d,video:{mode:'story'}},3),videoModel=video.find(item=>item.purpose==='镜头视频');assert.equal(voice.protocol,'indextts-local');assert.equal(voice.version,'2.5');assert.equal(videoModel.protocol,'comfy-wan22');assert.equal(videoModel.version,'2.2');});
 test('步骤展示真实配置的服务主机和端口，本地文件引擎不误用其他模型的地址',async()=>{

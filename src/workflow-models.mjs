@@ -129,7 +129,11 @@ function requestEvidence(entries){
    const feedback=revisions(call.creativeFeedback),techniques=revisions(call.referenceTechniques);
    const audioStatus=call.capability==='speech'&&['verified','failed','cancelled'].includes(call.audioValidation?.status)?call.audioValidation.status:'';
    const outputSha256=audioStatus==='verified'?digest(call.audioValidation.outputSha256):'';
-   return [{model:name(call.model),protocol:name(call.protocol)||'协议未记录',phase,requestIndex:index+1,evidence:'第 '+(index+1)+' 次请求 · '+label,...(['local','remote'].includes(call.source)?{source:call.source}:{}),...(['copy','review','reasoning'].includes(call.role)?{role:call.role}:{}),...(['asr','speech'].includes(call.capability)?{capability:call.capability}:{}),...(name(call.version||call.modelVersion)?{version:name(call.version||call.modelVersion)}:{}),...(name(call.returnedModel)?{returnedModel:name(call.returnedModel)}:{}),...(requestId?{requestId}:{}),...(promptSource?{promptSource}:{}),...(requestHash?{requestHash}:{}),...(audioStatus?{audioStatus}:{}),...(outputSha256?{outputSha256}:{}),...(feedback.length?{feedback}:{}),...(techniques.length?{techniques}:{})}];
+   const reviewId=receiptId(call.qualityGate?.reviewId);
+   const preflightStatus=call.qualityGate?.preflightStatus;
+   const speechPreflight=call.capability==='speech'&&reviewId&&['approved','unavailable'].includes(preflightStatus)
+    ?{status:preflightStatus,reviewId}:null;
+   return [{model:name(call.model),protocol:name(call.protocol)||'协议未记录',phase,requestIndex:index+1,evidence:'第 '+(index+1)+' 次请求 · '+label,...(['local','remote'].includes(call.source)?{source:call.source}:{}),...(['copy','review','reasoning'].includes(call.role)?{role:call.role}:{}),...(['asr','speech'].includes(call.capability)?{capability:call.capability}:{}),...(name(call.version||call.modelVersion)?{version:name(call.version||call.modelVersion)}:{}),...(name(call.returnedModel)?{returnedModel:name(call.returnedModel)}:{}),...(requestId?{requestId}:{}),...(promptSource?{promptSource}:{}),...(requestHash?{requestHash}:{}),...(audioStatus?{audioStatus}:{}),...(outputSha256?{outputSha256}:{}),...(speechPreflight?{speechPreflight}:{}),...(feedback.length?{feedback}:{}),...(techniques.length?{techniques}:{})}];
  });
 }
 function generationEvidence(execution){

@@ -358,12 +358,17 @@ class Providers{
       :null;
     const review=submission?await submission:null;
     ctx?.assertSpeechCurrent?.();
+    const preflightStatus=review?.speechReviewAvailability?.status==='unavailable'?'unavailable'
+      :review?.claudeRecommendation?.action==='approve'?'approved':undefined;
     const modelCall=require('./model-call-evidence.cjs').beginModelCall(ctx,{
      capability:'speech',model:request.protocol==='windows'?'Windows System.Speech':request.model,
      protocol:request.protocol,baseUrl:request.baseUrl,
      ...(review?{
       promptSource:{stage:'voice',compilerVersion:review.prompt?.compilerVersion},
-      qualityGate:{status:review.qualityGate.status,passed:review.qualityGate.passed,reviewId:review.id}
+      qualityGate:{
+       status:review.qualityGate.status,passed:review.qualityGate.passed,reviewId:review.id,
+       ...(preflightStatus?{preflightStatus}:{})
+      }
      }:{})
     });
     let asset,modelExecution,requestHash,requestId,receivedResponse=false,audioValidation;
