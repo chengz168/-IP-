@@ -129,7 +129,7 @@ test('Z-Image绑定参考在提交前给出阻断，版本冲突与网络失败�
 
 async function componentFixture(options={}){
  const fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=require('@vue/compiler-sfc'),helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')},filename=path.resolve(__dirname,'../src/components/StoryStudio.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename}),{story}=flowFixture();
- Object.assign(story,{revision:1,sourceMode:'custom',sourceText:'本集测试剧本',episodeCount:2,episodeDuration:10,narrationMode:'none'});story.episodesSourceHash=await helpers.storyEpisodeFingerprint(story);for(const ep of story.episodes)for(const shot of ep.shots)Object.assign(shot,{duration:5,visual:'测试画面'});
+ Object.assign(story,{revision:1,sourceMode:'custom',sourceText:'本集测试剧本',episodeCount:2,episodeDuration:10,narrationMode:'none',...(options.activeEpisodeId?{activeEpisodeId:options.activeEpisodeId}:{})});story.episodesSourceHash=await helpers.storyEpisodeFingerprint(story);for(const ep of story.episodes)for(const shot of ep.shots)Object.assign(shot,{duration:5,visual:'测试画面'});
  helpers.storyUiDrafts.delete('task');
  const draft=vue.ref({id:'task',story,voice:{audioId:''}}),state=vue.ref({drafts:[draft.value],assets:story.assets.flatMap(item=>item.images.map(image=>({id:image.id,type:'image'}))),runs:[],settings:{provider:{}}}),calls=[],navigation=[],notices=[];
  const studio={state,draft,busy:vue.ref(''),workflowLocked:vue.ref(false),act:async(_,work)=>work(),refresh:async()=>{},notify:(...args)=>notices.push(args),navigate:value=>navigation.push(value),registerDraftFlusher:()=>()=>{}};
@@ -201,6 +201,22 @@ test('底部交接使用当前查看分集，缺成片或来源过期不带旧�
 test('分镜来源过期或尚未拆集时导航到创作来源，保持原生成门禁',async()=>{
  const f=await componentFixture();try{
   f.vm.story.value.episodesSourceHash='previous-source';assert.equal(f.vm.visibleProgressAction.value.target.section,'source');assert.equal(f.vm.visibleProgressAction.value.label,'检查创作来源');assert.equal(f.vm.visibleProgressStage.value,'shots');
+test('重新打开分镜恢复已交接的集，手动切换优先，已删除的集回退到第一集',async()=>{
+ const saved=await componentFixture({activeEpisodeId:'e2'});
+ try{
+  assert.equal(saved.vm.episode.value.id,'e2');
+  saved.vm.selectEpisode('e1');
+  assert.equal(saved.vm.episode.value.id,'e1');
+  assert.equal(saved.vm.story.value.activeEpisodeId,'e2');
+  assert.equal(saved.calls.length,0);
+ }finally{saved.dispose();}
+ const missing=await componentFixture({activeEpisodeId:'deleted-episode'});
+ try{
+  assert.equal(missing.vm.episode.value.id,'e1');
+  assert.equal(missing.calls.length,0);
+ }finally{missing.dispose();}
+});
+
   f.vm.story.value.episodes=[];assert.equal(f.vm.visibleProgressAction.value.target.section,'source');assert.equal(f.vm.visibleProgressAction.value.label,'设置创作来源与集数');assert.equal(f.calls.length,0);
  }finally{f.dispose();}
 });
