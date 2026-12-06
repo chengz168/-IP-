@@ -1,13 +1,32 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
-const {spawn}=require('node:child_process');
+const {spawn,execFile}=require('node:child_process');
 
 const upstreamCommit='d9e41aac89fd00b3d71497fddb287b7f24613712';
 const hashFile=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const unpack=file=>file.replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep);
 const modelManifest=require('../integrations/indextts-local/model-manifest.json');
 const nonemptyFile=file=>{try{const stat=fs.statSync(file);return stat.isFile()&&stat.size>0;}catch{return false;}};
+const execFileText=(file,args)=>new Promise((resolve,reject)=>{
+ execFile(file,args,{windowsHide:true,encoding:'utf8',timeout:8000},(error,stdout)=>error?reject(error):resolve(stdout));
+});
+async function processTree(pid){
+ // 单次快照查找本次启动的解释器及其派生进程。
+ const script=`$root=${pid};$all=Get-CimInstance Win32_Process -ErrorAction Stop;$seen=@($root);do{$next=@($all|Where-Object{$seen -contains [int]$_.ParentProcessId -and $seen -notcontains [int]$_.ProcessId}|ForEach-Object{[int]$_.ProcessId});$seen+=$next}while($next.Count);$seen -join ','`;
+ const output=await execFileText('powershell.exe',['-NoProfile','-NonInteractive','-Command',script]);
+ return output.trim().split(',').map(Number).filter(value=>Number.isInteger(value)&&value>0);
+}
+async function waitProcessTreeExit(ids,timeout=5000){
+ const isPresent=pid=>{
+  try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}
+ };
+ const end=Date.now()+timeout;
+ while(ids.some(isPresent)){
+  if(Date.now()>=end)throw Error('未能确认本地声音派生进程已退出');
+  await new Promise(resolve=>setTimeout(resolve,25));
+ }
+}
 
 // 文件预检不启动解释器，不把文件齐备当成模型可推理。
 function inspectEnvironment(config){
@@ -47,16 +66,29 @@ function runInference(python,args,ctx={},options={}){
  return new Promise((resolve,reject)=>{
   const child=spawn(python,commandArgs,{windowsHide:true,cwd:options.cwd,env:{...process.env,PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1'}});
   child.once('spawn',()=>{try{options.onStart?.(child.pid);}catch(cause){error=cause;terminate();}});
-  let error,stderr='',stdout='',stopped=false,termination;
+  let error,stderr='',stdout='',stopped=false,termination,terminationError;
   // Windows虚拟环境解释器会派生实际Python进程，取消时停止整个所属进程树。
   const terminate=()=>{
    if(termination)return;
    if(process.platform==='win32'&&child.pid){
-    termination=new Promise(resolve=>{
-     const killer=spawn('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});
-     killer.on('error',()=>{child.kill();resolve();});
-     killer.on('close',code=>{if(code!==0)child.kill();resolve();});
-    });
+    termination=(async()=>{
+     // 递归 taskkill 是终止主进程及其派生进程的主路径。CIM 进程树查询
+     // 只用于扩大等待核对范围，Windows 高负载时查询失败不能覆盖取消/超时原因。
+     let ids=[child.pid];
+     try{
+      const discovered=await processTree(child.pid);
+      if(discovered.length)ids=[...new Set([...ids,...discovered])];
+     }catch{}
+     if(child.exitCode===null&&child.signalCode===null){
+      try{await execFileText('taskkill.exe',['/PID',String(child.pid),'/T','/F']);}
+      catch(cause){
+       child.kill();
+       // 子进程可能已在 taskkill 前退出；保留主任务语义，后续等待仍会核对根进程。
+       if(child.exitCode===null&&child.signalCode===null)terminationError=Error('未能停止本地声音进程',{cause});
+      }
+     }
+     await waitProcessTreeExit(ids);
+    })().catch(cause=>{terminationError=cause;});
    }else{child.kill();termination=Promise.resolve();}
   };
   const stop=()=>{stopped=true;terminate();};
@@ -68,8 +100,12 @@ function runInference(python,args,ctx={},options={}){
   child.on('close',async code=>{
    if(termination)await termination;
    clearTimeout(timer);ctx.signal?.removeEventListener('abort',stop);
-   if(stopped||ctx.signal?.aborted)return reject(Error('本地声音生成已取消'));
-   if(error)return reject(error);
+   // 终止核对失败不能覆盖取消或超时的原始业务结论；诊断仍通过 cause 保留。
+   if(stopped||ctx.signal?.aborted){
+    const cancellation=Error('本地声音生成已取消');if(terminationError)cancellation.cause=terminationError;return reject(cancellation);
+   }
+   if(error){if(terminationError)error.cause=terminationError;return reject(error);}
+   if(terminationError)return reject(terminationError);
    if(code!==0)return reject(Error('本地声音生成失败（退出码'+code+'）：'+stderr.slice(-2000)));
    resolve({code,stdout,stderr});
   });
@@ -132,6 +168,7 @@ class LocalIndexTTS{
     if(receipt.kind!=='inference'||path.resolve(receipt.output)!==path.resolve(output)||receipt.model!=='IndexTTS-2.5'||receipt.upstreamCommit!==upstreamCommit)throw Error('本地声音进程未返回有效的推理收据');
     validateMastering(receipt.audio_mastering,request.audioPolicy);
     const probe=await this.media.probe(output),duration=speechDuration(probe);
+    await ctx.validateSpeechAudio?.(output,duration);
     if(hashFile(sample.path)!==referenceHash)throw Error('参考样本在生成期间变化，未保存本次结果');
     if(prosodySample&&hashFile(prosodySample.path)!==prosodyHash)throw Error('参考韵律音频在生成期间变化，未保存本次结果');
     ctx.signal?.throwIfAborted();
