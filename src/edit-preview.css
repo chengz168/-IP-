@@ -93,16 +93,22 @@
 @media(prefers-reduced-motion:reduce){.edit-preview-expand{transition:none}}
 /* 按原版剪辑操作组和模块导航的尺寸校正，限定在剪辑页面。 */
 .stage-4>.source-bar{min-height:66px;padding:14px 16px;gap:16px;border-radius:20px;justify-content:space-between}
-.edit-source-description{flex:1;display:grid;gap:4px}.edit-source-description>small{font-size:var(--app-font-size-caption);font-weight:900;line-height:20px}
+.edit-source-description{flex:1 1 240px;display:grid;gap:4px;min-width:0}.edit-source-description>small{font-size:var(--app-font-size-caption);font-weight:900;line-height:20px}
+.stage-4 .edit-source-file>strong{flex:1 1 auto;max-width:none;overflow-wrap:anywhere;word-break:break-word;white-space:normal}
 .edit-source-file>.pill{height:24px;min-height:24px;padding:0 10px;line-height:1}
 .stage-4 .edit-source-file>.pill{border:1px solid color-mix(in srgb,#06b6d4 24%,transparent);color:#e4e4e7;background:color-mix(in srgb,#4567ff 16%,transparent);font-size:var(--app-font-size-caption);font-weight:900}
 .stage-4 .edit-source-file>.pill:hover{color:#3457fe;border-color:color-mix(in srgb,#3457fe 42%,transparent);background:color-mix(in srgb,#4567ff 24%,transparent)}
 .stage-4 .edit-source-file>strong{margin:0;line-height:24px}.edit-source-description>small{line-height:16px}
-.edit-source-actions{flex:none;display:flex;align-items:center;gap:10px}
+.edit-source-actions{flex:0 1 auto;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;min-width:0}
 .edit-source-actions>button{height:32px;min-height:32px;padding:4px 15px;font-size:var(--app-font-size-body);font-weight:600;line-height:22px;border-radius:8px;color:#e4e4e7;background:#ffffff14;border:1px solid #e071ff47}
 .edit-source-actions>button:hover:not(:disabled){color:#fff;background:#e071ff24;border-color:#e071ff8c}
 .edit-source-actions>button.primary{background:linear-gradient(135deg,#3457fe,#e071ff);border-color:transparent;box-shadow:0 2px 8px #e071ff59}
 .edit-source-actions>button.primary:hover:not(:disabled){opacity:.88;box-shadow:0 4px 14px #e071ff80}
+@media(max-width:760px){
+ .stage-4>.source-bar{align-items:flex-start;flex-wrap:wrap}
+ .stage-4 .edit-source-description{flex-basis:100%}
+ .stage-4 .edit-source-actions{flex-basis:100%;justify-content:flex-start}
+}
 .edit-source-actions>button:disabled{opacity:.55;color:var(--muted);background:#ffffff08;border-color:#ffffff0c;box-shadow:none}
 /* 当前操作保留按钮本色并显示原版加载态，其余操作沿用禁用样式。 */
 .edit-source-actions>button[aria-busy=true]{opacity:.65;color:#e4e4e7;background:#ffffff14;border-color:#e071ff47;cursor:default}

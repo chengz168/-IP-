@@ -9,8 +9,8 @@ export function negativeClauses(source){
  const clauses=String(source).match(/[^，,。.!！?？;；\n]+/gu)||[];
  return [...new Set(clauses.map(value=>value.trim()).filter(value=>value.length<=100&&/(?:不(?:提供|支持|内置|防水|收|代为|代|包含|具备|能|允许|得|要|适合|是|构成|代表|保证|意味)|^(?:也|并)?没有|禁止|不得|无需|无须)/u.test(value)))];
 }
-// 仅接受这些有明确否定对应的常见写法，不进行宽泛的同义改写或语义判定。
-export function constraintText(value){return compact(String(value).replace(/([^，,。；;！？\n]+)一律不收/gu,'不收$1').replace(/千万别|别急着|切勿|不要/gu,'不要').replace(/不提供邮寄/gu,'不邮寄').replace(/代为保管|代管/gu,'代保管').replace(/剩下的书|剩余书籍/gu,'剩余书').replace(/破书/gu,'破损书'));}
+// 仅接受这些有明确对应关系的常见改写，不进行宽泛的语义判定。
+export function constraintText(value){return compact(String(value).replace(/([^，,。；;！？\n]+)一律不收/gu,'不收$1').replace(/(?:也)?别(?=光看|买)/gu,match=>match.startsWith('也')?'也不要':'不要').replace(/光看/gu,'只看').replace(/(?<!购)买/gu,'购买').replace(/不合(?=的)/gu,'不合适').replace(/千万别|别急着|切勿|不要/gu,'不要').replace(/不提供邮寄/gu,'不邮寄').replace(/代为保管|代管/gu,'代保管').replace(/剩下的书|剩余书籍/gu,'剩余书').replace(/破书/gu,'破损书'));}
 export function negativeContradictions(source,output){
  // 只拦截已支持的动作明确从否定变成肯定；其余写法不一致交给复核，不能假装理解全部语义。
  const rules=[[/不(?:提供|支持)?邮寄/u,/邮寄/gu],[/不(?:代为保管|代保管|代管)/u,/(?:代为保管|代保管|代管)/gu],[/不内置电池/u,/内置电池/gu],[/不(?:具备|支持)?防水/u,/防水/gu],[/不要(?:直接)?删/u,/(?:直接)?删(?:掉|除)?/gu]],issues=[];

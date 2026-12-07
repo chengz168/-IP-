@@ -7,7 +7,9 @@
 .cover-source-label>button{padding:2px 10px!important;min-height:26px!important;color:#9ed7ff;background:#273649;border-color:#31588c}
 .cover-source-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}
 .cover-source-actions>button{gap:5px}
-.cover-editor-full .cover-layout{display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:0;flex:1;min-height:0;border:1px solid #3b3d4b;border-radius:18px;overflow:hidden;background:#242632}
+/* 字体恢复提示出现时，让外层步骤区域滚动，给模板和画布保留操作空间。 */
+.stage-5>.cover-editor.cover-editor-full{min-height:min-content}
+.cover-editor-full .cover-layout{display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:0;flex:1;min-height:400px;border:1px solid #3b3d4b;border-radius:18px;overflow:hidden;background:#242632}
 .cover-editor-full .cover-preview,.cover-editor-full .cover-options{min-width:0;min-height:0;border:0;border-radius:0;background:transparent;display:flex;flex-direction:column}
 .cover-editor-full .cover-preview{border-right:1px solid #ffffff08}
 .cover-editor-full .card-heading{justify-content:space-between;gap:12px;height:52px;min-height:52px;padding:14px 16px;border-bottom:1px solid #ffffff08}

@@ -12,10 +12,12 @@ export const environmentCategories=[
  {id:'media',name:'FFmpeg',guide:'前往设置 → 常规设置 → 媒体工具，填写 FFmpeg 与 FFprobe 程序的完整路径。'},
  {id:'fonts',name:'字幕字体',guide:'前往设置 → 常规设置 → 字幕字体，填写已有字体所在目录。'}
 ];
-export function environmentItems(report){
+export function environmentItems(report,{checking=false}={}){
  return environmentCategories.map(category=>{
-  const item=report?.items?.find(item=>item.id===category.id),status=['ready','missing','startable'].includes(item?.status)?item.status:'missing';
-  return {...category,status,message:releaseMessage(item?.message,item?'请按下方指引检查设置后重试。':'尚未取得检查结果，请重新检查。'),guide:releaseMessage(item?.guide,category.guide)};
+  const item=report?.items?.find(item=>item.id===category.id);
+  const status=checking?'checking':['ready','configured','missing','startable'].includes(item?.status)?item.status:'missing';
+  const pending=status==='checking';
+  return {...category,status,message:pending?'正在检查，请稍候…':releaseMessage(item?.message,item?'请按下方指引检查设置后重试。':'尚未取得检查结果，请重新检查。'),guide:pending?'检查完成后会显示实际状态。':releaseMessage(item?.guide,category.guide)};
  });
 }
 export function environmentCanCreate(report){return report?.canCreate===true&&report.items?.find(item=>item.id==='text')?.status==='ready';}

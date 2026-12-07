@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=req
 const filename=path.resolve(__dirname,'../src/components/StoryStudio.vue');
 let fixtureId=0;
 async function fixture(t,options={}){
- const helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')};
+ const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  const story={version:1,revision:2,sourceMode:'upstream',sourceText:'这是已经确认的非口播创作文案。',episodeCount:options.episodeCount||1,episodeDuration:60,narrationMode:options.narrationMode||'upstream',aspect:'9:16',style:'自然写实',instructions:'',assets:[],episodes:options.withEpisode?[{id:'episode',title:'当前集',text:'这是已经确认的非口播创作文案。',narrationAssetId:options.independentNarration?'independent-audio':'',resultId:'selected-result',shots:[{id:'shot',text:'已确认镜头',duration:60,assetIds:[],images:[{id:'selected-image',status:'ready'}],videos:[{id:'selected-video',status:'ready'}],selectedImageId:'selected-image',selectedVideoId:'selected-video'}]}]:[]};
  if(options.multipleEpisodes)story.episodes=[...story.episodes,{id:'episode-2',text:'第二集',shots:[]}];
  story.episodesSourceHash=await helpers.storyEpisodeFingerprint(story);
@@ -15,8 +15,8 @@ async function fixture(t,options={}){
  const {descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename});
  const source=sfc.compileScript(descriptor,{id:'story-upstream-duration-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
  const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)];
- const values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},async(action,payload)=>{calls.push({action,payload});throw Error('本次时长设置不应调用媒体或服务接口');},id=>id,()=>1,()=>{},...Object.values(helpers)];
- const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech',...names,source)({},{},{},...values),vm=scope.run(()=>component.setup({productMode:!!options.productMode},{expose(){}}));
+ const values=[vue.computed,key=>key==='studio'?studio:null,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},async(action,payload)=>{calls.push({action,payload});throw Error('本次时长设置不应调用媒体或服务接口');},id=>id,()=>1,()=>{},...Object.values(helpers)];
+ const scope=vue.effectScope(),component=new Function('StoryImageEdit','StoryVoiceReference','StoryShotSpeech','StorySplitHistory','VideoQualityCheck',...names,source)({},{},{},{},{},...values),vm=scope.run(()=>component.setup({productMode:!!options.productMode},{expose(){}}));
  t.after(()=>{scope.stop();helpers.storyUiDrafts.delete(id);});await vue.nextTick();
  async function settleFingerprint(){const expected=await helpers.storyEpisodeFingerprint(vm.story.value);for(let turn=0;turn<20&&vm.inputFingerprint.value!==expected;turn++)await new Promise(setImmediate);assert.equal(vm.inputFingerprint.value,expected);}
  await settleFingerprint();return{vm,draft,state,busy,workflowLocked,calls,notices,descriptor,settleFingerprint};
@@ -28,9 +28,9 @@ test('真实StoryStudio模板可编译，音频计划面板和两位小数输入
  assert.match(f.descriptor.template.content,/class="story-eyebrow">\{\{props.productMode\?'产品介绍':'非口播创作'\}\}/);assert.doesNotMatch(f.descriptor.template.content,/PRODUCT INTRODUCTION|STORY STUDIO/);
 });
 
-test('真实合成面板原声控制兼容旧稿，自动20%及手动静音不改镜头设计',async t=>{
+test('真实合成面板原声控制兼容旧稿，有旁白时自动静音原声及手动静音不改镜头设计',async t=>{
  const f=await fixture(t,{withEpisode:true});assert.equal(f.vm.originalAudioMode.value,'custom');assert.equal(f.vm.originalAudioPercent.value,100);assert.equal(f.vm.story.value.originalAudioVolume,undefined);
- const shots=JSON.parse(JSON.stringify(f.vm.story.value.episodes[0].shots));f.vm.originalAudioMode.value='auto';assert.equal(f.vm.story.value.originalAudioVolume,null);assert.equal(f.vm.originalAudioPercent.value,20);f.vm.story.value.narrationMode='none';assert.equal(f.vm.originalAudioPercent.value,100);f.vm.originalAudioPercent.value=0;assert.equal(f.vm.story.value.originalAudioVolume,0);assert.equal(f.vm.originalAudioMode.value,'custom');assert.deepEqual(f.vm.story.value.episodes[0].shots,shots);
+ const shots=JSON.parse(JSON.stringify(f.vm.story.value.episodes[0].shots));f.vm.originalAudioMode.value='auto';assert.equal(f.vm.story.value.originalAudioVolume,null);assert.equal(f.vm.originalAudioPercent.value,0);f.vm.story.value.narrationMode='none';assert.equal(f.vm.originalAudioPercent.value,100);f.vm.originalAudioPercent.value=0;assert.equal(f.vm.story.value.originalAudioVolume,0);assert.equal(f.vm.originalAudioMode.value,'custom');assert.deepEqual(f.vm.story.value.episodes[0].shots,shots);
  f.busy.value='正在处理';f.vm.originalAudioPercent.value=80;assert.equal(f.vm.story.value.originalAudioVolume,0);assert.match(f.descriptor.template.content,/aria-label="镜头原声音量"/);assert.match(f.descriptor.template.content,/降低音量不能单独分离它们/);
 });
 

@@ -78,6 +78,14 @@ function sourceAudio(info,options={}){
  return hasAudio;
 }
 const silentResult=()=>({text:'',segments:[],timingAvailable:false,unavailableReason:'源视频没有音轨，仅能分析实际可见画面',engine:'none',hasAudio:false});
+function transcriptionProgress(ctx){
+ // 下载与媒体探测占前 25%，识别器自己的 0–100% 映射到剩余区间；写盘后任务才完成。
+ let shown=25;
+ return {...ctx,progress(value,message){
+  if(Number.isFinite(value))shown=Math.max(shown,25+Math.min(100,value)*0.74);
+  ctx.progress?.(shown,message);
+ }};
+}
 function extractionMode(config){const mode=config.extractProtocol||(config.extractUrl?'bridge':'local');if(!['local','browser-session','bridge'].includes(mode))throw Error('链接提取接入方式无效');return mode;}
 function runWorker(python,worker,args,ctx={},timeout=180000){
  if(ctx.signal?.aborted)throw linkError(LINK_ERROR_CODES.CANCELLED,'本地链接提取已取消',{linkErrorPhase:'worker'});
@@ -138,7 +146,7 @@ class LocalLinkExtractor{
    const source={url,originalShareText:value,title:String(metadata.title||'').slice(0,2000),extractor:metadata.extractor||'',version:metadata.version,assetId:asset.id,sha256:sha(asset.path),bytes:asset.size,duration,hasAudio};
    ctx.onReferenceAsset?.(asset.id,source.sha256);
    ctx.progress?.(25,hasAudio?'正在识别链接音轨，下载标题不会作为正文':'无音轨视频已采集，交由画面分析，不生成原片台词');
-   const result=hasAudio?await this.providers.transcribe(asset.id,ctx):silentResult();ctx.signal?.throwIfAborted();
+   const result=hasAudio?await this.providers.transcribe(asset.id,transcriptionProgress(ctx)):silentResult();ctx.signal?.throwIfAborted();
    if(hasAudio&&(typeof result?.text!=='string'||!result.text.trim()))throw Error('链接音轨未识别到有效文案');
    if(sha(asset.path)!==source.sha256)throw Error('下载媒体在识别期间发生变化，未接收结果');
    this.store.save();return {...result,sourceAssetId:asset.id,linkSource:source};
@@ -157,7 +165,7 @@ class LocalLinkExtractor{
    const source={url,originalShareText:value,title:String(metadata.title||'').slice(0,2000),extractor:'douyin-browser-session',version:'browser-session',assetId:asset.id,sha256:sha(asset.path),bytes:asset.size,duration,hasAudio};
    ctx.onReferenceAsset?.(asset.id,source.sha256);
    ctx.progress?.(25,hasAudio?'正在识别浏览器会话媒体音轨，页面标题不会作为正文':'无音轨视频已采集，交由画面分析，不生成原片台词');
-   const result=hasAudio?await this.providers.transcribe(asset.id,ctx):silentResult();ctx.signal?.throwIfAborted();
+   const result=hasAudio?await this.providers.transcribe(asset.id,transcriptionProgress(ctx)):silentResult();ctx.signal?.throwIfAborted();
    if(hasAudio&&(typeof result?.text!=='string'||!result.text.trim()))throw Error('链接音轨未识别到有效文案');
    if(sha(asset.path)!==source.sha256)throw Error('下载媒体在识别期间发生变化，未接收结果');
    this.store.save();return {...result,sourceAssetId:asset.id,linkSource:source};

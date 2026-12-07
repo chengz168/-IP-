@@ -36,6 +36,22 @@ test('自动选择八类内容，明确商品流程不受泛关键词干扰',asy
  assert.equal(resolveCreativePreset({story:{productIntroduction:true}},'shots',{content:'剧情故事'}).id,'product');
 });
 
+test('剧情预设包含短剧创作红线并编译进各创作阶段提示词',async()=>{
+ const {creativeCatalog,resolveCreativePreset,creativePresetPrompt}=await import('../server/creative-presets.mjs');
+ const preset=creativeCatalog().find(item=>item.id==='story');
+ assert.equal(preset.redlines.length,6);
+ assert.deepEqual(preset.redlines.map(item=>item.label),['不良价值观','低俗擦边','封建迷信','观感不适','侵权肖像','未成年与公序']);
+ for(const stage of ['script','rewrite','episodes','shots','assets','image','video']){
+  const route=resolveCreativePreset({creativePreset:{mode:'manual',presetId:'story'}},stage);
+  assert.equal(route.redlines.length,6,stage);
+  assert.match(creativePresetPrompt(route),/短剧创作红线（必须遵守）/);
+  assert.match(creativePresetPrompt(route),/AI 换脸/);
+ }
+ const analysis=resolveCreativePreset({creativePreset:{mode:'manual',presetId:'story'}},'analysis');
+ assert.deepEqual(analysis.redlines,[]);
+ assert.doesNotMatch(creativePresetPrompt(analysis),/短剧创作红线/);
+});
+
 test('空内容、单次等分和多次等分混合不武断选题材',async()=>{
  const {resolveCreativePreset}=await import('../server/creative-presets.mjs');
  for(const content of ['', '视频素材内容', '教程 测评', '教程 步骤 测评 对比'])assert.equal(resolveCreativePreset({},'script',{kind:'rewrite',content}).id,'general',content);

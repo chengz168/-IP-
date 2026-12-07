@@ -92,6 +92,11 @@ test('视觉参考和明确无旁白要求保留无旁白分镜',async()=>{
  const plan=await inferProductionPlan({draft:draft({video:{productionInstruction:'不要旁白，用纯画面叙事'}}),providers:provider()});assert.equal(plan.presentation,'visual-story');assert.equal(plan.narrationMode,'none');
 });
 
+test('正文明确要求纯画面时，规则回退不再误给人物出镜候选',async()=>{
+ const plan=await inferProductionPlan({draft:draft({finalText:'不加旁白，以小猫追逐纸球的连续画面叙事。'})});
+ assert.equal(plan.status,'fallback');assert.equal(plan.presentation,'visual-story');assert.equal(plan.mode,'story');assert.equal(plan.narrationMode,'none');assert.equal(plan.confidence,'high');
+});
+
 for(const [label,change]of [
  ['错误制作类型',r=>{r.presentation='unknown-mode';}],['错误旁白类型',r=>{r.narrationMode='auto';}],['错误题材',r=>{r.contentType='unknown-category';}],['错误置信度',r=>{r.confidence='certain';}],
  ['超长原因',r=>{r.reason='原'.repeat(501);}],['超长风格',r=>{r.style='风'.repeat(501);}],['英文原因',r=>{r.reason='Use narration';}],['英文风格',r=>{r.style='Realistic';}],

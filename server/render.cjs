@@ -3,6 +3,9 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {detectSilence,remapCaptions}=require('./silence.cjs');
 const {preparePip,appendPipInputs,appendPipFilters}=require('./pip.cjs');
+const {digest:hashFile}=require('./materials.cjs');
+const {digest,stageRecords,assertPromptExpertTransition}=require('./prompt-expert-bridge.cjs');
+const {reviewPromptExpert}=require('./prompt-expert.cjs');
 
 async function render(media,draft,ctx,{runProcess,toAss,filterPath,wrapTitle}){
   const edit=draft.edit,store=media.store,source=store.asset(edit.sourceId||draft.video.assetId),info=await media.probe(source.path);
@@ -21,9 +24,11 @@ async function render(media,draft,ctx,{runProcess,toAss,filterPath,wrapTitle}){
   const target=path.join(store.outputDir(),'edited-'+crypto.randomUUID()+'.mp4');let moved=false,renderedSubtitleTemplate,renderedTitle,renderedNamecard,titleIndex=-1,cardIndex=-1;
   try{
     const temp=path.join(tempDir,'render.mp4'),args=['-y','-i',source.path];let index=1,bgmIndex=-1,sfxIndex=-1;
-    if(edit.bgmEnabled){const asset=store.asset(edit.bgmId);if(!['audio','video'].includes(asset.type))throw new Error('背景音乐请选择音频或带音轨的视频');bgmIndex=index++;args.push('-stream_loop','-1','-i',asset.path);}
+    const mediaInputs=[{kind:'source',asset:source}];
+    if(edit.bgmEnabled){const asset=store.asset(edit.bgmId);if(!['audio','video'].includes(asset.type))throw new Error('背景音乐请选择音频或带音轨的视频');mediaInputs.push({kind:'bgm',asset});bgmIndex=index++;args.push('-stream_loop','-1','-i',asset.path);}
+    mediaInputs.push(...pipPlan.groups.map(({asset})=>({kind:'pip',asset})));
     index=appendPipInputs(pipPlan,args,index);
-    if(edit.sfxEnabled){sfxIndex=index++;args.push('-i',store.asset(edit.sfxId).path);}
+    if(edit.sfxEnabled){const asset=store.asset(edit.sfxId);mediaInputs.push({kind:'sfx',asset});sfxIndex=index++;args.push('-i',asset.path);}
     if(edit.titleEnabled&&edit.titleDesign&&(edit.title.trim()||edit.subtitle?.trim())){
       if(!media.renderTitle)throw new Error('当前环境没有标题绘制服务，请在桌面应用中剪辑');
       const {titleSnapshot}=await import('./title-model.mjs'),snapshot=titleSnapshot(edit,Math.floor(Number(stream.width)/2)*2,Math.floor(Number(stream.height)/2)*2),image=await media.renderTitle(snapshot,ctx);
@@ -82,11 +87,41 @@ async function render(media,draft,ctx,{runProcess,toAss,filterPath,wrapTitle}){
     const graph=path.join(tempDir,'filters.txt');fs.writeFileSync(graph,filters.join(';'));
     args.push('-filter_complex_script',graph,'-map','['+video+']');if(audio)args.push('-map',audio.includes(':')?audio:'['+audio+']','-c:a','aac','-b:a','192k');else args.push('-an');
     args.push('-t',String(duration),'-c:v','libx264','-preset','veryfast','-crf','20','-pix_fmt','yuv420p','-movflags','+faststart','-progress','pipe:1','-nostats',temp);
-    await runProcess(media.binaries().ffmpeg,args,{signal:ctx.signal,onProgress:text=>{const matches=[...text.matchAll(/out_time_us=(\d+)/g)];if(matches.length)ctx.progress?.(5+Number(matches.at(-1)[1])/1e6/duration*90);}});
+    // 本地剪辑在最终滤镜和素材确定后记录执行计划，沿用本地 FFmpeg 的参数验证。
+    const mediaHashes=await Promise.all(mediaInputs.map(async({kind,asset})=>({
+      kind,assetId:asset.id,sha256:await hashFile(asset.path,ctx.signal)
+    })));
+    const executionRenderPlan={
+      sourceSha256:mediaHashes[0].sha256,mediaInputs:mediaHashes,expectedDuration:duration,
+      keptRanges:timeline.keep,speed,volume,hasAudio:!!audio,
+      captionsSha256:edit.subtitlesEnabled?digest(captions):'',pipClips:pipPlan.clips,
+      filterGraphSha256:await hashFile(graph,ctx.signal)
+    };
+    const {promptCompilation,promptExpertReview}=stageRecords({
+      stage:'edit',model:{name:'FFmpeg / libx264',protocol:'ffmpeg',engine:'FFmpeg'},
+      sourceHash:digest(executionRenderPlan),assetIds:mediaHashes.map(row=>row.assetId),
+      prompt:'镜头顺序沿用已确认的视频与时间轴。音画衔接使用同一裁剪区间和变速比例。仅执行当前启用的字幕、画中画、标题及音轨。导出后核对实际音视频流、时长和文件摘要。',
+      compilerVersion:'render-execution-review-v1'
+    });
+    promptExpertReview.executionRenderPlan=executionRenderPlan;
+    assertPromptExpertTransition(promptExpertReview);
+    ctx.checkpoint?.({promptCompilation,promptExpertReview});
+    ctx.signal?.throwIfAborted();
+    const ffmpeg=media.binaries().ffmpeg;
+    await runProcess(ffmpeg,args,{signal:ctx.signal,onProgress:text=>{const matches=[...text.matchAll(/out_time_us=(\d+)/g)];if(matches.length)ctx.progress?.(5+Number(matches.at(-1)[1])/1e6/duration*90);}});
     const result=await media.probe(temp),actualDuration=Number(result.format.duration);
     if(!result.streams.some(s=>s.codec_type==='video')||fs.statSync(temp).size<1000||!Number.isFinite(actualDuration)||Math.abs(actualDuration-duration)>Math.max(.25,duration*.01))throw new Error('生成文件未通过媒体时长或画面校验');
+    if(result.streams.some(stream=>stream.codec_type==='audio')!==!!audio)throw Error('剪辑成片音轨与执行计划不符');
+    ctx.progress?.(96,'正在核对成片音轨与画面');
+    await runProcess(ffmpeg,['-v','error','-xerror','-err_detect','explode','-i',temp,'-map','0:v:0','-map','0:a?','-f','null','-'],{signal:ctx.signal});
+    const outputSha256=await hashFile(temp,ctx.signal);
+    const checked=reviewPromptExpert(promptExpertReview,{
+      modelExecuted:true,outputSha256,manualReview:false,
+      mediaChecks:[{label:'音视频完整解码',passed:true},{label:'成片音轨及实际时长与执行计划一致',passed:true}]
+    });
+    ctx.signal?.throwIfAborted();
     fs.renameSync(temp,target);moved=true;
-    return store.addAsset(target,{name:path.basename(target),origin:'render',duration:actualDuration,timeline:{...timeline,speed},renderedPip:pipPlan.clips,...(renderedTitle?{renderedTitle}:{}),...(renderedNamecard?{renderedNamecard}:{}),...(renderedSubtitleTemplate?{renderedSubtitleTemplate}:{}),renderedCaptions:captions.map(r=>({...r,start:r.start/speed,end:r.end/speed}))});
+    return store.addAsset(target,{name:path.basename(target),origin:'render',duration:actualDuration,timeline:{...timeline,speed},renderedPip:pipPlan.clips,...(renderedTitle?{renderedTitle}:{}),...(renderedNamecard?{renderedNamecard}:{}),...(renderedSubtitleTemplate?{renderedSubtitleTemplate}:{}),renderedCaptions:captions.map(r=>({...r,start:r.start/speed,end:r.end/speed})),promptCompilation,promptExpertReview:checked});
   }catch(error){if(moved)fs.rmSync(target,{force:true});throw error;}finally{fs.rmSync(tempDir,{recursive:true,force:true});}
 }
 module.exports={render};

@@ -4,7 +4,14 @@ const {shareLink,extractionMode,LocalLinkExtractor,runWorker,LINK_ERROR_CODES,cl
 const {Store}=require('../server/store.cjs');
 const {Media}=require('../server/media.cjs');
 const {createService}=require('./support/licensed-service.cjs');
-const python=process.env.LINK_PYTHON||'C:/Python314/python.exe',packagePath=process.env.YTDLP_PACKAGE||'D:/AI-Runtimes/super-ip/link-extractor/2026.10.26/package';
+const {defaultProviderPaths,existingMediaTools}=require('../server/model-paths.cjs');
+const python=process.env.LINK_PYTHON||'C:/Python314/python.exe';
+const packagePath=process.env.YTDLP_PACKAGE||defaultProviderPaths().extractPackagePath;
+const fixtureMediaTools=existingMediaTools();
+if(fixtureMediaTools){
+ process.env.FFMPEG_PATH||=fixtureMediaTools.ffmpeg;
+ process.env.FFPROBE_PATH||=fixtureMediaTools.ffprobe;
+}
 const ready=fs.existsSync(python)&&fs.existsSync(path.join(packagePath,'yt_dlp','__main__.py'));
 function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'link-extract-test-')),store=new Store(root),media=new Media(store);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));Object.assign(store.data.settings.provider,{extractProtocol:'local',extractPythonPath:python,extractPackagePath:packagePath});return {root,store,media};}
 function wav(){const samples=16000,b=Buffer.alloc(44+samples*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(samples*2,40);for(let i=0;i<samples;i++)b.writeInt16LE(Math.round(Math.sin(i*2*Math.PI*440/16000)*4000),44+i*2);return b;}
@@ -31,8 +38,16 @@ test('本地解析配置在启动前检查完整路径，不把目录当解释�
 test('浏览器下载的MP4依据真实流登记类型，缺音轨时在登记和识别前拒绝',async t=>{
  for(const [streams,expected]of [[[{codec_type:'audio'}],'audio'],[[{codec_type:'video'},{codec_type:'audio'}],'video'],[[{codec_type:'video'}],null]]){
   const {root,store,media}=fixture(t),file=path.join(root,'downloaded.mp4');fs.writeFileSync(file,'探针边界夹具');media.probe=async()=>({format:{duration:1},streams});let transcribed=0;
-  const parser=new LocalLinkExtractor(store,media,{transcribe:async id=>{transcribed++;assert.equal(store.asset(id).type,expected);return {text:'识别边界夹具'};}});
-  if(expected){const result=await parser.extractDownloaded(file,'https://video.test/item');assert.equal(store.asset(result.sourceAssetId).type,expected);assert.equal(transcribed,1);assert.equal(new Store(root).asset(result.sourceAssetId).type,expected);}
+  const parser=new LocalLinkExtractor(store,media,{transcribe:async (id,ctx)=>{transcribed++;assert.equal(store.asset(id).type,expected);ctx.progress(4,'准备识别');ctx.progress(50,'正在识别');ctx.progress(100,'识别完成');return {text:'识别边界夹具'};}});
+  if(expected){
+   const progress=[];
+   const result=await parser.extractDownloaded(file,'https://video.test/item',{progress:(value,message)=>{progress.push({value,message});}});
+   assert.equal(store.asset(result.sourceAssetId).type,expected);assert.equal(transcribed,1);assert.equal(new Store(root).asset(result.sourceAssetId).type,expected);
+   assert.equal(progress[0].value,25);
+   assert(progress[1].value>=25&&progress[1].message==='准备识别','识别器从 4% 起步不能让链接提取倒退');
+   assert(progress[2].value>progress[1].value);
+   assert.equal(progress.at(-1).value,99,'素材持久化前保留完成刻度');
+  }
   else{await assert.rejects(parser.extractDownloaded(file,'https://video.test/item'),error=>error.linkErrorCode===LINK_ERROR_CODES.MEDIA_INVALID&&error.linkErrorPhase==='extract'&&/没有音轨/.test(error.message));assert.equal(transcribed,0);assert.equal(store.data.assets.length,0);assert.equal(fs.readdirSync(store.assetDir).length,0);}
   assert(!fs.existsSync(file));
  }

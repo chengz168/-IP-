@@ -30,8 +30,11 @@ export async function confirmCopyAction({draft,save,act,call,notify,startWorkflo
    if(draft.value.id!==id)return false;
    notify('已确认为最终文案','success');
   }
+  else if(['auto','background'].includes(mode)&&result.video?.routing?.policy==='auto'){
+   await startWorkflow(mode,id);
+  }
   else if(['story','product'].includes(result.video?.mode)&&!result.video.assetId&&!result.edit?.sourceId){
-   // 分镜和商品尚未交接成片时转入对应工作台，不误启动人物口型或把准备步骤报成失败。
+   // 手动选定制作路线时，打开工作台让用户准备镜头。
    draft.value.step=3;
    try{await save();}catch(error){notify('文案已确认，制作步骤保存失败：'+error.message,'error');return false;}
    if(draft.value.id!==id)return false;

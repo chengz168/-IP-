@@ -54,7 +54,7 @@ const PROMPT_STAGE_BY_RUN=Object.freeze({
   'video-plan':'shots',
   frame:'cover',
   title:'cover',
-  'edit-title':'cover',
+  'edit-title':'edit',
   cover:'cover',
   'cover-video':'cover',
   'publish-metadata':'metadata',
@@ -123,11 +123,18 @@ function applyPromptExpertPostReview(run,output){
   // 业务阶段可以提供更完整的后审（例如真实音频检查），统一入口只写回，不覆盖它。
   if(output&&typeof output==='object'&&!Array.isArray(output)&&output.promptExpertReview?.qualityGate){
     run.parameters.promptExpertReview=structuredClone(output.promptExpertReview);
+    if(output.promptCompilation&&typeof output.promptCompilation==='object'){
+      run.parameters.promptCompilation=structuredClone(output.promptCompilation);
+    }
     return output;
   }
   const evidence=promptExpertEvidence(output);if(!evidence)return output;
   try{
-    const review=reviewPromptExpert(prior,evidence);run.parameters.promptExpertReview=review;
+    const review=reviewPromptExpert(prior,evidence);
+    run.parameters.promptExpertReview=review;
+    if(output&&typeof output==='object'&&!Array.isArray(output)&&output.promptCompilation&&typeof output.promptCompilation==='object'){
+      run.parameters.promptCompilation=structuredClone(output.promptCompilation);
+    }
     if(output&&typeof output==='object'&&!Array.isArray(output))return {...output,promptExpertReview:structuredClone(review)};
   }catch(error){run.promptExpertAuditError={stage:prior.stage,message:error.message,at:new Date().toISOString()};}
   return output;

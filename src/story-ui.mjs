@@ -78,7 +78,7 @@ export function storyEditorValue(draft){
 }
 
 // 旧稿未设置时显示原有100%，不在读取界面时自动迁移或使旧成片过期。
-export function storyOriginalAudioPercent(story){return Math.round((story.originalAudioVolume===undefined?1:story.originalAudioVolume===null?(story.narrationMode==='upstream'?.2:1):story.originalAudioVolume)*100);}
+export function storyOriginalAudioPercent(story){return Math.round((story.originalAudioVolume===undefined?1:story.originalAudioVolume===null?(story.narrationMode==='upstream'?0:1):story.originalAudioVolume)*100);}
 
 // 标签与合成阻塞共用服务端失效状态；旧无凭据及无旁白模式不增加限制。
 export function storyNarrationAlignment(story,episode){

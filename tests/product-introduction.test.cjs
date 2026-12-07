@@ -385,6 +385,67 @@ test('产品动态镜头逐一确认后合成，使用第三步旁白并交接�
   assert.equal(d.cover.assetId, '');
   assert.equal(d.publish.videoId, '');
 });
+test('自动商品流程从配音走到分镜审核，选用已合成成片后继续剪辑', async t => {
+  const env = await preparedFixture(t, false), { service, id, audio } = env;
+  const draft = service.store.draft(id);
+  draft.mode = 'auto';
+  draft.video.mode = 'product';
+  draft.video.routing = { policy: 'auto' };
+  draft.voice.audioId = '';
+  draft.edit.subtitlesEnabled = false;
+  Object.assign(service.store.data.settings.provider, {
+    ttsProtocol: 'windows',
+    baseUrl: 'http://127.0.0.1:1/contract-only',
+    model: 'contract-only',
+  });
+  audio.speech.request = speechEvidence(speechRequest(draft, speechContext(service.store.data)));
+  let speechCalls = 0;
+  service.providers.speech = async () => { speechCalls++; return audio; };
+  service.store.save();
+  const waitForJob = async jobId => {
+    for (let tries = 0; tries < 100; tries++) {
+      const job = service.store.data.workflowJobs.find(row => row.id === jobId);
+      if (job && !['queued', 'running'].includes(job.status)) return job;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw Error('等待自动化队列超时');
+  };
+  const started = await service.invoke('startWorkflow', { id, mode: 'auto' });
+  const waiting = await waitForJob(started.id);
+  assert.equal(waiting.status, 'awaiting_story_review', waiting.error);
+  assert.match(waiting.phase, /第四步商品宣传/);
+  assert.equal(speechCalls, 1);
+  assert.equal(env.recognitionCalls(), 1);
+  assert.equal(service.store.draft(id).story.productIntroduction.audioId, audio.id);
+  assert.deepEqual(waiting.stages.map(row => row.status), ['succeeded', 'succeeded', 'waiting']);
+  await assert.rejects(service.invoke('startWorkflow', { id, mode: 'auto' }), /先在第四步/);
+  const { episodeId } = await generateAndConfirm(env);
+  const composed = await service.invoke('composeStoryEpisode', { id, episodeId });
+  await service.invoke('useStoryEpisode', { id, episodeId });
+  const selected = service.store.draft(id);
+  assert.equal(selected.productSelection.baseId, composed.material.id);
+  assert.equal(selected.edit.sourceId, composed.material.id);
+  service.renderCover = async () => { throw Error('测试不执行封面渲染'); };
+  const plan = await service.invoke('planWorkflow', { id });
+  assert.equal(plan.stages.find(row => row.key === 'avatar').name, '商品视频');
+  assert.equal(plan.stages.find(row => row.key === 'avatar').action, 'reuse');
+  assert.equal(plan.stages.find(row => row.key === 'render').action, 'generate');
+  const { promise: rendering, resolve: reachedRender } = Promise.withResolvers();
+  service.renderDraft = (input, { signal }) => new Promise((resolve, reject) => {
+    reachedRender(input.edit.sourceId);
+    signal.addEventListener('abort', () => reject(Error('测试在剪辑阶段停止')), { once: true });
+  });
+  const resumed = await service.invoke('startWorkflow', { id, mode: 'auto' });
+  const sourceId = await Promise.race([rendering, waitForJob(resumed.id).then(job => {
+    throw Error(job.error || '恢复后未执行剪辑');
+  })]);
+  assert.equal(sourceId, composed.material.id);
+  await service.invoke('stopWorkflow', { jobId: resumed.id });
+  const stopped = await waitForJob(resumed.id);
+  assert.equal(stopped.status, 'cancelled');
+  assert.equal(stopped.stages.find(row => row.key === 'avatar').status, 'reused');
+  assert.equal(speechCalls, 1);
+});
 test('已交接产品介绍修改上游确认稿后清除剪辑、封面与发布引用', async t => {
   const env = await preparedFixture(t), { service, id } = env;
   const { episodeId } = await generateAndConfirm(env);

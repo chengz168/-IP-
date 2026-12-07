@@ -1,5 +1,5 @@
 <script setup>
-import {inject,ref,computed,nextTick,watch} from 'vue';
+import {inject,provide,ref,shallowRef,computed,nextTick,watch} from 'vue';
 import I from '../components/Icon.vue';
 import WordLimit from '../components/WordLimit.vue';
 import DropdownSelect from '../components/DropdownSelect.vue';
@@ -42,6 +42,7 @@ import {openCaptionSession} from '../caption-edit-session.mjs';
 import {getSubtitleTemplate} from '../../server/subtitle-templates.mjs';
 import {workflowOutputStatus,isWorkflowStatusReady} from '../workflow-output-status.mjs';
 import {moveWorkflowStep} from '../workflow-navigation.mjs';
+import {forwardStepBlocker} from '../workflow-step-gates.mjs';
 import ReferenceAnalysis from '../components/ReferenceAnalysis.vue';
 import ProductStudio from '../components/ProductStudio.vue';
 import CreativePresets from '../components/CreativePresets.vue';
@@ -56,18 +57,19 @@ const captionSession=ref(null);
 function showCaptionEditor(){captionSession.value=openCaptionSession(captionSession.value,d.value);subtitleModal.value=true;}
 const tabs=[['extract','提取文案'],['ref-analysis','视频拆解'],['product','商品宣传'],['brain','IP大脑'],['topic','爆款选题'],['marketing','营销文案']];
 const activeStep=computed(()=>d.value.step||0);
-// 故事/商品流程的“进入网感剪辑”必须绑定当前分集的真实合成结果。
-// 不能仅凭视频资产 ID 放行，否则可能把旧版本或未完成的镜头带入后续剪辑。
-const activeStoryEpisode=computed(()=>{
- const story=d.value.story||{},episodes=Array.isArray(story.episodes)?story.episodes:[];
- return episodes.find(item=>item.id&&item.id===story.activeEpisodeId)||episodes[0]||null;
+// 底部和分镜页内的交接入口共用当前编辑器的分集状态。
+const storyHandoffStatus=shallowRef(null);
+provide('registerStoryHandoffStatus',(draftId,blockedReason)=>{
+ const current={draftId,blockedReason};
+ storyHandoffStatus.value=current;
+ return ()=>{if(storyHandoffStatus.value===current)storyHandoffStatus.value=null;};
 });
 const storyHandoffMode=computed(()=>activeStep.value===3&&['story','product'].includes(d.value.video?.mode));
-const storyHandoffReady=computed(()=>!storyHandoffMode.value||!!activeStoryEpisode.value?.resultId);
 const nextBlockedReason=computed(()=>{
- if(!storyHandoffMode.value||storyHandoffReady.value)return '';
- if(!activeStoryEpisode.value)return '请先完成当前集分镜并合成当前集，再进入网感剪辑。';
- return '请先完成当前集所有镜头并合成当前集，再进入网感剪辑。';
+ if(!storyHandoffMode.value)return '';
+ const current=storyHandoffStatus.value;
+ if(current?.draftId===d.value.id)return current.blockedReason.value;
+ return '请先完成当前视频制作，再进入网感剪辑。';
 });
 const nextDisabled=computed(()=>activeStep.value===6||workflowLocked.value||!!busy.value||stepNavigating.value||!!nextBlockedReason.value);
 const nextActionLabel=computed(()=>{
@@ -88,13 +90,28 @@ const nextActionTitle=computed(()=>{
 });
 const stepNavigating=ref(false);
 const storyStudio=ref(null);
-function goStep(target){return moveWorkflowStep({target,draft:d,save,navigating:stepNavigating,notify,handoff:()=>storyStudio.value?.handoffToEditing()});}
+function goStep(target){
+ const blockForward=typeof forwardStepBlocker==='function'
+  ? forwardStepBlocker
+  : ()=>''; // 兼容独立测试宿主未注入门槛模块，正式构建始终使用真实门槛。
+ return moveWorkflowStep({
+  target,
+  draft:d,
+  state,
+  save,
+  navigating:stepNavigating,
+  notify,
+  blocker:({current,target,draft})=>blockForward({current,target,draft,state:state.value}),
+  handoff:()=>storyStudio.value?.handoffToEditing()
+ });
+}
 const visibleExtractionBatch=ref('');
 const extractionOwnsStatus=computed(()=>batchOwnsOperationStatus({step:activeStep.value,tab:d.value.tab,draftId:d.value.id,batchId:visibleExtractionBatch.value,run:activeRecognition.value,busy:busy.value}));
 const rewritePrompt=computed(()=>resolvePrompt('rewrite',state.value,d.value.template));
 const rewriteTemplate=computed({get:()=>rewritePrompt.value.id,set:id=>d.value.template=id});
 const rewriteOptions=computed(()=>promptsFor('rewrite',state.value).map(p=>({value:p.id,label:p.name})));
 const sourceVideo=computed(()=>d.value.edit.sourceId||d.value.video.assetId);
+const sourceRequirementId=computed(()=>sourceVideo.value?undefined:'edit-source-requirement');
 // 按原版区分字幕识别和剪辑的加载状态，共用已有操作锁阻止重复提交。
 const subtitleGenerating=computed(()=>busy.value==='生成字幕'),videoEditing=computed(()=>busy.value==='剪辑视频');
 watch([()=>d.value.id,sourceVideo],()=>{subtitleModal.value=false;captionSession.value=null;});
@@ -139,7 +156,6 @@ function formatTime(n){return Number(n||0).toFixed(2);}
   <section class="workflow-main workflow-main-full"><nav class="workflow-step-navigation" aria-label="创作步骤"><button v-for="(name,i) in stepNames" :key="i" :class="{active:activeStep===i,completed:i<activeStep,pending:i>activeStep}" :aria-current="activeStep===i?'step':undefined" :aria-label="`${i+1}. ${name}，${i===activeStep?'当前步骤，':''}${stepProgress[i]}`" :title="stepProgress[i]" :disabled="stepNavigating||!!busy||workflowLocked" @click="goStep(i)"><span class="workflow-step-number">{{i+1}}</span><span class="workflow-step-copy"><strong>{{name}}</strong><small>{{stepProgress[i]}}</small></span></button></nav><h2 class="page-title">{{stepNames[activeStep]}}<span v-if="view==='old'" class="subtle">同一任务 · 紧凑视图</span></h2>
     <div v-if="view==='old'" class="legacy-strip"><button v-for="(name,i) in stepNames" :key="i" :class="{active:activeStep===i}" :disabled="stepNavigating" @click="goStep(i)">{{i+1}} {{name}}<small>{{i<2?'文案':i<4?'生成':'制作'}}</small></button></div>
     <section class="stage-body" :class="['stage-'+activeStep,{'stage-story':activeStep===3&&['story','product'].includes(d.video.mode)}]" :inert="workflowLocked">
-      <WorkflowModels :step="activeStep"/>
       <template v-if="activeStep===0"><div class="segmented main-tabs"><button v-for="[id,label] in tabs" :key="id" :class="{active:d.tab===id}" @click="d.tab=id">{{label}}</button></div>
         <ExtractionPanel v-if="d.tab==='extract'" @batch-visible="visibleExtractionBatch=$event"/>
 
@@ -151,11 +167,28 @@ function formatTime(n){return Number(n||0).toFixed(2);}
       <template v-else-if="activeStep===1"><CreativePresets stage="rewrite"/><article class="card rewrite-config"><h3>改写配置</h3><div class="rewrite-controls"><label>写作提示词<DropdownSelect v-model="rewriteTemplate" aria-label="写作提示词" variant="rewrite" :options="rewriteOptions"/></label><WordLimit v-model="d.wordLimit" :actual-text="d.rewrite" label="字数" variant="rewrite"/><button class="primary" :disabled="!!busy" @click="textAction('rewrite')"><I name="PencilLine"/>改写文案</button><button class="warm" :disabled="!!busy||!d.rewrite" @click="textAction('legal')"><I name="ShieldCheck"/>AI法务</button></div><p v-if="rewritePrompt.source?.kind==='reference-visible'" class="rewrite-prompt-note">按上方指定字数扩写或精简，优先于模板默认长度。字数含标点；不新增未经确认的产品参数。</p><label class="rewrite-requirements">改写要求（选填）<textarea v-model="d.rewriteRequirements" aria-label="改写要求" rows="2" placeholder="例如：面向餐饮店老板，工厂实拍口吻，讲清板面、厚度和清理细节。" maxlength="4000"></textarea></label></article><div class="two-columns rewrite-columns"><article class="card text-card"><h3>原文案</h3><textarea v-model="d.sourceText" class="large-text" aria-label="改写原文案" placeholder="输入原文案"></textarea><span class="word-count">{{d.sourceText.length}} 字</span></article><article class="card text-card"><div class="card-heading"><h3>改写内容</h3><button class="text-button" @click="confirmCopy">确认使用</button></div><textarea v-model="d.rewrite" class="large-text" aria-label="改写内容" placeholder="模型生成的文案将在这里显示，也可以手动编辑"></textarea><span class="word-count">{{d.rewrite.length}} 字</span></article></div></template>
       <VoicePanel v-else-if="activeStep===2" @choose="(kind,assign,title)=>choose(kind,assign,title)" @generate="generate('speech','voice.audioId')" @translate="textAction('translate')"/>
       <VideoPanel ref="storyStudio" v-else-if="activeStep===3" @choose="(kind,assign,title)=>choose(kind,assign,title)" @generate="generate('avatar','video.assetId')"/>
-      <template v-else-if="activeStep===4"><div class="source-bar"><div class="edit-source-description"><small>视频源</small><div class="edit-source-file"><strong :title="currentAsset?.name">{{currentAsset?.name||'自动使用上一步数字人视频或手动选择'}}</strong><button class="pill" title="更换视频后，原字幕会保留到字幕历史" @click="choose('video',selectVideoSource,'选择剪辑视频')">修改</button></div></div><div class="edit-source-actions"><button :disabled="!!busy||!sourceVideo" :aria-busy="subtitleGenerating" @click="transcribe"><I v-if="subtitleGenerating" name="LoadingOutlined" :size="14"/>{{subtitleGenerating?'生成字幕中...':'生成字幕'}}</button><button :disabled="!!busy||!sourceVideo" @click="openSubtitleEditor">编辑字幕</button><button class="primary" :disabled="!!busy||!sourceVideo" :aria-busy="videoEditing" @click="generate('render','edit.resultId')"><I v-if="videoEditing" name="LoadingOutlined" :size="14"/>{{videoEditing?'剪辑中...':'剪辑视频'}}</button></div></div><div class="edit-columns"><EditModuleNav v-model="editTab" :title-summary="titleSummary" :subtitle-summary="subtitleSummary"/><article class="card edit-controls"><template v-if="editTab==='params'"><h3>音视频参数</h3><p class="edit-parameter-summary">{{d.edit.volume.toFixed(1)}} 人声 · {{d.edit.speed.toFixed(2)}}x</p><label class="edit-parameter-row"><span>人声音量</span><input v-model.number="d.edit.volume" aria-label="人声音量" type="range" min="0" max="3" step="0.05"/><output>{{d.edit.volume.toFixed(1)}}</output></label><label class="edit-parameter-row"><span>BGM音量</span><input v-model.number="d.edit.bgmVolume" aria-label="BGM音量" type="range" min="0" max="1" step="0.01"/><output>{{d.edit.bgmVolume.toFixed(1)}}</output></label><label class="edit-parameter-row"><span>视频倍速</span><select v-model.number="d.edit.speed" aria-label="视频倍速"><option v-for="speed in [0.5,0.75,1,1.25,1.5,2]" :key="speed" :value="speed">{{speed}}x</option><option v-if="![0.5,0.75,1,1.25,1.5,2].includes(d.edit.speed)" :value="d.edit.speed">{{d.edit.speed}}x</option></select><output>{{d.edit.speed}}x</output></label><label class="check-row edit-cut-row"><input v-model="d.edit.cutSilence" type="checkbox"/><span>智能剪气口</span><small>自动移除静音片段，增强短视频节奏</small></label><template v-if="d.edit.cutSilence"><label>静音阈值 {{d.edit.silenceThreshold}} dB<input v-model.number="d.edit.silenceThreshold" type="range" min="-80" max="-10" step="1"/></label><div class="two-fields"><label>最短静音（秒）<input v-model.number="d.edit.silenceMinimum" type="number" min="0.1" max="3" step="0.05"/></label><label>两侧保留（秒）<input v-model.number="d.edit.silencePadding" type="number" min="0" max="0.4" step="0.01"/></label></div><button :disabled="!!busy||!sourceVideo" @click="analyzeSilence">检测气口并预估时长</button><p v-if="silenceReport" class="hint">上次检测：裁掉{{silenceReport.removedDuration.toFixed(2)}}秒，保留{{silenceReport.keep.length}}段。渲染时按当前参数重新检测。</p></template><p class="hint">剪气口同步裁切画面和音轨，字幕按裁切结果调整时间。原视频保留在素材库。</p></template><TitlePanel v-else-if="editTab==='title'"/><SubtitlePanel v-else-if="editTab==='subtitles'" @import="choose('text',importCaption,'导入SRT字幕')" @timeline="openSubtitleEditor"/><NamecardPanel v-else-if="editTab==='card'"/><BgmPanel v-else-if="editTab==='bgm'"/><template v-else-if="editTab==='sfx'"><h3>{{editTab==='bgm'?'背景音乐':'音效'}}</h3><button class="secondary full" @click="choose('audio',a=>d.edit[editTab+'Id']=a.id,'选择音频素材')"><I name="Music"/>选择音频</button><p class="hint">{{state.assets.find(a=>a.id===d.edit[editTab+'Id'])?.name||'未选择音频'}}</p><label v-if="editTab==='bgm'">背景音量 {{d.edit.bgmVolume}}<input v-model.number="d.edit.bgmVolume" type="range" min="0" max="1" step="0.01"/></label></template><PipPanel v-else @custom="openPip" @choose="choose('visual',a=>d.edit.pipId=a.id,'选择画中画视频或图片')"/></article><EditPreview/></div></template>
+      <template v-else-if="activeStep===4">
+       <div class="source-bar">
+        <div class="edit-source-description">
+         <small>视频源</small>
+         <div class="edit-source-file">
+          <strong :title="currentAsset?.name">{{currentAsset?.name||'暂无视频'}}</strong>
+          <button class="pill" :title="sourceVideo?'更换视频后，原字幕会保留到字幕历史':undefined" @click="choose('video',selectVideoSource,'选择剪辑视频')">{{sourceVideo?'修改':'选择视频'}}</button>
+         </div>
+         <span v-if="!sourceVideo" id="edit-source-requirement" class="hint source-caption-hint">选择视频后，即可生成字幕、编辑字幕或剪辑视频。</span>
+        </div>
+        <div class="edit-source-actions">
+         <button :disabled="!!busy||!sourceVideo" :aria-describedby="sourceRequirementId" :aria-busy="subtitleGenerating" @click="transcribe"><I v-if="subtitleGenerating" name="LoadingOutlined" :size="14"/>{{subtitleGenerating?'生成字幕中...':'生成字幕'}}</button>
+         <button :disabled="!!busy||!sourceVideo" :aria-describedby="sourceRequirementId" @click="openSubtitleEditor">编辑字幕</button>
+         <button class="primary" :disabled="!!busy||!sourceVideo" :aria-describedby="sourceRequirementId" :aria-busy="videoEditing" @click="generate('render','edit.resultId')"><I v-if="videoEditing" name="LoadingOutlined" :size="14"/>{{videoEditing?'剪辑中...':'剪辑视频'}}</button>
+        </div>
+       </div>
+       <div class="edit-columns"><EditModuleNav v-model="editTab" :title-summary="titleSummary" :subtitle-summary="subtitleSummary"/><article class="card edit-controls"><template v-if="editTab==='params'"><h3>音视频参数</h3><p class="edit-parameter-summary">{{d.edit.volume.toFixed(1)}} 人声 · {{d.edit.speed.toFixed(2)}}x</p><label class="edit-parameter-row"><span>人声音量</span><input v-model.number="d.edit.volume" aria-label="人声音量" type="range" min="0" max="3" step="0.05"/><output>{{d.edit.volume.toFixed(1)}}</output></label><label class="edit-parameter-row"><span>BGM音量</span><input v-model.number="d.edit.bgmVolume" aria-label="BGM音量" type="range" min="0" max="1" step="0.01"/><output>{{d.edit.bgmVolume.toFixed(1)}}</output></label><label class="edit-parameter-row"><span>视频倍速</span><select v-model.number="d.edit.speed" aria-label="视频倍速"><option v-for="speed in [0.5,0.75,1,1.25,1.5,2]" :key="speed" :value="speed">{{speed}}x</option><option v-if="![0.5,0.75,1,1.25,1.5,2].includes(d.edit.speed)" :value="d.edit.speed">{{d.edit.speed}}x</option></select><output>{{d.edit.speed}}x</output></label><label class="check-row edit-cut-row"><input v-model="d.edit.cutSilence" type="checkbox"/><span>智能剪气口</span><small>自动移除静音片段，增强短视频节奏</small></label><template v-if="d.edit.cutSilence"><label>静音阈值 {{d.edit.silenceThreshold}} dB<input v-model.number="d.edit.silenceThreshold" type="range" min="-80" max="-10" step="1"/></label><div class="two-fields"><label>最短静音（秒）<input v-model.number="d.edit.silenceMinimum" type="number" min="0.1" max="3" step="0.05"/></label><label>两侧保留（秒）<input v-model.number="d.edit.silencePadding" type="number" min="0" max="0.4" step="0.01"/></label></div><button :disabled="!!busy||!sourceVideo" @click="analyzeSilence">检测气口并预估时长</button><p v-if="silenceReport" class="hint">上次检测：裁掉{{silenceReport.removedDuration.toFixed(2)}}秒，保留{{silenceReport.keep.length}}段。渲染时按当前参数重新检测。</p></template><p class="hint">剪气口同步裁切画面和音轨，字幕按裁切结果调整时间。原视频保留在素材库。</p></template><TitlePanel v-else-if="editTab==='title'"/><SubtitlePanel v-else-if="editTab==='subtitles'" @import="choose('text',importCaption,'导入SRT字幕')" @timeline="openSubtitleEditor"/><NamecardPanel v-else-if="editTab==='card'"/><BgmPanel v-else-if="editTab==='bgm'"/><template v-else-if="editTab==='sfx'"><h3>{{editTab==='bgm'?'背景音乐':'音效'}}</h3><button class="secondary full" @click="choose('audio',a=>d.edit[editTab+'Id']=a.id,'选择音频素材')"><I name="Music"/>选择音频</button><p class="hint">{{state.assets.find(a=>a.id===d.edit[editTab+'Id'])?.name||'未选择音频'}}</p><label v-if="editTab==='bgm'">背景音量 {{d.edit.bgmVolume}}<input v-model.number="d.edit.bgmVolume" type="range" min="0" max="1" step="0.01"/></label></template><PipPanel v-else @custom="openPip" @choose="choose('visual',a=>d.edit.pipId=a.id,'选择画中画视频或图片')"/></article><EditPreview/></div></template>
       <CoverEditor ref="coverEditor" v-else-if="activeStep===5" @choose="(kind,assign,title)=>choose(kind,assign,title)"/>
       <template v-else><PublishPanel @choose="(kind,assign,title)=>choose(kind,assign,title)" @export="exportPack"/><ProductionReview :key="d.id"/></template>
+      <WorkflowModels :key="`workflow-models-${activeStep}`" :step="activeStep"/>
     </section>
-    <WorkflowStatus/><footer class="workflow-footer"><div class="progress-track"><div :style="{width:((activeStep+1)/7*100)+'%'}"></div></div><div class="footer-actions"><button class="previous" :disabled="activeStep===0||stepNavigating" @click="goStep(activeStep-1)">上一步</button><OperationStatus v-if="(busy||activeRecognition)&&!extractionOwnsStatus" inline/><div v-else class="step-status" :class="{ready:isWorkflowStatusReady(status)}"><span></span>{{status}}<small v-if="activeStep<2">{{(d.rewrite||d.sourceText).slice(0,40)}}</small><small v-if="nextBlockedReason" class="next-blocked-reason">{{nextBlockedReason}}</small></div><button class="primary next" :disabled="nextDisabled" :title="nextActionTitle" :aria-label="nextBlockedReason?nextActionLabel+'：'+nextBlockedReason:nextActionLabel" @click="next">{{nextActionLabel}}</button></div></footer>
+    <WorkflowStatus/><footer class="workflow-footer"><div class="progress-track"><div :style="{width:((activeStep+1)/7*100)+'%'}"></div></div><div class="footer-actions"><button class="previous" :disabled="activeStep===0||stepNavigating" @click="goStep(activeStep-1)">上一步</button><OperationStatus v-if="(busy||activeRecognition)&&!extractionOwnsStatus" inline/><div v-else class="step-status" :class="{ready:isWorkflowStatusReady(status)}"><span></span>{{status}}<small v-if="activeStep<2" :title="d.rewrite||d.sourceText">{{(d.rewrite||d.sourceText).slice(0,40)}}</small><small v-if="nextBlockedReason" class="next-blocked-reason">{{nextBlockedReason}}</small></div><button class="primary next" :disabled="nextDisabled" :title="nextActionTitle" :aria-label="nextBlockedReason?nextActionLabel+'：'+nextBlockedReason:nextActionLabel" @click="next">{{nextActionLabel}}</button></div></footer>
   </section>
   <AssetPicker v-if="picker" :kind="picker.kind" :title="picker.title" @close="picker=null" @select="selected"/>
   <PipEditor v-if="pipModal" :key="d.id+sourceVideo" :captions="d.edit.captions" :saving="pipSaving" @close="pipModal=false" @confirm="confirmPip"/>
@@ -168,4 +201,5 @@ function formatTime(n){return Number(n||0).toFixed(2);}
 .step-status>span{flex:0 0 auto}
 .next-blocked-reason{flex-basis:100%;color:#ffc2b8;line-height:1.25;text-align:center}
 .next:disabled{filter:saturate(.55)}
+.stage-body>.workflow-models{margin-top:18px}
 </style>

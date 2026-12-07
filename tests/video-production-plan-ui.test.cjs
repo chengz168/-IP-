@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),{computed,ref,watch}=require('vue');
 const {parse,compileScript,compileStyle,compileTemplate}=require('@vue/compiler-sfc');
+const {videoRouteConfirmationReason}=require('../server/video-route-confirmation.mjs');
 const filename=path.resolve(__dirname,'../src/components/VideoPanel.vue');
 const {descriptor,errors}=parse(fs.readFileSync(filename,'utf8'),{filename});
 const compiled=compileScript(descriptor,{id:'video-production-plan-ui'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
@@ -15,7 +16,7 @@ function fixture(options={}){
  const save=async()=>{events.push('save');if(options.save)await options.save(draft);};
  const studio={draft,state,busy,workflowLocked,save,navigate(){},notify:(...message)=>events.push(message),act:async(label,work)=>{if(busy.value||workflowLocked.value)return;busy.value=label;try{await save();return await work();}catch(error){events.push(['error',error.message]);return undefined;}finally{busy.value='';}}};
  const call=async(action,payload)=>{calls.push({action,payload});events.push(action);return options.call?options.call({draft,state,action,payload}):{plan:plan(),stale:false};};
- const component=new Function('computed','inject','onBeforeUnmount','ref','watch','call','shotInputSignature','shotTotal',...componentNames,compiled)(computed,()=>studio,callback=>{leave=callback;},ref,watch,call,()=>'',()=>0,...componentNames.map(()=>({})));
+ const component=new Function('computed','inject','onBeforeUnmount','ref','watch','call','shotInputSignature','shotTotal','videoRouteConfirmationReason',...componentNames,compiled)(computed,()=>studio,callback=>{leave=callback;},ref,watch,call,()=>'',()=>0,videoRouteConfirmationReason,...componentNames.map(()=>({})));
  const vm=component.setup({}, {expose(){},emit(){}});
  return {vm,draft,state,busy,workflowLocked,calls,events,unmount:()=>leave()};
 }
@@ -40,6 +41,16 @@ test('制作要求独立保存后识别，结果不会直接覆盖草稿',async(
  const {vm,draft,calls,events}=fixture();const originalText=draft.value.finalText;
  await vm.identifyProduction();assert.deepEqual(calls,[{action:'planVideo',payload:{id:'draft'}}]);assert(events.indexOf('save')<events.indexOf('planVideo'));
  assert.equal(draft.value.finalText,originalText);assert.equal(draft.value.video.mode,'single');assert.equal(draft.value.video.productionInstruction,'使用动画搭配旁白');assert.equal(draft.value.video.productionPlan,undefined);assert.match(vm.planNotice.value,/已更新制作建议/);assert.equal(vm.planning.value,false);
+});
+
+test('低置信度时明确选择制作方式并保存，保存失败恢复待确认',async()=>{
+ const f=fixture({save:async draft=>{assert.equal(draft.value.video.mode,'story');assert.equal(draft.value.video.routing.policy,'manual');}});
+ assert.match(f.vm.generationReason.value,/选择制作方式/);
+ await f.vm.manualRouting('story');
+ assert.equal(f.vm.confirmationReason.value,'');assert.deepEqual(f.events,['save']);
+ const failed=fixture({save:async()=>{throw Error('草稿保存失败');}});
+ await failed.vm.manualRouting('multi');
+ assert.equal(failed.draft.value.video.mode,'single');assert.deepEqual(failed.draft.value.video.shots,[]);assert.match(failed.vm.confirmationReason.value,/选择制作方式/);
 });
 
 test('手动模式只保存独立制作要求，不调用识别、不改变制作方式',async()=>{
@@ -86,4 +97,18 @@ test('保存和IPC错误显示真实原因，释放锁且保留制作要求',asy
 
 test('规则回退准确提示为规则建议，不写语义识别或质量通过',async()=>{
  const f=fixture({call:async()=>({plan:{...plan(),status:'fallback'},stale:false})});await f.vm.identifyProduction();assert.match(f.vm.planNotice.value,/规则/);assert.doesNotMatch(f.vm.planNotice.value,/质量.*通过|语义识别完成/);
+});
+
+test('驱动音频登记ID但素材缺失或类型不符时禁止生成视频',()=>{
+ const missing=fixture();
+ missing.draft.value.video.routing.policy='manual';
+ missing.draft.value.video.avatarId='avatar';
+ missing.draft.value.voice.audioId='missing-audio';
+ assert.match(missing.vm.generationReason.value,/驱动音频/);
+ const wrongType=fixture();
+ wrongType.draft.value.video.routing.policy='manual';
+ wrongType.draft.value.video.avatarId='avatar';
+ wrongType.draft.value.voice.audioId='image-asset';
+ wrongType.state.value.assets=[{id:'image-asset',type:'image'}];
+ assert.match(wrongType.vm.generationReason.value,/驱动音频/);
 });

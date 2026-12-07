@@ -5,7 +5,9 @@ const realTest=(name,fn)=>test(name,{skip:![ffmpeg,ffprobe,python].every(file=>f
 const digest=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 function command(file,args){const result=spawnSync(file,args,{windowsHide:true,encoding:'utf8'});assert.equal(result.status,0,result.stderr);return result.stdout;}
 function fixture(t,{rotatedVfr=false}={}){
- const directory=fs.mkdtempSync(path.join(os.tmpdir(),'avatar-appearance-test-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'avatar-appearance-test-'));
+ // Windows 可能在子进程退出后短暂持有夹具目录，有限重试并保留最终错误。
+ t.after(()=>fs.promises.rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
  const source=path.join(directory,'source.mp4'),base=path.join(directory,'base.mp4');
  command(ffmpeg,['-v','error','-n','-f','lavfi','-i','testsrc2=size=96x128:rate=8:duration=1','-f','lavfi','-i','sine=frequency=440:sample_rate=44100:duration=1',...(rotatedVfr?['-vf',"select='not(eq(n,3))'",'-fps_mode','vfr']:[]),'-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',rotatedVfr?base:source]);
  if(rotatedVfr)command(ffmpeg,['-v','error','-n','-display_rotation:v:0','-90','-i',base,'-map','0','-c','copy',source]);
@@ -90,6 +92,27 @@ realTest('同库人物优化互斥，预取消任务不登记资产',async t=>{
 realTest('处理过程中停止等待工作器退出，无资产登记并回收临时目录',async t=>{
  const f=fixture(t),controller=new AbortController();await assert.rejects(processAvatarAppearance(f.store,f.media,input(f.avatar),{signal:controller.signal,local:()=>controller.abort()}),/已取消/);
  assert.deepEqual(f.store.data,f.before);assert.deepEqual(fs.readFileSync(f.store.file),f.disk);assert.deepEqual(fs.readdirSync(f.store.outputDir()),[]);assert.equal(digest(f.source.path),f.hash);
+});
+
+if(process.platform==='win32')realTest('取消人物优化后短时 EPERM 可恢复，临时目录被清理且不产生告警',async t=>{
+ const f=fixture(t),controller=new AbortController(),remove=fs.rmSync;
+ let ownedDirectory,blocked=false;
+ fs.rmSync=function(target,options){
+  if(target===ownedDirectory&&options?.recursive&&!blocked){
+   blocked=true;
+   throw Object.assign(Error('模拟进程退出后目录暂时被占用'),{code:'EPERM'});
+  }
+  return remove.call(this,target,options);
+ };
+ try{
+  await assert.rejects(processAvatarAppearance(f.store,f.media,input(f.avatar),{
+   signal:controller.signal,local:({directory})=>{ownedDirectory=directory;controller.abort();}
+  }),/已取消/);
+ }finally{fs.rmSync=remove;}
+ assert.equal(blocked,true);
+ assert.deepEqual(fs.readdirSync(f.store.outputDir()),[]);
+ assert.equal(fs.existsSync(path.join(f.store.root,'avatar-appearance-cleanup-warnings.jsonl')),false);
+ assert.deepEqual(fs.readFileSync(f.store.file),f.disk);
 });
 
 test('停止等待本次子进程树退出后才结束',async t=>{

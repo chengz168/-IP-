@@ -41,6 +41,17 @@ test('连续发布文案采集期间接受事件循环中的停止请求',async 
  assert.equal(run.status,'cancelled');assert.equal(run.checkpoint.profileCollection.discoveredPosts.length,44);
  assert(run.checkpoint.profileCollection.attemptedCount<44);assert.equal(s.store.data.brains.length,0);
 });
+
+test('作品开始提取后取消会保留当前作品定位',async t=>{
+ const {s,d,profile,browser}=fixture(t,4);d.brain.profileSource='audio';s.store.save();
+ profile.posts[0].kind='video';
+ s.extractReferenceSource=async()=>{s.runtime.cancel(s.store.data.runs[0].id);throw Error('请求已停止');};
+ browser.collectProfile=async(_url,{onPage})=>{await onPage(profile);return profile;};
+ await assert.rejects(s.invoke('brainStudy',{id:d.id}));
+ const current=s.store.data.runs[0].checkpoint.profileCollection.currentPost;
+ assert.equal(current.status,'cancelled');
+ assert.match(current.url,/douyin\.com\/video\//);
+});
 test('全量不接受模型伪造摘录，旧成功批次保存用于重试',async t=>{
  const {s,d}=fixture(t);s.providers.text=async()=>({text:JSON.stringify({...analysis,evidence:[{quote:'凭空捏造不在原文的摘录',point:'不存在'}]})});await assert.rejects(s.invoke('brainStudy',{id:d.id}),/摘录不在原样本/);assert.equal(s.store.data.brains.length,0);assert.equal(s.store.data.runs[0].checkpoint.profileCollection.samples.length,28);
 });

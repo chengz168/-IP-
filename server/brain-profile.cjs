@@ -50,13 +50,27 @@ class BrainProfile{
     // 发布文案处理没有网络等待，逐条让出事件循环，保证界面与停止请求能及时响应。
     await new Promise(resolve=>setImmediate(resolve));
     ctx.signal.throwIfAborted();if(scope!=='all'&&collection.samples.length>=requestedCount)break;
+    collection.currentPost={
+     index:index+1,
+     total:candidates.length,
+     id:post.id||'',
+     title:post.title||'未命名作品',
+     url:post.url||'',
+     status:'processing',
+     startedAt:new Date().toISOString()
+    };
+    checkpoint();
     collection.attemptedCount++;ctx.progress(8+index/candidates.length*58,`正在提取账号作品 ${collection.attemptedCount}/${candidates.length}，已取得 ${collection.samples.length} 条文案`);
     try{
      if(basis==='caption'){
       const published=String(post.caption||'').trim();if(published.length<(scope==='all'?1:20))throw Error(scope==='all'?'该作品没有公开发布文案':'公开发布文案不足20字，已跳过');
       if(scope==='all'&&post.captionTruncated)throw Error('该作品发布文案被页面截断，未作为完整文案接受');
       const reused=history(store).find(run=>{const c=collectionOf(run);return c?.basis==='caption'&&c.profile?.id===profile.id&&c.samples?.some(s=>s.url===post.url&&s.text===published);});
-      collection.samples.push({title:post.title,text:published,url:post.url,kind:'profile-caption',...(reused?{reusedRunId:reused.id}:{}),publication:{profileId:profile.id,author:profile.name,observedAt:profile.observedAt,basis:'public-profile-post-list',truncated:post.captionTruncated===true,...(post.previouslyDiscovered?{previouslyDiscovered:true}:{})}});continue;
+      collection.samples.push({title:post.title,text:published,url:post.url,kind:'profile-caption',...(reused?{reusedRunId:reused.id}:{}),publication:{profileId:profile.id,author:profile.name,observedAt:profile.observedAt,basis:'public-profile-post-list',truncated:post.captionTruncated===true,...(post.previouslyDiscovered?{previouslyDiscovered:true}:{})}});
+      collection.currentPost.status='succeeded';
+      collection.currentPost.finishedAt=new Date().toISOString();
+      checkpoint();
+      continue;
      }
      if(post.kind==='note')throw Error('图文作品没有可核验的视频音轨，可选择发布文案分析');
      let source=await this.cached(post,configuration,ctx,lock);
@@ -71,7 +85,9 @@ class BrainProfile{
       source={title:post.title,text:transcription.text,url:post.url,kind:'profile-video',assetId:media.assetId,media:{sha256:media.sha256,duration:value.duration,identity:media.identity,transcription}};
      }
      collection.samples.push(source);
-    }catch(error){ctx.signal.throwIfAborted();if(error.unknown)throw error;collection.failed.push({url:post.url,title:post.title,error:error.message});}
+     collection.currentPost.status='succeeded';
+     collection.currentPost.finishedAt=new Date().toISOString();
+    }catch(error){ctx.signal.throwIfAborted();if(error.unknown)throw error;collection.failed.push({url:post.url,title:post.title,error:error.message});collection.currentPost.status='failed';collection.currentPost.error=error.message;collection.currentPost.finishedAt=new Date().toISOString();}
     finally{collection.successCount=collection.samples.length;checkpoint();}
    }
    ctx.signal.throwIfAborted();collection.successCount=collection.samples.length;collection.complete=scope==='all'?profile.discovery?.complete===true&&collection.successCount===posts.length&&collection.failed.length===0:collection.successCount===requestedCount;collection.completedAt=new Date().toISOString();collection.phase='analyzing';checkpoint();
@@ -79,7 +95,15 @@ class BrainProfile{
    if(sample.length<80)throw Error(`已读取账号“${profile.name}”，但有效文案不足80字（成功${collection.samples.length}条，失败${collection.failed.length}条）。${collection.failed[0]?.error||'可导入本地文案或视频样本继续'}。未保存已学习档案。`);
    if(scope!=='all'&&sample.length>30000)throw Error('作品样本超过30000字，请改用浅度学习或全部公开作品的分批分析');
    return {name:profile.name,url:profile.url,sample,sources:collection.samples,collection,configuration,release};
-  }catch(error){release();throw error;}
+  }catch(error){
+   if(ctx.signal.aborted&&collection.currentPost?.status==='processing'){
+    collection.currentPost.status='cancelled';
+    collection.currentPost.finishedAt=new Date().toISOString();
+    collection.currentPost.error='用户已停止本次主页解析';
+    checkpoint();
+   }
+   release();throw error;
+  }
  }
  async unchanged(collected,ctx){
   if(this.configuration()!==collected.configuration)return false;

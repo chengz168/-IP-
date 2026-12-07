@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {StoryGenerator,referenceVideoPrompt,DEFAULT_CHECKPOINT,DEFAULT_H3,DEFAULT_REFERENCE_H3,REFERENCE_H3_LORA}=require('../server/story-generator.cjs');
 const {StoryStudio}=require('../server/story-studio.cjs');
 const {assetInput,hash}=require('../server/story-contract.cjs');
@@ -32,7 +32,11 @@ function fixture(t){
  });
  generator.probe=async()=>({streams:[{codec_type:'video',width:768,height:1344}]});
  const uploaded=[];
- generator.comfy.upload=async(_base,file)=>{uploaded.push(path.basename(file));return {subfolder:'test-refs',name:path.basename(file)};};
+ generator.comfy.upload=async(_base,file)=>{
+  const name=path.basename(file),sha256=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  uploaded.push(name);
+  return {subfolder:'test-refs',name,type:'input',sha256};
+ };
  generator.preparePrimary=async ref=>ref.path;
  return {generator,references,story,uploaded};
 }

@@ -66,7 +66,8 @@ test('提示词专家面板只渲染归一化白名单并编译模板',()=>{
  const template=descriptor.template.content;
  assert.deepEqual(sfc.compileTemplate({id:'prompt-expert-model-evidence',filename,source:template}).errors,[]);
  for(const field of ['record.modelEvidence.submission.model','record.modelEvidence.submission.stateLabel','call.capabilityLabel','call.model','call.phaseLabel','call.returnedModel'])assert(template.includes(field));
+ for(const field of ['record.executionReceipt.model','record.executionReceipt.protocol','record.executionReceipt.requestId','record.executionReceipt.requestHash','record.executionReceipt.promptHash','record.executionReceipt.outputHash','record.executionReceipt.promptCompilerVersion','record.executionReceipt.skillSources'])assert(template.includes(field));
  assert.match(template,/record\.stage==='voice'\?'模型':'计划模型'/);
  assert.match(template,/不代表已核验服务端实际使用的物理权重/);
- for(const field of ['record.remote','record.checkpoint','record.modelEvidence.submission.baseUrl','record.modelEvidence.submission.apiKey'])assert(!template.includes(field));
+ for(const field of ['record.remote','record.checkpoint','record.modelEvidence.submission.baseUrl','record.modelEvidence.submission.apiKey','record.executionReceipt.rawPrompt','record.executionReceipt.apiKey'])assert(!template.includes(field));
 });

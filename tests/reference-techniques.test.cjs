@@ -72,6 +72,34 @@ test('真实文本请求注入候选及版本，法务、取证和图像视频�
  assert.match(message,/对标制作技巧候选/);assert.match(message,/当前要求、事实/);assert.ok(message.includes(entry.id));assert.equal(run.techniqueLearning.snapshot.entries[0].revision,1);assert.equal(run.techniqueLearning.applications[0].channel,'text-planning-request');assert.equal(run.checkpoint.modelCalls[0].model,'isolated-local-model');
  for(const type of ['legal','translate','title','reference-analysis','story-image','story-video','story-compose']){await plan(f,type);assert.equal(f.s.requests.at(-1).messages[1].content,'继续创作',type);}
 });
+test('独立任务仅匹配成片验证通过的技巧，并区分成功、失败和普通请求',async t=>{
+ const f=fixture(t),{entry,run}=await learn(f);
+ const draft=await f.s.invoke('newDraft');
+ Object.assign(draft,{sourceText:'家庭路由器安装教程：准备网线，按步骤连接路由器，打开手机设置，最后检查网络是否连通。'});
+ assert.equal(freezeTechniques(f.s.store.data,{type:'rewrite',snapshot:draft,parameters:{}}).entries.length,0);
+ assert.equal(freezeTechniques(f.s.store.data,{type:'rewrite',snapshot:draft,parameters:{sourceRunId:run.id}}).entries.length,1);
+ await plan(f);
+ const result=video(f),state=await review(f,entry,result.run,result.asset),validated=state.entries[0];
+ await assert.rejects(review(f,validated,result.run,result.asset),/已记录/);
+ let attempts=0;
+ const originalRequest=f.s.providers.request;
+ f.s.providers.request=async(...args)=>{
+  if(++attempts===1)throw Error('隔离模型未响应');
+  return originalRequest(...args);
+ };
+ await f.s.runtime.run('rewrite',draft.id,{},async ctx=>{
+  await assert.rejects(f.realText('约束','发起第一次创作',ctx),/未响应/);
+  await f.realText('约束','执行普通文本任务',{...ctx,techniqueLearning:undefined});
+  return f.realText('约束','重新发起创作',ctx);
+ });
+ const {history}=await f.s.invoke('referenceTechniquesState',{id:draft.id,stage:'rewrite'});
+ assert.equal(history.length,1);
+ assert.equal(history[0].applications.length,2);
+ assert.deepEqual(history[0].modelCalls.map(({phase,model,returnedModel,referenceTechniques})=>({phase,model,returnedModel,referenceTechniques})),[
+  {phase:'failed',model:'isolated-local-model',returnedModel:undefined,referenceTechniques:{stage:'rewrite',entries:[{id:validated.id,revision:validated.revision}]}},
+  {phase:'returned',model:'isolated-local-model',returnedModel:'returned-local-model',referenceTechniques:{stage:'rewrite',entries:[{id:validated.id,revision:validated.revision}]}}
+ ]);
+});
 test('停用仅影响新任务，旧调用的候选内容和版本保持冻结',async t=>{
  const f=fixture(t),{entry}=await learn(f),run=await plan(f),original=structuredClone(run.techniqueLearning);
  await f.s.invoke('updateReferenceTechniques',{revision:f.s.store.data.referenceTechniques.revision,enabled:false});await plan(f);assert.doesNotMatch(f.s.requests.at(-1).messages[1].content,/对标制作技巧候选/);assert.deepEqual(run.techniqueLearning,original);
@@ -83,14 +111,72 @@ test('任务途中停用不能改变已冻结的版本，下一任务才停止�
  const pending=f.s.runtime.run('rewrite',f.d.id,{},async ctx=>{start();await wait;return f.s.providers.text('约束','继续创作',ctx);});await ready;
  await f.s.invoke('updateReferenceTechniques',{revision:f.s.store.data.referenceTechniques.revision,enabled:false});release();await pending;assert.match(f.s.requests.at(-1).messages[1].content,/对标制作技巧候选/);await plan(f);assert.doesNotMatch(f.s.requests.at(-1).messages[1].content,/对标制作技巧候选/);
 });
+test('分镜规划发送采样支持的开头和结尾方法，关闭开关后不发送',async t=>{
+ const f=fixture(t,{visual:true});
+ const value=analysis();
+ value.hook={kind:'整体展示',explanation:'先展示完整设备和场景，禁止传入原片私有标记甲乙丙。',basis:'visual',quote:'',visualSamples:[0]};
+ value.ending={explanation:'以特写说明局部细节，最后检查结果。',basis:'visual',quote:'',visualSamples:[1]};
+ f.collected.visual.observations.push({time:9,description:'原片私有标记甲乙丙'});
+ f.s.providers.text=async()=>({text:JSON.stringify(value),model:'fixture-analysis'});
+ const {entry,run:report}=await learn(f);
+ const route={sourceRunId:report.id,creativePreset:{stage:'shots',enabled:true,id:entry.presetId,contentProfile:{type:entry.profileType,confidence:'high'}}};
+ const withSkill=await plan(f,'story-split-shots',route);
+ const prompt=f.s.requests.at(-1).messages[1].content;
+ assert.match(prompt,/"position":"opening"/u);
+ assert.match(prompt,/"position":"ending"/u);
+ assert.match(prompt,/局部/u);
+ assert.doesNotMatch(prompt,/原片私有标记甲乙丙/u);
+ assert.deepEqual(withSkill.checkpoint.modelCalls[0].referenceTechniques.entries,[{id:entry.id,revision:entry.revision}]);
+ await f.s.invoke('updateReferenceTechniques',{revision:f.s.store.data.referenceTechniques.revision,enabled:false});
+ const without=await plan(f,'story-split-shots',route);
+ assert.equal(f.s.requests.at(-1).messages[1].content,'继续创作');
+ assert.equal(without.checkpoint.modelCalls[0].referenceTechniques,undefined);
+});
+test('有采样但无画面结构的历史候选不占用分镜匹配名额，也不会记录空调用',async t=>{
+ const f=fixture(t,{visual:true}),{entry,run:report}=await learn(f);
+ assert.equal(entry.visualPlanning.structure.length,0);
+ entry.stages=['script','rewrite','episodes','shots','assets'];
+ const route={sourceRunId:report.id,creativePreset:{stage:'shots',enabled:true,id:entry.presetId,contentProfile:{type:entry.profileType,confidence:'high'}}};
+ const run=await plan(f,'story-split-shots',route);
+ assert.equal(run.techniqueLearning,undefined);
+ assert.equal(run.checkpoint.modelCalls[0].referenceTechniques,undefined);
+ assert.equal(f.s.requests.at(-1).messages[1].content,'继续创作');
+});
 test('没有视频产物或没有该技巧先前调用的任务不能反馈通过',async t=>{
  const f=fixture(t),{entry}=await learn(f),v=video(f);await assert.rejects(review(f,entry,v.run,v.asset),/调用记录/);
  await plan(f);v.run.createdAt='2000-01-01T00:00:00.000Z';await assert.rejects(review(f,entry,v.run,v.asset),/调用记录/);
  v.run.createdAt='2099-01-01T00:00:00.000Z';v.asset.type='image';await assert.rejects(review(f,entry,v.run,v.asset),/真实视频/);
 });
+test('携带技巧的请求失败后，普通请求成功不能给该技巧登记成片反馈',async t=>{
+ const f=fixture(t),{entry}=await learn(f);
+ const request=f.s.providers.request;
+ let attempts=0;
+ f.s.providers.request=async(...args)=>{
+  if(++attempts===1)throw Error('隔离模型未响应');
+  return request(...args);
+ };
+ await f.s.runtime.run('rewrite',f.d.id,{},async ctx=>{
+  await assert.rejects(f.realText('约束','发起带技巧的创作',ctx),/未响应/);
+  return f.realText('约束','使用普通创作请求',{...ctx,techniqueLearning:undefined});
+ });
+ const v=video(f);
+ await assert.rejects(review(f,entry,v.run,v.asset),/成功调用记录/);
+ assert.deepEqual(f.s.store.data.referenceTechniques.entries[0].feedback,[]);
+});
 test('反馈保留具体技能版本与前序任务，用户通过不等于模型训练完成',async t=>{
  const f=fixture(t),{entry}=await learn(f),applied=await plan(f),v=video(f),state=await review(f,entry,v.run,v.asset);
- assert.equal(state.entries[0].status,'user-reviewed');assert.equal(state.entries[0].feedback[0].applicationRunId,applied.id);assert.equal(state.entries[0].feedback[0].usedRevision,1);assert.equal(state.entries[0].feedback[0].reviewer,'user');assert.equal(applied.techniqueLearning.snapshot.entries[0].revision,1);
+ const saved=state.entries[0];
+ assert.equal(saved.status,'user-reviewed');assert.equal(saved.feedback[0].applicationRunId,applied.id);assert.equal(saved.feedback[0].usedRevision,1);assert.equal(saved.feedback[0].reviewer,'user');assert.equal(applied.techniqueLearning.snapshot.entries[0].revision,1);
+ assert.equal(saved.validation.status,'validated');assert.equal(saved.validation.passCount,1);assert.equal(saved.validation.lastRunId,v.run.id);
+ assert.equal(saved.evolution.source,'user-verified-production-feedback');assert.ok(saved.evolution.learnedMethods.length>0);
+ const prompt=techniquesPrompt({scope:{stage:'rewrite'},entries:[saved]});assert.match(prompt,/已通过真实成片反馈验证/);
+});
+test('成片反馈失败会记录待改进状态，不能把失败意见当成已验证方法',async t=>{
+ const f=fixture(t),{entry}=await learn(f);await plan(f);const v=video(f);
+ const state=await f.s.invoke('reviewReferenceTechniques',{revision:f.s.store.data.referenceTechniques.revision,entryId:entry.id,entryRevision:entry.revision,runId:v.run.id,assetId:v.asset.id,verdict:'fail',note:'开头动作与参考结构不一致，镜头衔接仍需调整。'});
+ const saved=state.entries[0];assert.equal(saved.status,'needs-improvement');assert.equal(saved.enabled,false);
+ assert.equal(saved.validation.status,'needs-improvement');assert.equal(saved.validation.passCount,0);assert.equal(saved.validation.failCount,1);assert.equal(saved.evolution.learnedMethods.length,0);
+ assert.doesNotMatch(techniquesPrompt({scope:{stage:'rewrite'},entries:[saved]}),/已通过真实成片反馈验证/);
 });
 test('同一草稿换稿后生成的无关视频不能冒用先前技能调用作为通过依据',async t=>{
  const f=fixture(t),{entry}=await learn(f);await plan(f);const v=video(f);v.run.snapshot.rewrite='这是一份已经完全换题材的新稿件，描述猫咪在窗边自然活动，没有使用设备安装教程。';await assert.rejects(review(f,entry,v.run,v.asset),/调用记录|依据/);
@@ -102,7 +188,11 @@ test('分镜或资产提示词改变后，不能把旧设计的技巧调用作�
  const changedAsset=structuredClone(story);changedAsset.assets[0].description='黑色的另一款设备';v.run.snapshot.story=changedAsset;await assert.rejects(review(f,entry,v.run,v.asset),/调用记录|依据/);
 });
 test('有采样的候选保留采样依据并允许分镜规划，伪造采样编号拒绝学习',async t=>{
- const f=fixture(t,{visual:true}),{entry,run}=await learn(f);assert.deepEqual(entry.stages,['script','rewrite','episodes','shots','assets']);assert.equal(entry.visualPlanning.observations[0].description,'设备的设置界面');
+ const f=fixture(t,{visual:true}),value=analysis();
+ value.sections=[{basis:'visual',visualSamples:[0],transcriptRange:[],quote:'',label:'设置',purpose:'展示设备设置'}];
+ f.s.providers.text=async()=>({text:JSON.stringify(value),model:'fixture-analysis'});
+ const {entry,run}=await learn(f);
+ assert.deepEqual(entry.stages,['script','rewrite','episodes','shots','assets']);assert.equal(entry.visualPlanning.observations[0].description,'设备的设置界面');
  run.output.analysis.sections=[{basis:'visual',visualSamples:[99],transcriptRange:[],quote:'',label:'设置',purpose:'不存在的采样'}];await assert.rejects(f.s.invoke('learnReferenceTechniques',{id:f.d.id,runId:run.id}),/采样/);
 });
 test('资产登记存在但视频文件缺失，不能被当成真实成片反馈通过',async t=>{
@@ -126,6 +216,68 @@ test('已登记的分镜、H3、MuseTalk与人物优化最终哈希都可核验�
   const f=fixture(t),{entry}=await learn(f);await plan(f);const v=video(f),expected=v.asset.storyGeneration.outputSha256;delete v.asset.storyGeneration;v.asset[field]={outputSha256:expected};
   const result=await review(f,entry,v.run,v.asset);assert.deepEqual(result.entries[0].feedback[0].integrity,{status:'matched',productionHashAvailable:true,sha256:expected});assert.equal(result.entries[0].qualityAccepted,undefined);
  }
+});
+
+function renderedVideo(f){
+ const source=video(f);
+ source.run.createdAt='2099-01-01T00:00:00.000Z';
+ const file=path.join(f.s.store.root,'rendered.mp4');
+ fs.writeFileSync(file,'隔离剪辑产物，用于验证成片回执和来源绑定');
+ const outputHash=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+ const sourceSha256=source.asset.storyGeneration.outputSha256;
+ const executionRenderPlan={sourceSha256,mediaInputs:[{kind:'source',assetId:source.asset.id,sha256:sourceSha256}]};
+ const {stageRecords,digest}=require('../server/prompt-expert-bridge.cjs');
+ const {reviewPromptExpert}=require('../server/prompt-expert.cjs');
+ const {promptExpertReview}=stageRecords({stage:'edit',model:{name:'FFmpeg / libx264',protocol:'ffmpeg'},sourceHash:digest(executionRenderPlan),assetIds:[source.asset.id],prompt:'镜头顺序与音画衔接沿用当前确认的设置。',compilerVersion:'render-execution-review-v1'});
+ const receipt=reviewPromptExpert({...promptExpertReview,executionRenderPlan},{modelExecuted:true,outputHash,mediaChecks:[{label:'音视频完整解码',passed:true}]});
+ const asset=f.s.store.addAsset(file,{origin:'render',promptExpertReview:receipt});
+ const snapshot=structuredClone(source.run.snapshot);
+ snapshot.edit.sourceId=source.asset.id;
+ const run={id:crypto.randomUUID(),draftId:f.d.id,type:'render',status:'succeeded',createdAt:'2099-01-01T00:00:01.000Z',snapshot,output:structuredClone(asset)};
+ f.s.store.data.runs.unshift(run);
+ return {source,run,asset,outputHash};
+}
+
+test('第五步真实回执形状可在本草稿选择并反馈，保留剪辑产物摘要和前序技巧版本',async t=>{
+ const f=fixture(t),{entry}=await learn(f),applied=await plan(f),v=renderedVideo(f);
+ const state=await f.s.invoke('referenceTechniquesState',{id:f.d.id});
+ assert.ok(state.videos.some(row=>row.runId===v.run.id&&row.assetId===v.asset.id));
+ const result=await review(f,entry,v.run,v.asset),feedback=result.entries[0].feedback[0];
+ assert.equal(feedback.applicationRunId,applied.id);
+ assert.equal(feedback.usedRevision,entry.revision);
+ assert.equal(feedback.integrity.sha256,v.outputHash);
+});
+
+test('第五步拒绝别的草稿的源片、过期或未执行回执、被篡改的已登记摘要和成片',async t=>{
+ const f=fixture(t),{entry}=await learn(f);await plan(f);const v=renderedVideo(f);
+ const before=structuredClone(f.s.store.data.referenceTechniques);
+ const assertNoFeedback=async pattern=>{
+  await assert.rejects(review(f,entry,v.run,v.asset),pattern);
+  assert.deepEqual(f.s.store.data.referenceTechniques,before);
+ };
+ v.source.run.draftId='另一个草稿';
+ await assertNoFeedback(/同一草稿.*来源/);
+ v.source.run.draftId=f.d.id;
+ v.source.run.snapshot.rewrite='同一草稿中后来导入的无关视频内容。';
+ await assertNoFeedback(/成功调用记录/);
+ v.source.run.snapshot.rewrite=v.run.snapshot.rewrite;
+ v.run.output.stale=true;
+ await assertNoFeedback(/请选择有真实视频产物/);
+ delete v.run.output.stale;
+ v.run.output.promptExpertReview.qualityGate.evidence.modelExecuted=false;
+ await assertNoFeedback(/未执行|检查拒绝/);
+ v.run.output.promptExpertReview.qualityGate.evidence.modelExecuted=true;
+ v.run.output.promptExpertReview.qualityGate.status='rejected';
+ await assertNoFeedback(/未执行|检查拒绝/);
+ v.run.output.promptExpertReview.qualityGate.status=v.asset.promptExpertReview.qualityGate.status;
+ v.source.asset.storyGeneration.outputSha256='0'.repeat(64);
+ await assertNoFeedback(/同一草稿.*来源/);
+ v.source.asset.storyGeneration.outputSha256=v.asset.promptExpertReview.executionRenderPlan.sourceSha256;
+ v.run.output.promptExpertReview.qualityGate.evidence.outputHash='0'.repeat(64);
+ await assertNoFeedback(/哈希不一致/);
+ v.run.output.promptExpertReview.qualityGate.evidence.outputHash=v.outputHash;
+ fs.writeFileSync(v.asset.path,'被替换的剪辑成片');
+ await assertNoFeedback(/哈希不一致/);
 });
 
 test('无原始哈希的历史成片不能反馈通过或待改进，且不读取现有字节补签凭据',async t=>{

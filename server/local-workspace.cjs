@@ -3,7 +3,7 @@ const {Store}=require('./store.cjs');
 const {ensureBuiltinAvatars}=require('./builtin-avatars.cjs');
 const {remapProviderPaths}=require('./model-paths.cjs');
 const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const providerFields=['textProtocol','baseUrl','model','textMaxTokens','textContextTokens','ttsProtocol','indexttsHome','voiceStudioBaseUrl','voiceStudioModel','voiceStudioVoice','voiceStudioResponseFormat','voiceStudioTimeoutSeconds','voiceDesignHome','avatarProtocol','musetalkHome','asrProtocol','asrPythonPath','asrModelPath','asrLanguage','extractProtocol','extractPythonPath','extractPackagePath'];
+const providerFields=['textProtocol','baseUrl','model','textMaxTokens','textContextTokens','ttsProtocol','indexttsHome','voiceStudioBaseUrl','voiceStudioModel','voiceStudioVoice','voiceStudioResponseFormat','voiceStudioTimeoutSeconds','comfyTtsBaseUrl','comfyTtsWorkflow','comfyTtsNodeMap','comfyTtsModel','comfyTtsVoice','comfyTtsTimeoutSeconds','voiceDesignHome','avatarProtocol','musetalkHome','asrProtocol','asrPythonPath','asrModelPath','asrLanguage','extractProtocol','extractPythonPath','extractPackagePath'];
 
 // 只导入本机模型配置，账号、密钥及其他远程设置不进入新工作区。
 function localSettings(settings,workspace){

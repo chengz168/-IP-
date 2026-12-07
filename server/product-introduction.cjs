@@ -52,7 +52,7 @@ async function prepareIntroduction(products,{id}){return products.locked(id,asyn
  const {form,validateShots,selection}=require('./product-studio.cjs');
  if(!d.confirmed||!d.finalText?.trim())throw Error('请先在第二步确认商品文案');
  if(p.narration!==true||!d.voice.audioId)throw Error('脚本驱动产品介绍需要第三步当前配音，请先生成声音');
- if(hash(form(d))!==hash(script.input)||selection(p)!==script.selectionHash)throw Error('商品资料或所选素材已变化，请先重新生成商品脚本');
+ if(hash(form(d,service.store.data))!==hash(script.input)||selection(p)!==script.selectionHash)throw Error('商品资料或所选素材已变化，请先重新生成商品脚本');
  const shots=validateShots(p.shots,script.images);if(shots.map(shot=>shot.text.replace(/\s/g,'')).join('')!==d.finalText.replace(/\s/g,''))throw Error('确认稿与镜头台词不一致，请先同步镜头文案');
  for(const image of script.images)if(stamp(service.store.asset(image.id))!==image.sha256)throw Error('商品原素材已变化，请重新生成脚本');
  const audio=checkedAudio(service,d),audioSha256=stamp(audio),snapshot=hash([d.product,d.finalText,d.voice,audio.speech]),storySnapshot=hash(d.story||null);

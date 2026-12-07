@@ -91,6 +91,12 @@ function continueCollection(){const run=collectionRun.value,collection=collectio
      <strong>{{collectionStage}}</strong><p v-if="collectionRun.status==='running'&&collectionPhase" class="hint">当前阶段：{{collectionPhase}}</p>
      <p v-if="collectionProgress?.profile?.name" class="hint">{{collectionProgress.profile.name}} · {{collectionProgress.scope==='all'?'全部公开作品':'抽样学习'}} · {{collectionProgress.basis==='caption'?'发布文案':'口播文案'}}</p>
      <div class="brain-progress-counts"><span>已发现 <b>{{collectionProgress?.discovery?.discoveredCount??collectionProgress?.profile?.visibleCount??0}}</b></span><span>已处理 <b>{{collectionProgress?.attemptedCount||0}}</b></span><span>已提取 <b>{{collectionCount(collectionProgress)}}</b></span><span>未成功 <b>{{collectionProgress?.failed?.length||0}}</b></span></div>
+     <div v-if="collectionProgress?.currentPost" class="brain-current-post" role="status">
+      <strong>当前作品：{{collectionProgress.currentPost.title}}</strong>
+      <span>第 {{collectionProgress.currentPost.index}} / {{collectionProgress.currentPost.total}} 条 · {{collectionProgress.currentPost.status==='processing'?'正在处理':collectionProgress.currentPost.status==='succeeded'?'已完成':collectionProgress.currentPost.status==='failed'?'提取失败':collectionProgress.currentPost.status==='cancelled'?'已停止':'待处理'}}</span>
+      <small v-if="collectionProgress.currentPost.url">{{collectionProgress.currentPost.url}}</small>
+      <small v-if="collectionProgress.currentPost.error" class="brain-error">{{collectionProgress.currentPost.error}}</small>
+     </div>
      <p v-if="collectionRun.status==='running'" class="hint">可使用页面下方的“停止”结束本次任务，已成功提取的内容会保留以供继续。</p>
      <p v-else-if="collectionProgress?.limitation" class="hint">{{collectionProgress.limitation}}</p>
      <button v-if="canContinueCollection" :disabled="collectionLocked" @click="continueCollection">继续采集与分析</button>

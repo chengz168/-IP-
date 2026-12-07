@@ -57,6 +57,224 @@ test('真实后审证据、技能来源和声音版本能够展示，待人工�
  assert.equal(voice.prompt.version,'8');
 });
 
+test('前置审核回执使用统一 model 字段时，界面仍显示实际审核模型和请求回执',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const review=normalizePromptExpertReview({
+  stage:'rewrite',
+  model:{name:'doubao-seed-2-1-pro-260915',protocol:'compatible'},
+  prompt:{compiled:'请保留事实'},
+  qualityGate:{passed:false,needs:['待人工质量复核']},
+  claudeReview:{model:'gemini-3.8-flash',protocol:'compatible',requestId:'review-123',reviewedAt:'2026-12-03T12:00:00.000Z',review:{score:91,approved:true,issues:[],warnings:[],suggestions:[],summary:'可提交'}}
+ });
+ assert.equal(review.claudeReview.model,'gemini-3.8-flash');
+ assert.equal(review.claudeReview.protocol,'compatible');
+ assert.equal(review.claudeReview.requestId,'review-123');
+});
+
+test('图片和视频后审回执向界面暴露实际生成请求与产物摘要',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ for(const stage of ['image','video']){
+  const protocol=stage==='image'?'compatible':'comfy-h3';
+  const model=stage==='image'?'gpt-image-2.5':'minimax-h3-fl2v';
+  const compilerVersion=stage==='image'?3:7;
+  const skills=[{id:stage==='image'?'image-composition':'h3-motion',version:stage==='image'?'v2':'v4'}];
+  const requestHash='a'.repeat(64),promptHash='b'.repeat(64),outputHash='c'.repeat(64);
+  const executionReceipt={
+   phase:stage==='image'?'image-generation':'video-generation',
+   model,protocol,requestId:`${stage}-request-123`,requestHash,outputHash,
+   promptCompilerVersion:compilerVersion,
+   ...(stage==='video'?{promptHash}:{})
+  };
+  const run={id:`${stage}-run`,remoteId:`${stage}-request-123`,remote:{modelExecution:{
+   phase:'completed',protocol,submittedModel:model,promptId:`${stage}-request-123`,requestHash,outputHash,
+   ...(stage==='video'?{promptHash,promptCompilerVersion:compilerVersion}:{}),
+   promptSource:{compilerVersion,skills}
+  }},output:{storyGeneration:{outputSha256:outputHash}}};
+  const normalized=normalizePromptExpertReview({
+   stage,
+   model:{name:model,protocol},
+   prompt:{compiled:'执行提示词'},
+   executionReceipt,
+   qualityGate:{passed:false,needs:['待人工质量复核']}
+  },{run});
+  assert.deepEqual(normalized.executionReceipt,{
+   phase:executionReceipt.phase,model,protocol,requestId:`${stage}-request-123`,
+   requestHash,promptHash:stage==='video'?promptHash:'',
+   outputHash,promptCompilerVersion:String(compilerVersion),skillSources:skills,
+   bindingStatus:'verified',bindingConflicts:[],unverifiableFields:[],bindingNote:''
+  });
+ }
+});
+
+test('图片和H3视频执行回执只暴露摘要白名单并保留原运行记录',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const run={remote:{
+  apiKey:'private-key',baseUrl:'https://private.invalid',
+  modelExecution:{protocol:'comfy-h3',submittedModel:'minimax-h3',promptId:'task-1',requestHash:'a'.repeat(64),promptHash:'b'.repeat(64),promptCompilerVersion:7,promptSource:{compilerVersion:7,skills:[{id:'h3-skill',version:'v4'}]},headers:{authorization:'private-header'},rawPrompt:'private-prompt'}
+ }};
+ const review={stage:'video',executionReceipt:{phase:'video-generation',model:'minimax-h3',protocol:'comfy-h3',requestId:'task-1',requestHash:'a'.repeat(64),promptHash:'b'.repeat(64),outputHash:'c'.repeat(64),apiKey:'private-key',rawPrompt:'private-prompt'}};
+ const before=JSON.stringify({run,review});
+ const normalized=normalizePromptExpertReview(review,{run});
+ const receipt=JSON.stringify(normalized.executionReceipt);
+ for(const secret of ['private-key','private.invalid','private-header','private-prompt','apiKey','baseUrl','headers','rawPrompt'])assert(!receipt.includes(secret));
+ assert.equal(normalized.executionReceipt.requestId,'task-1');
+ assert.equal(JSON.stringify({run,review}),before);
+});
+
+test('图片和H3视频保存回执逐字段绑定同一运行记录',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ for(const stage of ['image','video']){
+  const phase=stage==='image'?'image-generation':'video-generation';
+  const requestHash='a'.repeat(64),promptHash='b'.repeat(64),outputHash='c'.repeat(64);
+  const executionReceipt={phase,model:'actual-model',protocol:'comfy-h3',requestId:'actual-task',requestHash,promptHash,outputHash,promptCompilerVersion:'compiler-7',skillSources:[{id:'h3-motion',version:'v4'}]};
+  const modelExecution={phase:'completed',model:'actual-model',submittedModel:'actual-model',protocol:'comfy-h3',promptId:'actual-task',requestHash,promptHash,outputHash,promptCompilerVersion:'compiler-7',promptSource:{compilerVersion:'compiler-7',skills:[{id:'h3-motion',version:'v4'}]}};
+  const run={id:'actual-run',remoteId:'actual-task',remote:{protocol:'comfy-h3',model:'actual-model',graphSha256:requestHash,promptExecution:{promptHash},modelExecution},output:{storyGeneration:{outputSha256:outputHash}}};
+  const normalized=normalizePromptExpertReview({stage,executionReceipt},{run});
+  assert.equal(normalized.executionReceipt.bindingStatus,'verified');
+  assert.deepEqual(normalized.executionReceipt.bindingConflicts,[]);
+  assert.deepEqual(normalized.executionReceipt.unverifiableFields,[]);
+
+  const conflictingReceipt={...executionReceipt,phase:stage==='image'?'video-generation':'image-generation',model:'other-model',protocol:'other-protocol',requestId:'other-task',requestHash:'d'.repeat(64),promptHash:'e'.repeat(64),outputHash:'f'.repeat(64),promptCompilerVersion:'compiler-8',skillSources:[{id:'other-skill',version:'v1'}]};
+  const conflict=normalizePromptExpertReview({stage,executionReceipt:conflictingReceipt},{run});
+  assert.equal(conflict.executionReceipt.bindingStatus,'conflict');
+  assert.deepEqual(conflict.executionReceipt.bindingConflicts,['阶段','模型','协议','任务 ID','请求摘要','提示词摘要','产物摘要','编译版本','技能来源']);
+ }
+});
+
+test('图片和H3视频缺少关联运行记录时标记无法核对且不推断来源',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const normalized=normalizePromptExpertReview({
+  stage:'video',prompt:{version:'普通提示词版本-不可作编译版本'},
+  sourceSnapshot:{skillIds:['planned-skill']},
+  executionReceipt:{phase:'video-generation',requestId:'saved-task'}
+ });
+ assert.equal(normalized.executionReceipt.bindingStatus,'unverifiable');
+ assert.match(normalized.executionReceipt.bindingNote,/无法核对/);
+ assert.equal(normalized.executionReceipt.promptCompilerVersion,'');
+ assert.deepEqual(normalized.executionReceipt.skillSources,[]);
+ const noExecution=normalizePromptExpertReview({stage:'video',executionReceipt:{phase:'video-generation',requestId:'saved-task'}},{run:{id:'partial-run',remote:{model:'planned-model',input:{creativePreset:{skills:[{id:'planned-preset'}]}}}}});
+ assert.equal(noExecution.executionReceipt.bindingStatus,'unverifiable');
+ assert.match(noExecution.executionReceipt.bindingNote,/无法核对/);
+});
+
+test('回执缺技能或编译版本时不从计划字段或普通提示词版本补造',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const run={id:'actual-run',remote:{input:{creativePreset:{skills:[{id:'planned-preset-skill'}]}},modelExecution:{protocol:'comfy-h3',submittedModel:'actual-model',promptId:'actual-task'}}};
+ const normalized=normalizePromptExpertReview({
+  stage:'video',prompt:{version:'ordinary-version'},sourceSnapshot:{skillIds:['planned-source-skill']},
+  executionReceipt:{phase:'video-generation',model:'actual-model',protocol:'comfy-h3',requestId:'actual-task'}
+ },{run});
+ assert.equal(normalized.executionReceipt.promptCompilerVersion,'');
+ assert.deepEqual(normalized.executionReceipt.skillSources,[]);
+});
+
+test('回执缺少阶段时标记无法核验，不误报阶段冲突',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const normalized=normalizePromptExpertReview({
+  stage:'video',
+  executionReceipt:{model:'actual-model',protocol:'comfy-h3',requestId:'actual-task'}
+ },{
+  run:{id:'actual-run',remote:{modelExecution:{phase:'completed',submittedModel:'actual-model',protocol:'comfy-h3',promptId:'actual-task'}}}
+ });
+ assert.equal(normalized.executionReceipt.bindingStatus,'unverifiable');
+ assert.deepEqual(normalized.executionReceipt.bindingConflicts,[]);
+ assert(normalized.executionReceipt.unverifiableFields.includes('阶段'));
+ assert.match(normalized.executionReceipt.bindingNote,/阶段/);
+});
+
+test('关联运行未完成时不显示已核验，即使字段都能匹配',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const hash='a'.repeat(64),output='b'.repeat(64);
+ const normalized=normalizePromptExpertReview({
+  stage:'image',
+  executionReceipt:{phase:'image-generation',model:'image-model',protocol:'compatible',requestId:'task-1',requestHash:hash,outputHash:output,promptCompilerVersion:'image-v1'}
+ },{
+  run:{id:'run-1',remote:{modelExecution:{phase:'requesting',submittedModel:'image-model',protocol:'compatible',promptId:'task-1',requestHash:hash,outputHash:output,promptCompilerVersion:'image-v1'}}}
+ });
+ assert.equal(normalized.executionReceipt.bindingStatus,'unverifiable');
+ assert.match(normalized.executionReceipt.bindingNote,/已完成的关联运行/);
+});
+
+test('无效哈希与异常字段被标记为无效并显示给用户',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const normalized=normalizePromptExpertReview({
+  stage:'video',
+  executionReceipt:{
+   phase:'video-generation',model:'actual-model',protocol:'comfy-h3',requestId:'task-1',
+   requestHash:'not-a-sha256',promptHash:'z'.repeat(64),outputHash:'c'.repeat(64),
+   promptCompilerVersion:'compiler-7',skillSources:[{id:'skill-ok',version:'v1'}]
+  }
+ },{
+  run:{id:'run-1',remote:{modelExecution:{phase:'completed',submittedModel:'actual-model',protocol:'comfy-h3',promptId:'task-1',requestHash:'a'.repeat(64),promptHash:'b'.repeat(64),outputHash:'c'.repeat(64),promptCompilerVersion:'compiler-7',promptSource:{compilerVersion:'compiler-7',skills:[{id:'skill-ok',version:'v1'}]}}}}
+ });
+ assert.equal(normalized.executionReceipt.bindingStatus,'conflict');
+ assert.deepEqual(normalized.executionReceipt.invalidFields,['请求摘要','提示词摘要']);
+ assert.deepEqual(normalized.executionReceipt.bindingConflicts,[]);
+});
+
+test('Claude 审查只投影显式摘要元数据且不暴露请求原文或凭据',async()=>{
+ const {normalizePromptExpertReview}=await import('../src/prompt-expert-ui.mjs');
+ const privateValue='private-payload';
+ const input={stage:'rewrite',prompt:{version:'ordinary-version'},sourceSnapshot:{skillIds:['planned-skill']},claudeReview:{
+  model:'review-model',requestHash:'a'.repeat(64),promptHash:'b'.repeat(64),promptCompilerVersion:'review-compiler-2',skillSources:[{id:'review-skill',version:'v3'}],
+  apiKey:privateValue,baseUrl:'https://private.invalid',headers:{authorization:privateValue},rawBody:privateValue,messages:[privateValue],
+  review:{score:90,approved:true,issues:[],warnings:[],suggestions:[],summary:'reviewed'}
+ }};
+ const before=JSON.stringify(input);
+ const review=normalizePromptExpertReview(input);
+ assert.equal(review.claudeReview.requestHash,'a'.repeat(64));
+ assert.equal(review.claudeReview.promptHash,'b'.repeat(64));
+ assert.equal(review.claudeReview.promptCompilerVersion,'review-compiler-2');
+ assert.deepEqual(review.claudeReview.skillSources,[{id:'review-skill',version:'v3'}]);
+ const normalized=JSON.stringify(review.claudeReview);
+ for(const secret of [privateValue,'private.invalid','apiKey','baseUrl','headers','rawBody','messages'])assert(!normalized.includes(secret));
+ assert.equal(JSON.stringify(input),before);
+ const metadataMissing=normalizePromptExpertReview({stage:'rewrite',prompt:{version:'ordinary-version'},sourceSnapshot:{skillIds:['planned-skill']},claudeReview:{review:{score:90,approved:true,issues:[],warnings:[],suggestions:[],summary:'reviewed'}}});
+ assert.equal(metadataMissing.claudeReview.requestHash,'');
+ assert.equal(metadataMissing.claudeReview.promptHash,'');
+ assert.equal(metadataMissing.claudeReview.promptCompilerVersion,'');
+ assert.deepEqual(metadataMissing.claudeReview.skillSources,[]);
+ const filename=path.resolve(__dirname,'../src/components/PromptExpertPanel.vue');
+ const template=sfc.parse(fs.readFileSync(filename,'utf8'),{filename}).descriptor.template.content;
+ assert.deepEqual(sfc.compileTemplate({id:'prompt-expert-receipt-review',filename,source:template}).errors,[]);
+ for(const field of ['record.executionReceipt.bindingStatus','record.executionReceipt.bindingConflicts','record.executionReceipt.unverifiableFields','record.claudeReview.requestHash','record.claudeReview.promptHash','record.claudeReview.promptCompilerVersion','record.claudeReview.skillSources'])assert(template.includes(field));
+ assert.match(template,/record\.executionReceipt\?\(record\.executionReceipt\.promptCompilerVersion\|\|'版本未记录'\)/);
+ assert.doesNotMatch(template,/record\.executionReceipt\?\.promptCompilerVersion\|\|record\.prompt\.version/);
+ assert.match(template,/不能作为本次有效证据/);
+});
+
+test('同一运行参数和输出中的同一审查记录只展示一次并采用最新回执',async()=>{
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ const base={id:'same-review',stage:'rewrite',model:{name:'doubao'},qualityGate:{passed:false,needs:['待审核']}};
+ const audited={...base,claudeReview:{model:'gemini-latest',protocol:'compatible',requestId:'latest-review',review:{score:90,approved:true,issues:[],warnings:[],suggestions:[],summary:'已审查'}}};
+ const rows=promptExpertHistory({runs:[{id:'rewrite-run',draftId:'task',type:'rewrite',status:'succeeded',parameters:{promptExpertReview:base},output:{promptExpertReview:audited}}]},{id:'task'},1);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].claudeReview.model,'gemini-latest');
+ assert.equal(rows[0].claudeReview.requestId,'latest-review');
+});
+
+test('剪辑进程失败时展示真实执行计划，合成成功时优先保留产物复核',async()=>{
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ const draft={id:'draft'};
+ const queued={id:'queued',stage:'edit',model:{name:'render',protocol:'workflow'}};
+ const execution={id:'execution',stage:'edit',model:{name:'FFmpeg / libx264',protocol:'ffmpeg'},prompt:{version:'render-execution-review-v1'},executionRenderPlan:{expectedDuration:2},qualityGate:{passed:false,needs:['待核对音视频']}};
+ const failed={id:'failed',type:'render',status:'failed',draftId:draft.id,parameters:{promptExpertReview:queued},checkpoint:{promptExpertReview:execution}};
+ const rows=promptExpertHistory({runs:[failed]},draft,4);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].model.name,'FFmpeg / libx264');
+ assert.equal(rows[0].prompt.version,'render-execution-review-v1');
+ assert.equal(rows[0].qualityGate.passed,false);
+ const manual={...failed,parameters:{promptExpertReview:{...queued,model:{name:'render',protocol:''}}}};
+ const manualRows=promptExpertHistory({runs:[manual]},draft,4);
+ assert.deepEqual(manualRows.map(row=>row.model.name),['FFmpeg / libx264']);
+ const earlyFailure={...manual,checkpoint:{}};
+ assert.deepEqual(promptExpertHistory({runs:[earlyFailure]},draft,4).map(row=>row.model.name),['render']);
+ const completed={...failed,status:'succeeded',output:{promptExpertReview:{...execution,qualityGate:{passed:false,needs:['待人工复核'],evidence:{modelExecuted:true,outputHash:'a'.repeat(64),manualReview:false}}}}};
+ const result=promptExpertHistory({runs:[completed]},draft,4);
+ assert.equal(result.length,1);
+ assert(result[0].qualityGate.evidence.some(item=>item.label.includes('真实输出哈希')));
+});
+
 test('提示词专家面板与模型面板模板可编译，保留无记录状态和动作入口',()=>{
  for(const file of ['src/components/PromptExpertPanel.vue','src/components/WorkflowModels.vue']){
   const filename=path.resolve(__dirname,'..',file);

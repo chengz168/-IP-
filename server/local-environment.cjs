@@ -1,19 +1,23 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawn,execFile}=require('node:child_process');
 const {setTimeout:sleep}=require('node:timers/promises');
-const defaults={autoStart:true,comfyRoot:'',comfyPython:'',ollamaExecutable:''};
+const defaults={autoStart:true,comfyRoot:'',comfyPython:'',ollamaExecutable:'',voiceStudioExecutable:''};
 const installedComfy='D:/Comfy-Desktop/ComfyUI-Installs/test-1/ComfyUI';
+const installedVoiceStudioCandidates=process.platform==='win32'?[
+ 'E:\\AI-Runtimes\\super-ip\\voicestudio\\app\\VoiceStudio.exe',
+ 'E:\\AI-Runtimes\\VoiceStudio\\app\\VoiceStudio.exe'
+]:[];
 const filePresent=file=>{try{return fs.statSync(file).isFile()&&fs.statSync(file).size>0;}catch{return false;}};
 function validateEnvironmentSettings(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!Object.hasOwn(defaults,key)))throw Error('本地环境设置格式无效');
  const result={...defaults,...value};if(typeof result.autoStart!=='boolean')throw Error('自动启动选项必须为开关');
- for(const key of ['comfyRoot','comfyPython','ollamaExecutable']){if(typeof result[key]!=='string'||result[key].length>2000||result[key].includes('\0'))throw Error('本地环境路径格式无效');result[key]=result[key].trim();if(result[key]&&!path.isAbsolute(result[key]))throw Error('本地环境路径必须为完整路径');}
+ for(const key of ['comfyRoot','comfyPython','ollamaExecutable','voiceStudioExecutable']){if(typeof result[key]!=='string'||result[key].length>2000||result[key].includes('\0'))throw Error('本地环境路径格式无效');result[key]=result[key].trim();if(result[key]&&!path.isAbsolute(result[key]))throw Error('本地环境路径必须为完整路径');}
  return result;
 }
 function endpoint(kind,value){
  const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)throw Error('本地服务地址格式无效');
- if(kind==='ollama')url.pathname=url.pathname.replace(/\/(?:v1|api)\/?$/,'');
- const baseUrl=url.toString().replace(/\/$/,'');return {id:kind+':'+baseUrl,kind,name:kind==='comfy'?'ComfyUI 图片 / 视频服务':'Ollama 文本 / 视觉服务',baseUrl,local:url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname),url};
+ if(kind==='ollama'||kind==='voicestudio')url.pathname=url.pathname.replace(/\/(?:v1|api)\/?$/,'');
+ const baseUrl=url.toString().replace(/\/$/,'');return {id:kind+':'+baseUrl,kind,name:kind==='comfy'?'ComfyUI 图片 / 视频服务':kind==='voicestudio'?'VoiceStudio 本地配音服务':'Ollama 文本 / 视觉服务',baseUrl,local:url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname),url};
 }
 function failure(message){return Object.assign(Error(message),{stopBatch:true,environmentFailure:true});}
 function alive(pid){if(!Number.isSafeInteger(pid)||pid<=0)return false;try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}}
@@ -37,6 +41,7 @@ function saveProcessRecord(file,value){
  // 在同目录完整落盘后替换，异常中断不会把已有进程记录截断。
  try{fs.writeFileSync(candidate,JSON.stringify(value,null,2),{flag:'wx'});fs.renameSync(candidate,file);}finally{fs.rmSync(candidate,{force:true});}
 }
+function serviceToken(item){return crypto.createHash('sha256').update(item.id).digest('hex').slice(0,24);}
 class LocalEnvironment{
  constructor(store,options={}){
   this.store=store;this.options=options;this.enabled=options.enabled!==false;this.fetch=options.fetch||fetch;this.spawn=options.spawn||spawn;this.sleep=options.sleep||sleep;
@@ -52,7 +57,20 @@ class LocalEnvironment{
   if(['comfy-h3','comfy-wan22'].includes(p.storyVideoProtocol)||!p.storyVideoProtocol&&p.storyVideoBaseUrl)add('comfy',p.storyVideoBaseUrl||'http://127.0.0.1:8188');
   if(p.avatarProtocol==='comfy-h3')add('comfy',p.avatarUrl||'http://127.0.0.1:8188');
   if(p.textProtocol==='ollama')add('ollama',p.baseUrl||'http://127.0.0.1:11434');
-  if(p.visionProtocol==='ollama')add('ollama',p.visionBaseUrl||p.baseUrl||'http://127.0.0.1:11434');return items;
+  // 三阶段文本角色可以独立选择本地 Ollama，不能只看旧的默认文本槽位。
+  const localRoleUrls=Object.values(p.textRoles||{})
+   .filter(role=>role&&role.protocol==='ollama'&&typeof role.baseUrl==='string'&&role.baseUrl.trim())
+   .map(role=>role.baseUrl.trim());
+  for(const url of localRoleUrls)add('ollama',url);
+  // 视觉服务没有单独地址时，只能沿用已配置的本地角色地址。
+  // 不能把远程文本服务地址登记成 Ollama，否则所有云端文本请求都会被本地启动守卫误拦截。
+  if(p.visionProtocol==='ollama'){
+   const visionUrl=typeof p.visionBaseUrl==='string'&&p.visionBaseUrl.trim()?p.visionBaseUrl.trim():localRoleUrls[0]||'http://127.0.0.1:11434';
+   add('ollama',visionUrl);
+  }
+  // VoiceStudio 是独立的本机 HTTP 服务；只有当前配音明确选择它时才自动检查或启动。
+  if(p.ttsProtocol==='voicestudio-local'&&typeof p.voiceStudioBaseUrl==='string'&&p.voiceStudioBaseUrl.trim())add('voicestudio',p.voiceStudioBaseUrl.trim());
+  return items;
  }
  update(item,status,message,extra={}){this.updatedAt=new Date().toISOString();const old=this.entries.get(item.id)||{};this.entries.set(item.id,{...old,id:item.id,name:item.name,baseUrl:item.baseUrl,status,message,inferenceVerified:false,...extra});}
  workers(){
@@ -67,10 +85,21 @@ class LocalEnvironment{
   const services=[...this.entries.values(),...this.workers()],checking=this.checking||this.pending.size>0;
   return structuredClone({status:checking?(services.some(row=>row.status==='starting')?'starting':'checking'):services.some(row=>row.status==='failed')?'degraded':services.length?'ready':'idle',checking,services,updatedAt:this.updatedAt,enabled:this.enabled});
  }
+ async managedProcess(item){
+  const record=path.join(this.home,serviceToken(item),'process.json');
+  let saved;
+  try{saved=JSON.parse(fs.readFileSync(record,'utf8'));}catch{return false;}
+  if(saved?.baseUrl!==item.baseUrl||!Number.isSafeInteger(saved.pid)||!saved.identity)return false;
+  try{return sameIdentity(saved.identity,await this.inspectProcess(saved.pid));}catch{return false;}
+ }
  async probe(item){
   const timeout=AbortSignal.timeout(this.options.probeTimeoutMs||2000),signal=AbortSignal.any([timeout,this.controller.signal]);
-  try{const response=await this.fetch(item.baseUrl+(item.kind==='comfy'?'/system_stats':'/api/tags'),{signal});if(!response.ok)return {ready:false,occupied:true,message:'服务返回 HTTP '+response.status};const data=await response.json();
-   const valid=item.kind==='comfy'?data?.system&&Array.isArray(data.devices):Array.isArray(data?.models);return valid?{ready:true}:{ready:false,occupied:true,message:'地址返回的内容不是'+item.name};
+  try{const response=await this.fetch(item.baseUrl+(item.kind==='comfy'?'/system_stats':item.kind==='voicestudio'?'/health':'/api/tags'),{signal});if(!response.ok){
+    // VoiceStudio 在模型初始化期间会用 503 明确表示“正在启动”，不能把它当成端口被其他服务占用。
+    if(item.kind==='voicestudio'&&response.status===503)return {ready:false,occupied:false,message:'VoiceStudio 正在初始化…'};
+    return {ready:false,occupied:true,message:'服务返回 HTTP '+response.status};
+   }const data=await response.json();
+   const valid=item.kind==='comfy'?data?.system&&Array.isArray(data.devices):item.kind==='voicestudio'?data&&typeof data==='object':Array.isArray(data?.models);return valid?{ready:true}:{ready:false,occupied:true,message:'地址返回的内容不是'+item.name};
   }catch(error){if(this.controller.signal.aborted)throw error;return {ready:false,occupied:timeout.aborted||error.name==='TimeoutError'||error.name==='SyntaxError',message:error.message};}
  }
  launchSpec(item,settings){
@@ -86,17 +115,22 @@ class LocalEnvironment{
    const data=path.join(this.home,'comfy-data');for(const name of ['input','output','user'])fs.mkdirSync(path.join(data,name),{recursive:true});
    return {file:python,args:['-u','main.py','--listen',item.url.hostname==='[::1]'?'::1':item.url.hostname,'--port',item.url.port||'80','--disable-auto-launch','--disable-assets','--reserve-vram','2','--input-directory',path.join(data,'input'),'--output-directory',path.join(data,'output'),'--user-directory',path.join(data,'user')],cwd:root,env};
   }
-  const executable=settings.ollamaExecutable||path.join(env.LOCALAPPDATA||os.homedir(),'Programs','Ollama',platform==='win32'?'ollama.exe':'ollama');
+   if(item.kind==='voicestudio'){
+    const executable=settings.voiceStudioExecutable||installedVoiceStudioCandidates.find(filePresent);
+    if(!filePresent(executable))throw failure('未找到 VoiceStudio 程序，请在本地环境设置指定 VoiceStudio.exe 完整路径');
+    return {file:executable,args:['--voicestudio-background'],cwd:path.dirname(executable),env};
+   }
+   const executable=settings.ollamaExecutable||path.join(env.LOCALAPPDATA||os.homedir(),'Programs','Ollama',platform==='win32'?'ollama.exe':'ollama');
   if(!filePresent(executable))throw failure('未找到 Ollama 程序，请在本地环境设置指定已安装的程序完整路径');
   return {file:executable,args:['serve'],cwd:path.dirname(executable),env:{...env,OLLAMA_HOST:item.baseUrl}};
  }
  async launch(item,settings){
-  fs.mkdirSync(this.home,{recursive:true});const token=crypto.createHash('sha256').update(item.id).digest('hex').slice(0,24),directory=path.join(this.home,token);fs.mkdirSync(directory,{recursive:true});
-  const lock=path.join(directory,'startup.lock'),record=path.join(directory,'process.json'),logPath=path.join(directory,'service.log'),deadline=Date.now()+(this.options.startupTimeoutMs||(item.kind==='comfy'?150000:45000)),ownerToken=crypto.randomUUID();let owner=false,launchError,ownedSnapshot;
+   fs.mkdirSync(this.home,{recursive:true});const token=crypto.createHash('sha256').update(item.id).digest('hex').slice(0,24),directory=path.join(this.home,token);fs.mkdirSync(directory,{recursive:true});
+   const lock=path.join(directory,'startup.lock'),record=path.join(directory,'process.json'),logPath=path.join(directory,'service.log'),deadline=Date.now()+(this.options.startupTimeoutMs||(item.kind==='comfy'?150000:item.kind==='voicestudio'?180000:45000)),ownerToken=crypto.randomUUID();let owner=false,launchError,ownedSnapshot;
   this.update(item,'starting','正在启动并等待服务健康检查…',{logPath});
   try{
    while(Date.now()<deadline){
-    this.controller.signal.throwIfAborted();const health=await this.probe(item);if(health.ready){this.update(item,'ready','服务已就绪；模型将在生成时加载',{logPath});return;}
+    this.controller.signal.throwIfAborted();const health=await this.probe(item);if(health.ready){this.update(item,'ready','服务已就绪；模型将在生成时加载',{logPath,managed:true});return;}
     if(!owner){
      const candidate=lock+'.'+ownerToken+'.tmp',ownerIdentity=this.options.spawn?ownIdentity:await (actualOwnIdentity??=inspectProcess(process.pid).catch(error=>{actualOwnIdentity=null;throw error;}));
      if(!ownerIdentity)throw failure('无法读取工作台进程身份，未发布启动锁，请重试');
@@ -150,7 +184,7 @@ class LocalEnvironment{
  async ensure(item,ctx={}){
   ctx.signal?.throwIfAborted();if(!this.enabled)return;
   if(!this.pending.has(item.id)){
-   const promise=(async()=>{this.update(item,'checking','正在检查服务连接…');try{const health=await this.probe(item);if(health.ready){this.update(item,'ready','服务已运行，直接复用');return;}
+   const promise=(async()=>{this.update(item,'checking','正在检查服务连接…');try{const health=await this.probe(item);if(health.ready){const managed=await this.managedProcess(item);this.update(item,managed?'ready':'external',managed?'服务已由工作台启动并就绪':'检测到独立运行的本地服务，工作台未接管',{managed});return;}
     const settings=this.settings();if(!settings.autoStart)throw failure('本地服务未就绪，自动启动已关闭：'+item.baseUrl);
     if(!item.local)throw failure('远端服务无法连接，请检查服务端：'+item.baseUrl);
     if(health.occupied)throw failure('服务地址已被其他响应占用或响应超时，未启动第二个进程：'+item.baseUrl+'（'+health.message+'）');
@@ -164,6 +198,7 @@ class LocalEnvironment{
  }
  ensureComfy(base,ctx={}){return this.ensure(endpoint('comfy',base),ctx);}
  ensureOllama(base,ctx={}){return this.ensure(endpoint('ollama',base),ctx);}
+  ensureVoiceStudio(base,ctx={}){return this.ensure(endpoint('voicestudio',base),ctx);}
  ollamaFor(url){let target;try{target=new URL(url);}catch{return null;}return this.descriptors().find(item=>item.kind==='ollama'&&item.url.origin===target.origin&&target.pathname.startsWith(item.url.pathname.replace(/\/$/,'')));
  }
  async start(){if(this.starting)return this.starting;this.checking=true;const work=(async()=>{try{const items=this.descriptors(),ids=new Set(items.map(item=>item.id));for(const id of this.entries.keys())if(!ids.has(id)&&!this.pending.has(id))this.entries.delete(id);await Promise.allSettled(items.map(item=>this.ensure(item)));}catch(error){this.entries.set('configuration',{id:'configuration',name:'本地环境配置',status:'failed',message:error.message,inferenceVerified:false});}finally{this.checking=false;this.updatedAt=new Date().toISOString();}return this.state();})();this.starting=work;try{return await work;}finally{this.starting=null;}}

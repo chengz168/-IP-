@@ -34,6 +34,7 @@ const contentNegativeConstraints=computed(()=>Array.isArray(contentProfile.value
 const contentCandidates=computed(()=>Array.isArray(contentProfile.value?.candidates)?contentProfile.value.candidates:[]);
 const contentConfidenceLabel=computed(()=>({high:'高',medium:'中',low:'低'}[contentProfile.value?.confidence]||'待确认'));
 const contentNeedsConfirmation=computed(()=>contentProfile.value?.needsUserConfirmation===true||['low','medium'].includes(contentProfile.value?.confidence));
+const shortDramaRedlines=computed(()=>Array.isArray(route.value?.redlines)?route.value.redlines:[]);
 const sourceRows=computed(()=>(route.value?.sources||[]).map(source=>typeof source==='string'?{name:source,url:''}:{name:source.name||source.title||source.id||'公开资料',url:source.url||source.sourceUrl||'',version:source.version||source.revision||'',license:source.license||''}));
 const rules=computed(()=>Array.isArray(route.value?.rules)?route.value.rules:route.value?.rules?[String(route.value.rules)]:[]);
 const routeTitle=computed(()=>route.value?.mode==='off'?'已关闭':route.value?.name||'等待推荐');
@@ -107,6 +108,11 @@ onBeforeUnmount(()=>{clearTimeout(refreshTimer);requestToken++;saveToken++;});
    <p v-if="error" class="creative-presets-error" role="alert">{{error}}</p>
    <details v-if="route" class="creative-presets-rules"><summary>查看已保存设置的阶段规则与来源</summary><p class="creative-presets-help">{{routeTitle}}<template v-if="route.version"> · 版本 {{route.version}}</template>。推荐用于本阶段，实际采用情况以生成记录为准。</p><ul v-if="rules.length"><li v-for="(rule,index) in rules" :key="index">{{rule}}</li></ul><p v-else class="creative-presets-help">{{route.mode==='off'?'当前已关闭创作预设。':'此预设当前阶段没有附加规则，沿用原有生成要求。'}}</p><div v-if="sourceRows.length" class="creative-presets-sources"><p>公开方法来源（可核查资料地址）</p><div v-for="(source,index) in sourceRows" :key="index"><strong>{{source.name}}</strong><small v-if="source.version">{{source.version}}</small><small v-if="source.license">许可：{{source.license}}</small><code v-if="source.url">{{source.url}}</code></div></div></details>
    <p v-if="route?.skills?.length" class="creative-presets-help">本阶段将组合：{{route.skills.map(skill=>skill.name).join('、')}}。详情可在设置 → 提示词管理 → 创作技能库查看。</p>
+   <details v-if="shortDramaRedlines.length" class="creative-presets-redlines">
+    <summary>短剧创作红线（默认折叠）</summary>
+    <p>生成短剧、标题和封面时自动遵守以下边界；触及风险时会改为安全表达或提示人工确认。</p>
+    <ul><li v-for="item in shortDramaRedlines" :key="item.id"><strong>{{item.label}}</strong><span>避免：{{item.avoid}}</span></li></ul>
+   </details>
    <div v-if="learningStages[stage]" class="creative-learning-entry"><span>按类型调用对标技巧，并记录自己的创作偏好。</span><button type="button" :disabled="locked" @click="techniquesOpen=true">对标制作技能</button><button type="button" :disabled="locked" @click="learningOpen=true">创作反馈与经验</button></div>
    <p v-if="actual" class="creative-presets-actual">最近生成实际采用：{{actual.name||actual.id||'创作预设'}}<template v-if="actual.version"> · 版本 {{actual.version}}</template><template v-if="actual.skills?.length"> · {{actual.skills.map(skill=>skill.name).join('、')}}</template>。</p>
   </div>

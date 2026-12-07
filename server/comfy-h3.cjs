@@ -3,6 +3,7 @@ const {setTimeout:sleep}=require('node:timers/promises');
 const {runProcess}=require('./media.cjs');
 const {h3Prompt}=require('./h3-plan.cjs');
 const {observeComfy}=require('./comfy-progress.cjs');
+const {inspectH3VisualQuality}=require('./h3-quality.cjs');
 const sha=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const node=(class_type,inputs)=>({class_type,inputs});
 const graphSignature=graph=>crypto.createHash('sha256').update(JSON.stringify(graph,(_,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value)).digest('hex');
@@ -60,7 +61,18 @@ class ComfyH3{
   if(!response.ok){const error=new Error('ComfyUI 返回HTTP '+response.status+'：'+localBase(base)+(parseError?'，服务未返回有效JSON':'：'+JSON.stringify(result).slice(0,1000)),parseError?{cause:parseError}:undefined);error.httpStatus=response.status;throw error;}
   if(parseError)throw new Error('ComfyUI 响应不是有效JSON：'+localBase(base),{cause:parseError});return result;
  }
- async upload(base,file,subfolder,ctx){const form=new FormData();form.set('image',new Blob([fs.readFileSync(file)]),path.basename(file));form.set('type','input');form.set('subfolder',subfolder);const result=await this.json(base,'/upload/image',{method:'POST',body:form},ctx);if(typeof result.name!=='string'||typeof result.subfolder!=='string'||result.type!=='input')throw Error('ComfyUI 没有返回有效输入文件');return {...result,sha256:sha(file)};}
+ async upload(base,file,subfolder,ctx){
+  // 表单和摘要使用同一份字节，避免等待响应时源文件变化使回执失真。
+  const bytes=fs.readFileSync(file);
+  const sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+  const form=new FormData();
+  form.set('image',new Blob([bytes]),path.basename(file));
+  form.set('type','input');
+  form.set('subfolder',subfolder);
+  const result=await this.json(base,'/upload/image',{method:'POST',body:form},ctx);
+  if(typeof result.name!=='string'||typeof result.subfolder!=='string'||result.type!=='input')throw Error('ComfyUI 没有返回有效输入文件');
+  return {...result,sha256};
+ }
  async submit(base,graph,tag,ctx){
   try{
    const result=await this.json(base,'/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:graph,client_id:tag})},ctx);
@@ -140,9 +152,10 @@ class ComfyH3{
    if(!info.streams.some(s=>s.codec_type==='video')||!info.streams.some(s=>s.codec_type==='audio')||!Number.isFinite(duration)||Math.abs(duration-remote.duration)>.15)throw Error('H3 输出的音视频流或时长不符合驱动输入');
    const picture=info.streams.find(stream=>stream.codec_type==='video'),sound=info.streams.find(stream=>stream.codec_type==='audio');
    if(picture.avg_frame_rate!=='24/1'||Number(picture.nb_frames)!==frameCount||Number(picture.duration)+.001<Number(sound.duration))throw Error('H3封装未保留覆盖完整驱动音轨的计划帧，原生成结果仍可沿任务ID查询');
+   const qualityEvidence=await inspectH3VisualQuality(this.media,output,{width:Number(picture.width),height:Number(picture.height),signal:ctx.signal});
    ctx.signal?.throwIfAborted();
    created=this.store.addAsset(output,{origin:'comfy-h3',duration,avatarRequest:input,h3:{promptId:result.jobId,model:'MiniMax H3',seed:remote.seed,
-    sourceImageSha256:remote.image.sha256,driverSha256:remote.audio.sha256,generatedVideoSha256:sha(video),outputSha256:sha(output),audioOrigin:'uploaded-driver-remuxed',frameCount,muxPolicy:'ceil-driver-24fps-without-shortest-v1',qualityAccepted:false}},{persist:false});
+    sourceImageSha256:remote.image.sha256,driverSha256:remote.audio.sha256,generatedVideoSha256:sha(video),outputSha256:sha(output),audioOrigin:'uploaded-driver-remuxed',frameCount,muxPolicy:'ceil-driver-24fps-without-shortest-v1',qualityEvidence,qualityAccepted:false}},{persist:false});
    if(options.persist!==false)this.store.save();return created;
   }catch(error){if(created){this.store.data.assets=this.store.data.assets.filter(a=>a.id!==created.id);fs.rmSync(created.path,{force:true});}throw error;}
   finally{fs.rmSync(directory,{recursive:true,force:true});}

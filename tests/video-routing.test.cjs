@@ -21,6 +21,55 @@ test('镜头词语不会只看题材字样；简短普通稿低置信度并解�
  const route=detectVideoRoute({finalText:'今天聊聊我的生活。'});assert.equal(route.confidence,'low');assert.match(route.reason,/手动调整/);
 });
 
+test('低置信度时自动和直接生成人物视频都先要求确认，选用已有视频仍可剪辑',async t=>{
+ const {service,draft}=fixture(t),store=service.store;
+ Object.assign(draft,{finalText:'昨天的事情到这里终于有了结果。',confirmed:true});
+ const file=name=>{const target=path.join(store.root,name);fs.writeFileSync(target,'隔离流程夹具');return target;};
+ const imageVideo=store.addAsset(file('avatar.mp4'),{type:'video'});
+ const audio=store.addAsset(file('driver.wav'),{type:'audio'});
+ store.data.avatars.push({id:'presenter',assetId:imageVideo.id});
+ Object.assign(store.data.settings.provider,{avatarUrl:'http://127.0.0.1:1/contract',ttsProtocol:'windows'});
+ Object.assign(draft.video,{avatarId:'presenter',audioId:audio.id});
+ Object.assign(draft.voice,{audioId:audio.id});
+ draft.edit.subtitlesEnabled=false;draft.cover.title='已有标题';
+ draft.publish.title='已有发布标题';draft.publish.description='已有发布描述';draft.publish.tags=['标签'];
+ service.renderCover=async()=>{};
+ store.save();
+ let submissions=0;
+ service.providers.avatar=async()=>{submissions++;return {id:imageVideo.id};};
+ assert.equal(effectiveVideoRoute(draft).confidence,'low');
+ for(const mode of ['auto','background']){
+  await assert.rejects(service.invoke('startWorkflow',{id:draft.id,mode}),/第四步.*选择.*制作方式/);
+ }
+ await assert.rejects(service.invoke('avatar',{id:draft.id}),/第四步.*选择.*制作方式/);
+ assert.equal(submissions,0);
+ assert.equal(store.data.runs.length,0);
+ assert.equal(store.data.workflowJobs,undefined);
+
+ draft.edit.sourceId=imageVideo.id;
+ assert.equal((await service.invoke('planWorkflow',{id:draft.id})).stages.find(row=>row.key==='avatar').action,'reuse');
+ draft.edit.sourceId='';
+ const manual=structuredClone(draft);manual.video.routing.policy='manual';
+ await service.invoke('saveDraft',manual);
+ assert.deepEqual((await service.invoke('planWorkflow',{id:draft.id})).issues,[]);
+ await service.invoke('avatar',{id:draft.id});
+ assert.equal(submissions,1);
+});
+
+test('已确认的低置信度建议不会从分镜和商品入口提前提交制作',async t=>{
+ const {service,draft}=fixture(t);
+ Object.assign(draft,{finalText:'昨天的事情到这里终于有了结果。',confirmed:true});
+ draft.video.mode='story';
+ for(const action of ['splitStoryEpisodes','splitStoryShots','extractStoryAssets','generateStoryAssetImages','generateStoryVideo','composeStoryEpisode']){
+  await assert.rejects(service.invoke(action,{id:draft.id}),/第四步.*选择.*制作方式/);
+ }
+ draft.video.mode='product';
+ for(const action of ['prepareProductIntroduction','generateProductVideo']){
+  await assert.rejects(service.invoke(action,{id:draft.id}),/第四步.*选择.*制作方式/);
+ }
+ assert.equal(service.store.data.runs.length,0);
+});
+
 test('直接编辑已确认最终文案时重新自动路由，确认选用新候选同样生效',async t=>{
  const {service,draft}=fixture(t);Object.assign(draft,{finalText:'今天介绍板材。镜头移到侧边。再给边缘特写。',confirmed:true});draft.video.routing={policy:'auto'};draft.video.mode='single';service.store.save();
  let next=structuredClone(draft);next.finalText='场景一：车间\n小周：板材到了吗？\n老王：到了。\n场景二：仓库\n小周：我们现在就测量。';assert.equal((await service.invoke('saveDraft',next)).video.mode,'story');
@@ -75,9 +124,11 @@ test('路由切换写盘失败回滚模式和下游，活动工作流不能修�
  const {service,draft}=fixture(t);draft.finalText='镜头移到板材侧边，再给边缘特写。';draft.confirmed=true;draft.video.routing={policy:'manual',mode:'single'};draft.video.assetId='旧视频';service.store.save();const next=structuredClone(draft);next.video.routing.policy='auto';const original=structuredClone(service.store.data),save=service.store.save;service.store.save=()=>{throw Error('受控磁盘错误');};try{await assert.rejects(service.invoke('saveDraft',next),/受控磁盘错误/);}finally{service.store.save=save;}assert.deepEqual(service.store.data,original);service.store.data.workflowJobs=[{id:'活动工作流',draftId:draft.id,status:'running'}];await assert.rejects(service.invoke('saveDraft',next),/先停止/);
 });
 
-test('新版确认动作自动进入分镜工作台而不启动口型；保留手动调整后的普通口播路径',async()=>{
+test('手动确认分镜后进入创作，自动和后台确认后启动队列',async()=>{
  const {confirmCopyAction}=await import('../src/copy-confirmation-action.mjs');
  for(const mode of ['manual','auto','background']){const original=Object.assign(createDraft(),{mode,sourceText:'场景一：房间\n小林：出发吗？\n小王：走吧。'}),draft={value:original},messages=[];let started=0;
  const result=await confirmCopyAction({draft,save:async()=>{},act:async(_,work)=>work(),call:async()=>({...draft.value,finalText:original.sourceText,confirmed:true,video:{...original.video,mode:'story'}}),notify:message=>messages.push(message),startWorkflow:async()=>{started++;}});
- assert.equal(result,true);assert.equal(draft.value.step,3);assert.equal(started,0);assert(messages.some(message=>message.includes('分镜创作')));}
+ assert.equal(result,true);
+ if(mode==='manual'){assert.equal(draft.value.step,3);assert.equal(started,0);assert(messages.some(message=>message.includes('分镜创作')));}
+ else assert.equal(started,1);}
 });

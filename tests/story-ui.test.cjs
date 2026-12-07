@@ -128,15 +128,15 @@ test('Z-Image绑定参考在提交前给出阻断，版本冲突与网络失败�
 });
 
 async function componentFixture(options={}){
- const fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=require('@vue/compiler-sfc'),helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')},filename=path.resolve(__dirname,'../src/components/StoryStudio.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename}),{story}=flowFixture();
- Object.assign(story,{revision:1,sourceMode:'custom',sourceText:'本集测试剧本',episodeCount:2,episodeDuration:10,narrationMode:'none'});story.episodesSourceHash=await helpers.storyEpisodeFingerprint(story);for(const ep of story.episodes)for(const shot of ep.shots)Object.assign(shot,{duration:5,visual:'测试画面'});
+ const fs=require('node:fs'),path=require('node:path'),vue=require('vue'),sfc=require('@vue/compiler-sfc'),helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')},filename=path.resolve(__dirname,'../src/components/StoryStudio.vue'),{descriptor}=sfc.parse(fs.readFileSync(filename,'utf8'),{filename}),{story}=flowFixture();
+ Object.assign(story,{revision:1,sourceMode:'custom',sourceText:'本集测试剧本',episodeCount:2,episodeDuration:10,narrationMode:'none',...(options.activeEpisodeId?{activeEpisodeId:options.activeEpisodeId}:{})});story.episodesSourceHash=await helpers.storyEpisodeFingerprint(story);for(const ep of story.episodes)for(const shot of ep.shots)Object.assign(shot,{duration:5,visual:'测试画面'});
  helpers.storyUiDrafts.delete('task');
  const draft=vue.ref({id:'task',story,voice:{audioId:''}}),state=vue.ref({drafts:[draft.value],assets:story.assets.flatMap(item=>item.images.map(image=>({id:image.id,type:'image'}))),runs:[],settings:{provider:{}}}),calls=[],navigation=[],notices=[];
  const studio={state,draft,busy:vue.ref(''),workflowLocked:vue.ref(false),act:async(_,work)=>work(),refresh:async()=>{},notify:(...args)=>notices.push(args),navigate:value=>navigation.push(value),registerDraftFlusher:()=>()=>{}};
  const call=async(action,payload)=>{calls.push({action,payload});return options.call?options.call(action,payload,{draft,state}):{story:structuredClone(JSON.parse(JSON.stringify(draft.value.story)))};};
  const compiled=sfc.compileScript(descriptor,{id:'story-ui-test'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return'),scope=vue.effectScope();
- const names=['computed','inject','nextTick','onBeforeUnmount','ref','watch','I','AssetPicker','Modal','StoryModelSettings','StoryVoiceReference','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.nextTick,()=>{},vue.ref,vue.watch,{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
- const component=new Function('StoryImageEdit','StoryShotSpeech',...names,compiled)({},{},...values),vm=scope.run(()=>component.setup({}, {expose(){}}));await vue.nextTick();vm.inputFingerprint.value=await helpers.storyEpisodeFingerprint(vm.story.value);await vue.nextTick();return {vm,draft,state,calls,navigation,notices,dispose:()=>scope.stop(),descriptor,sfc,filename};
+ const names=['computed','inject','nextTick','onBeforeUnmount','ref','watch','I','AssetPicker','Modal','StoryModelSettings','StoryVoiceReference','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,key=>key==='studio'?studio:options.registerStoryHandoffStatus,vue.nextTick,()=>{},vue.ref,vue.watch,{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
+ const component=new Function('StoryImageEdit','StoryShotSpeech','StorySplitHistory','VideoQualityCheck',...names,compiled)({},{},{},{},...values),vm=scope.run(()=>component.setup({}, {expose(){}}));await vue.nextTick();vm.inputFingerprint.value=await helpers.storyEpisodeFingerprint(vm.story.value);await vue.nextTick();return {vm,draft,state,calls,navigation,notices,dispose:()=>scope.stop(),descriptor,sfc,filename};
 }
 
 test('真实组件模板可编译，视频页就地绑定，错误恢复仅版本冲突提供',async()=>{
@@ -185,13 +185,36 @@ test('制作入口按分镜资产镜头合成排序，下一步有前置要求�
 });
 
 test('底部交接使用当前查看分集，缺成片或来源过期不带旧视频进入剪辑',async()=>{
- const f=await componentFixture();try{
+ let registration;
+ const f=await componentFixture({registerStoryHandoffStatus:(id,reason)=>{registration={id,reason};}});try{
   const vm=f.vm;
   assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,0);assert.match(vm.error.value,/合成当前集/);assert.equal(vm.currentCreationStep.value,'assets');
   vm.episodeId.value='e2';vm.episode.value.resultId='e2-result';
+  assert.equal(registration.id,'task');assert.match(registration.reason.value,/成片.*不可用/);
+  assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,0);
+  f.state.value.assets.push({id:'e2-result',type:'video'});
+  assert.equal(registration.reason.value,'');
+  vm.selectEpisode('e1');assert.match(registration.reason.value,/合成当前集/);
+  vm.selectEpisode('e2');assert.equal(registration.reason.value,'');
   assert.equal(await vm.handoffToEditing(),true);assert.equal(f.calls.filter(item=>item.action==='useStoryEpisode').length,1);assert.equal(f.calls.at(-1).payload.episodeId,'e2');
   vm.story.value.episodesSourceHash='old-source';const count=f.calls.length;assert.equal(await vm.handoffToEditing(),false);assert.equal(f.calls.length,count);assert.match(vm.error.value,/创作来源/);
  }finally{f.dispose();}
+});
+
+test('重新打开分镜恢复已交接的集，手动切换优先，已删除的集回退到第一集',async()=>{
+ const saved=await componentFixture({activeEpisodeId:'e2'});
+ try{
+  assert.equal(saved.vm.episode.value.id,'e2');
+  saved.vm.selectEpisode('e1');
+  assert.equal(saved.vm.episode.value.id,'e1');
+  assert.equal(saved.vm.story.value.activeEpisodeId,'e2');
+  assert.equal(saved.calls.length,0);
+ }finally{saved.dispose();}
+ const missing=await componentFixture({activeEpisodeId:'deleted-episode'});
+ try{
+  assert.equal(missing.vm.episode.value.id,'e1');
+  assert.equal(missing.calls.length,0);
+ }finally{missing.dispose();}
 });
 
 test('分镜来源过期或尚未拆集时导航到创作来源，保持原生成门禁',async()=>{

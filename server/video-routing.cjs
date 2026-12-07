@@ -40,8 +40,10 @@ function detectVideoRoute(draft={},context={}){
  return {version:'video-route-v2',sourceHash:digest(JSON.stringify({...input,productBacked,reference:reference||null})),mode,kind,confidence,reason,cues,textLength:text.length,narrationMode:['spoken','demonstration','narrative','product'].includes(kind)?'upstream':'none'};
 }
 
-function effectiveVideoRoute(draft={}){
- const detected=detectVideoRoute(draft),policy=draft.video?.routing?.policy==='auto'?'auto':'manual';
+function effectiveVideoRoute(draft={},data){
+ const {productionReference,trustedPlan}=require('./reference-production.cjs');
+ const context=data?{reference:productionReference(draft,data),plan:trustedPlan(draft,data)}:{};
+ const detected=detectVideoRoute(draft,context),policy=draft.video?.routing?.policy==='auto'?'auto':'manual';
  if(policy==='manual')return {...detected,policy,mode:['single','multi','story','product'].includes(draft.video?.mode)?draft.video.mode:detected.mode,recommendedMode:detected.mode,suggestion:detected.reason,reason:'沿用手动选择的制作方式。',manualOverride:true};
  return {...detected,policy,recommendedMode:detected.mode,suggestion:detected.reason,manualOverride:false};
 }

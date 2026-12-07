@@ -87,9 +87,18 @@ class LocalAsr{
       try{
         ctx.progress?.(4,'正在准备本地识别音频');
         await prepareAudio(this.media.binaries().ffmpeg,['-v','error','-y','-i',asset.path,'-map','0:a:0','-vn','-ac','1','-ar','16000','-c:a','pcm_s16le',input],ctx.signal);
-        const data=await runWorker(python,[...args,'--input',input],ctx);
-        ctx.signal?.throwIfAborted();
-        return {...validateResult(data,duration),sourceAssetId:assetId,duration};
+        // 音频准备成功后才登记模型调用，仅保存目录名作为请求标识。
+        const model=path.basename(args[1])||'Whisper';
+        const finish=require('./model-call-evidence.cjs').beginModelCall(ctx,{capability:'asr',model,protocol:'local-whisper'});
+        try{
+          const data=await runWorker(python,[...args,'--input',input],ctx);
+          ctx.signal?.throwIfAborted();
+          const result=validateResult(data,duration);
+          return {...result,sourceAssetId:assetId,duration,modelExecution:finish('returned')};
+        }catch(error){
+          finish(ctx.signal?.aborted?'cancelled':'failed');
+          throw error;
+        }
       }finally{fs.rmSync(directory,{recursive:true,force:true});}
     });
   }

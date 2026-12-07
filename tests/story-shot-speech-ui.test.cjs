@@ -65,7 +65,7 @@ test('桌面 IPC 仅开放两个单镜配音动作并原样传递版本，不开
 
 let studioSequence=0;
 async function studioFixture(t,options={}){
- const helpers={...await import('../src/story-ui.mjs'),...await import('../server/shot-localization-view.mjs')};
+ const helpers={...await import('../src/story-ui.mjs'),...await import('../src/story-history.mjs'),...await import('../server/shot-localization-view.mjs')};
  const story={version:1,revision:2,sourceMode:'custom',sourceText:'小林：请先看清款式。',episodeCount:1,episodeDuration:5,narrationMode:'none',assets:[{id:'role',name:'小林',kind:'character',voiceReference:{version:1,speakerLabel:'小林',voiceId:'voice-c',sourceSampleId:'source',referenceSampleId:'clip',usage:'timbre-reference'},images:[{id:'role-image',status:'ready'}],selectedImageId:'role-image'}],episodes:[{id:'episode',title:'配音测试',text:'小林：请先看清款式。',shots:[{id:'shot',text:'小林：请先看清款式。',duration:5,assetIds:['role'],images:[{id:'frame',status:'ready'}],selectedImageId:'frame',videos:[{id:'video',status:'ready'}],selectedVideoId:'video',speechCandidates:[{id:'audio',status:'ready',duration:3.8,model:'IndexTTS-2.5',protocol:'indextts-local',qualityAccepted:false}],selectedSpeechId:''}]}]};
  story.episodesSourceHash=await helpers.storyEpisodeFingerprint(story);
  const id='shot-speech-studio-'+ ++studioSequence,draft=vue.ref({id,voice:{audioId:''},story}),state=vue.ref({drafts:[draft.value],voices:[{id:'voice-c',name:'C 基准女声'}],runs:[],assets:[{id:'role-image',type:'image'},{id:'frame',type:'image'},{id:'video',type:'video'},{id:'source',type:'audio'},{id:'clip',type:'audio'},{id:'audio',type:'audio',duration:3.8}],settings:{provider:{ttsProtocol:'indextts-local',indexttsHome:'E:/models/indextts-2.5',storyVideoProtocol:'comfy-h3'}}}),calls=[];
@@ -79,8 +79,8 @@ async function studioFixture(t,options={}){
   return {story:saved};
  };
  const parentFile=path.resolve(__dirname,'../src/components/StoryStudio.vue'),{descriptor}=sfc.parse(fs.readFileSync(parentFile,'utf8'),{filename:parentFile}),source=sfc.compileScript(descriptor,{id:'shot-speech-studio'}).content.replace(/^import .*;\r?\n/gm,'').replace('export default','return');
- const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','StoryImageEdit','StoryVoiceReference','StoryShotSpeech','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,()=>studio,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
- const scope=vue.effectScope(),component=new Function(...names,source)(...values);vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));
+ const names=['computed','inject','ref','watch','nextTick','onBeforeUnmount','I','AssetPicker','Modal','StoryModelSettings','StoryImageEdit','StoryVoiceReference','StoryShotSpeech','CreativePresets','call','mediaUrl','setTimeout','clearTimeout',...Object.keys(helpers)],values=[vue.computed,key=>key==='studio'?studio:null,vue.ref,vue.watch,vue.nextTick,()=>{},{},{},{},{},{},{},{},{},call,id=>id,()=>1,()=>{},...Object.values(helpers)];
+ const scope=vue.effectScope(),component=new Function('StorySplitHistory','VideoQualityCheck',...names,source)({},{},...values);vm=scope.run(()=>component.setup({productMode:false},{expose(){}}));
  t.after(()=>{scope.stop();helpers.storyUiDrafts.delete(id);});await vue.nextTick();vm.inputFingerprint.value=await helpers.storyEpisodeFingerprint(vm.story.value);await vue.nextTick();return{vm,draft,state,calls,descriptor,id};
 }
 

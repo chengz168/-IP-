@@ -41,6 +41,25 @@ test('已有受影响候选重选与合成都拒绝，失败不改草稿与历�
  assert.deepEqual(f.draft,before);assert.equal(f.saves(),0);
 });
 
+test('切换协议后按原协议复核已合成镜头，新合成使用当前设置校验',async t=>{
+ const f=fixture(t),{createVideoGenerationPlan}=require('../server/story-generator.cjs');
+ for(const shot of f.episode.shots){
+  const candidate=shot.videos[0];
+  candidate.inputHash=f.studio.videoHash(f.story,shot,'d');
+  candidate.videoModelProtocol='comfy-h3';
+  candidate.videoModelConfigHash=createVideoGenerationPlan({}).configHash;
+  delete candidate.creativePreset;
+ }
+ const original=f.studio.composition(f.story,'e','d');
+ f.episode.resultId='video-other';
+ f.episode.resultInputHash=hash({...original,draftId:'d'});
+ f.studio.generator.config=()=>({storyVideoProtocol:'bridge',storyVideoBaseUrl:'https://video.example.invalid',storyVideoModel:'cloud-video'});
+ assert.deepEqual(f.studio.composition(f.story,'e','d'),original);
+ assert.throws(()=>f.studio.composition(f.story,'e','d',undefined,{requireCurrentVideoModels:true}),/视频模型配置已变化/);
+ const handedOff=await f.studio.useEpisode({id:'d',episodeId:'e'});
+ assert.equal(handedOff.assetId,'video-other');
+});
+
 test('正式保存沿现有协调路径标记旧作用域视频失效，首帧与无关镜头保留',async t=>{
  const f=fixture(t),candidateBefore=structuredClone(f.shot.videos[0]),result=await f.studio.save({id:'d',story:structuredClone(f.story),revision:f.story.revision});
  const current=result.story.episodes[0].shots[0],other=result.story.episodes[0].shots[1];

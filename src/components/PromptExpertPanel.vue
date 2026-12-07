@@ -10,8 +10,8 @@ const stageLabel=computed(()=>props.stage===null||props.stage===undefined?'全�
 const visible=computed(()=>expanded.value?props.records:props.records.slice(0,1));
 function toggle(id){active.value=active.value===id?'':id;}
 function decide(record,action){emit('decision',{action,record});}
-const protocolLabels={ollama:'本地 Ollama',comfy:'本地 ComfyUI',comfyui:'本地 ComfyUI','comfy-h3':'本地 ComfyUI · H3','comfy-wan22':'本地 ComfyUI · Wan 2.2',h3:'本地 H3','h3-local':'本地 H3','indextts-local':'本地 IndexTTS',h3local:'本地 H3',http:'HTTP 服务',https:'HTTPS 服务','voice-studio-local':'本机 VoiceStudio','voicestudio-local':'本机 VoiceStudio','qwen-voice-design':'Qwen 音色设计','index-tts':'IndexTTS',indextts:'IndexTTS',system:'系统语音',windows:'Windows 系统语音',browser:'浏览器语音',local:'本地处理',workflow:'工作流阶段调度',compatible:'兼容模型服务',text:'文本模型请求'};
-function protocolLabel(value){if(!value)return '协议未记录';return protocolLabels[String(value).toLowerCase()]||'兼容服务';}
+const protocolLabels={ollama:'本地 Ollama',comfy:'本地 ComfyUI',comfyui:'本地 ComfyUI','comfy-h3':'本地 ComfyUI · H3','comfy-wan22':'本地 ComfyUI · Wan 2.2',h3:'本地 H3','h3-local':'本地 H3','indextts-local':'本地 IndexTTS',h3local:'本地 H3',http:'HTTP 服务',https:'HTTPS 服务','voice-studio-local':'本机 VoiceStudio','voicestudio-local':'本机 VoiceStudio','qwen-voice-design':'Qwen 音色设计','index-tts':'IndexTTS',indextts:'IndexTTS',system:'系统语音',windows:'Windows 系统语音',browser:'浏览器语音',local:'本地处理',workflow:'工作流阶段调度',compatible:'OpenAI 兼容接口','openai-compatible':'OpenAI 兼容接口','openai-responses':'OpenAI Responses（Codex）',anthropic:'Claude 原生接口',text:'文本模型请求'};
+function protocolLabel(value){if(!value)return '协议未记录';if(value==='ffmpeg')return '本地剪辑';return protocolLabels[String(value).toLowerCase()]||'兼容服务';}
 function modelLabel(record){const model=record?.model||{};return [model.name||'模型未记录',protocolLabel(model.protocol),model.revision&&`版本 ${model.revision}`].filter(Boolean).join(' · ');}
 function sourceItems(record){const source=record?.source||{};const items=[source.sourceHash&&`来源哈希 ${source.sourceHash.slice(0,12)}…`,source.referenceVideoHash&&`参考视频 ${source.referenceVideoHash.slice(0,12)}…`,source.productHash&&`商品资料 ${source.productHash.slice(0,12)}…`,source.assetIds?.length&&`参考素材 ${source.assetIds.length} 项`,source.creativePresetId&&`创作预设 ${source.creativePresetId}`,source.contentType&&`内容类型 ${source.contentType}`,source.sourceIds?.length&&`来源技能 ${source.sourceIds.length} 项`,source.skillIds?.length&&`阶段技能 ${source.skillIds.length} 项`];return items.filter(Boolean);}
 function voiceStatusLabel(value){return ({'not-configured':'未配置',configured:'已配置',submitted:'已提交','needs-review':'待人工试听',pending:'待试听',verified:'已验证',stale:'已失效',invalidated:'已失效','未配置':'未配置','已配置':'已配置','已失效':'已失效','待试听复核':'待试听复核','已人工试听验证':'已人工试听验证','已提交，待试听':'已提交，待试听'}[value]||'待试听');}
@@ -21,7 +21,9 @@ function audioPhaseLabel(value){return ({compiled:'编译时声音计划',parame
 function audioSeconds(value){return Number.isFinite(value)?Number(value.toFixed(3))+' 秒':'未记录';}
 function audioRangeLabel(item){return audioSeconds(item.sourceRange.startMs/1000)+' → '+audioSeconds(item.sourceRange.endMs/1000);}
 function audioHashLabel(value){return value?value.slice(0,16)+'…':'未记录';}
+function receiptHashLabel(value){return value?value.slice(0,16)+'…':'未记录';}
 function createdLabel(value){if(!value)return '时间未记录';const date=new Date(value);return Number.isNaN(date.getTime())?'时间未记录':date.toLocaleString('zh-CN');}
+function recommendationActionLabel(action){return {approve:'批准通过','review-optimization':'查看优化建议','manual-fix':'需要人工修复',apply:'自动应用优化'}[action]||'待处理';}
 </script>
 
 <template>
@@ -53,8 +55,8 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
      <span class="prompt-expert-quality" :data-passed="record.qualityGate.passed===true?'yes':record.qualityGate.needs.length&&!record.qualityGate.issues.length?'pending':record.qualityGate.passed===false?'no':'pending'">{{promptExpertQualityLabel(record.qualityGate.passed,record.qualityGate)}}</span>
     </div>
     <dl class="prompt-expert-facts">
-     <div><dt>{{record.stage==='voice'?'模型':'计划模型'}}</dt><dd>{{modelLabel(record)}}</dd></div>
-     <div><dt>提示词版本</dt><dd>{{record.prompt.version||'版本未记录'}}</dd></div>
+     <div><dt>{{record.model.protocol==='ffmpeg'?'剪辑工具':record.stage==='voice'?'模型':'计划模型'}}</dt><dd>{{modelLabel(record)}}</dd></div>
+     <div><dt>提示词版本</dt><dd>{{record.executionReceipt?(record.executionReceipt.promptCompilerVersion||'版本未记录'):(record.prompt.version||'版本未记录')}}</dd></div>
      <div><dt>运行记录</dt><dd>{{record.runId||'未记录'}}<small v-if="record.runStatus"> · {{record.runStatus}}</small></dd></div>
     </dl>
     <section v-if="record.modelEvidence" class="prompt-expert-model-evidence" aria-label="本次运行模型证据">
@@ -73,7 +75,7 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
       <ul v-if="record.modelEvidence.modelCalls.length">
        <li v-for="(call,index) in record.modelEvidence.modelCalls" :key="index">
         <span>{{call.capabilityLabel}}</span>
-        <span>请求模型：{{call.model}}</span>
+        <span>请求模型：{{call.model}}{{call.fallback?'（未配置角色，回退默认模型）':''}}</span>
         <span>调用阶段：{{call.phaseLabel}}</span>
         <span>返回模型：{{call.returnedModel}}</span>
        </li>
@@ -81,6 +83,99 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
       <span v-else>未记录辅助模型调用。</span>
      </div>
      <p>服务状态和返回的模型名称来自本次运行记录，不代表已核验服务端实际使用的物理权重。</p>
+    </section>
+    <section v-if="record.executionReceipt" class="prompt-expert-execution-receipt" aria-label="图片或视频执行回执">
+     <h5>{{record.executionReceipt.bindingStatus==='verified'?'本次生成执行回执':'保存的生成回执'}}</h5>
+     <p class="prompt-expert-receipt-binding" :data-status="record.executionReceipt.bindingStatus">
+      <template v-if="record.executionReceipt.bindingStatus==='verified'">回执字段已与本次运行记录核对一致。</template>
+      <template v-else-if="record.executionReceipt.bindingStatus==='conflict'">回执与本次运行记录存在冲突，不能作为本次有效证据。</template>
+      <template v-else>无法核对：{{record.executionReceipt.bindingNote}}</template>
+      <small v-if="record.executionReceipt.bindingConflicts.length">冲突字段：{{record.executionReceipt.bindingConflicts.join('、')}}</small>
+      <small v-if="record.executionReceipt.bindingStatus==='unverifiable'&&record.executionReceipt.unverifiableFields.length">无法核对字段：{{record.executionReceipt.unverifiableFields.join('、')}}</small>
+      <small v-if="record.executionReceipt.invalidFields?.length">无效字段：{{record.executionReceipt.invalidFields.join('、')}}</small>
+     </p>
+     <dl>
+      <div><dt>{{record.executionReceipt.bindingStatus==='verified'?'实际模型':'回执记载模型'}}</dt><dd>{{record.executionReceipt.model||'未记录'}}</dd></div>
+      <div><dt>{{record.executionReceipt.bindingStatus==='verified'?'实际协议':'回执记载协议'}}</dt><dd>{{record.executionReceipt.protocol?record.executionReceipt.protocol+'（'+protocolLabel(record.executionReceipt.protocol)+'）':'未记录'}}</dd></div>
+      <div><dt>{{record.executionReceipt.bindingStatus==='verified'?'任务 ID':'回执任务 ID'}}</dt><dd>{{record.executionReceipt.requestId||'未记录'}}</dd></div>
+      <div><dt>{{record.executionReceipt.bindingStatus==='verified'?'请求摘要':'回执请求摘要'}}</dt><dd>{{receiptHashLabel(record.executionReceipt.requestHash)}}</dd></div>
+      <div><dt>{{record.executionReceipt.bindingStatus==='verified'?'提示词摘要':'回执提示词摘要'}}</dt><dd>{{receiptHashLabel(record.executionReceipt.promptHash)}}</dd></div>
+      <div><dt>{{record.executionReceipt.bindingStatus==='verified'?'产物摘要':'回执产物摘要'}}</dt><dd>{{receiptHashLabel(record.executionReceipt.outputHash)}}</dd></div>
+      <div><dt>{{record.executionReceipt.bindingStatus==='verified'?'提示词编译版本':'回执编译版本'}}</dt><dd>{{record.executionReceipt.promptCompilerVersion||'未记录'}}</dd></div>
+     </dl>
+     <div class="prompt-expert-execution-skills">
+      <strong>{{record.executionReceipt.bindingStatus==='verified'?'执行时技能来源':'回执技能来源'}}</strong>
+      <ul v-if="record.executionReceipt.skillSources.length">
+       <li v-for="skill in record.executionReceipt.skillSources" :key="skill.id+'-'+skill.version">{{skill.id}}<template v-if="skill.version"> · {{skill.version}}</template></li>
+      </ul>
+      <span v-else>未记录</span>
+     </div>
+    </section>
+    <section v-if="record.claudeReview" class="prompt-expert-claude-review" aria-label="提示词专家模型审查">
+     <div class="prompt-expert-claude-heading">
+      <div><h5>提示词专家模型审查</h5><p>{{record.claudeReview.model}} · {{createdLabel(record.claudeReview.reviewedAt)}}</p></div>
+      <span class="prompt-expert-claude-score" :data-approved="record.claudeReview.approved">评分 {{record.claudeReview.score}}/100</span>
+     </div>
+     <p class="prompt-expert-claude-summary">{{record.claudeReview.summary}}</p>
+     <div v-if="record.claudeReview.requestHash||record.claudeReview.promptHash||record.claudeReview.promptCompilerVersion||record.claudeReview.skillSources.length" class="prompt-expert-claude-evidence">
+      <strong>本次审查调用摘要</strong>
+      <span v-if="record.claudeReview.requestHash">请求摘要 {{receiptHashLabel(record.claudeReview.requestHash)}}</span>
+      <span v-if="record.claudeReview.promptHash">审查提示词摘要 {{receiptHashLabel(record.claudeReview.promptHash)}}</span>
+      <span v-if="record.claudeReview.promptCompilerVersion">提示词编译版本 {{record.claudeReview.promptCompilerVersion}}</span>
+      <div v-if="record.claudeReview.skillSources.length"><strong>技能来源</strong><ul><li v-for="skill in record.claudeReview.skillSources" :key="skill.id+'-'+skill.version">{{skill.id}}<template v-if="skill.version"> · {{skill.version}}</template></li></ul></div>
+     </div>
+     <div v-if="record.claudeReview.issues.length" class="prompt-expert-claude-issues">
+      <strong>识别的问题（{{record.claudeReview.issues.length}}）</strong>
+      <ul>
+       <li v-for="issue in record.claudeReview.issues" :key="issue.id" :data-severity="issue.severity">
+        <span class="issue-severity">{{issue.severity==='blocking'?'阻断':issue.severity==='high'?'高':'中'}}</span>
+        <span class="issue-category">{{issue.category}}</span>
+        <span class="issue-description">{{issue.description}}</span>
+        <small v-if="issue.location">位置: {{issue.location}}</small>
+       </li>
+      </ul>
+     </div>
+     <div v-if="record.claudeReview.warnings.length" class="prompt-expert-claude-warnings">
+      <strong>警告（{{record.claudeReview.warnings.length}}）</strong>
+      <ul><li v-for="warn in record.claudeReview.warnings" :key="warn.id">{{warn.description}}</li></ul>
+     </div>
+     <details v-if="record.claudeReview.suggestions.length" class="prompt-expert-claude-suggestions">
+      <summary><strong>优化建议（{{record.claudeReview.suggestions.length}}）</strong></summary>
+      <ul>
+       <li v-for="(suggestion,index) in record.claudeReview.suggestions" :key="index">
+        <strong>[{{suggestion.target}}]</strong> {{suggestion.description}}
+        <pre v-if="suggestion.example">示例：{{suggestion.example}}</pre>
+       </li>
+      </ul>
+     </details>
+    </section>
+    <section v-if="record.claudeOptimization" class="prompt-expert-claude-optimization" aria-label="模型优化建议">
+     <div class="prompt-expert-claude-heading"><h5>模型优化建议</h5></div>
+     <p class="prompt-expert-claude-summary">{{record.claudeOptimization.summary}}</p>
+     <details class="prompt-expert-claude-changes">
+      <summary><strong>变更清单（{{record.claudeOptimization.changes.length}}）</strong></summary>
+      <ul>
+       <li v-for="(change,index) in record.claudeOptimization.changes" :key="index">
+        <strong>[{{change.target}}]</strong> {{change.change}}
+        <small>原因：{{change.reason}}</small>
+       </li>
+      </ul>
+     </details>
+     <details class="prompt-expert-optimized-prompt">
+      <summary><strong>优化后的提示词</strong></summary>
+      <div><strong>系统提示词</strong><pre>{{record.claudeOptimization.system}}</pre></div>
+      <div><strong>用户请求</strong><pre>{{record.claudeOptimization.user}}</pre></div>
+      <div><strong>负面约束</strong><pre>{{record.claudeOptimization.negative}}</pre></div>
+     </details>
+    </section>
+    <section v-if="record.claudeRecommendation" class="prompt-expert-claude-recommendation" aria-label="模型操作建议">
+     <div class="prompt-expert-recommendation-action" :data-action="record.claudeRecommendation.action">
+      <strong>{{recommendationActionLabel(record.claudeRecommendation.action)}}</strong>
+      <p>{{record.claudeRecommendation.reason}}</p>
+      <ul v-if="record.claudeRecommendation.blockingIssues.length">
+       <li v-for="(issue,index) in record.claudeRecommendation.blockingIssues" :key="index">{{issue}}</li>
+      </ul>
+     </div>
     </section>
     <section v-if="record.audioReferenceEvidence" class="prompt-expert-audio" aria-label="角色声音参考来源">
      <div class="prompt-expert-audio-heading"><h5>角色声音参考来源</h5><span class="prompt-expert-audio-pending">{{record.audioReferenceEvidence.qualityLabel}}</span></div>
@@ -140,14 +235,22 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
      <p v-else-if="record.voicePromptExpert.qualityAccepted===true" class="prompt-expert-voice-ok">已记录真实音频和人工试听复核。</p>
     </section>
     <div v-if="sourceItems(record).length" class="prompt-expert-sources"><span v-for="item in sourceItems(record)" :key="item">{{item}}</span></div>
-    <div class="prompt-expert-actions"><button type="button" class="text-button" :aria-expanded="active===record.id" @click="toggle(record.id)">{{active===record.id?'收起审计详情':'查看审计详情'}}</button><button type="button" :disabled="props.decisionBusy===record.id||record.status==='accepted'" @click="decide(record,'accept')">{{props.decisionBusy===record.id?'提交中…':'采用建议'}}</button><button type="button" :disabled="props.decisionBusy===record.id||record.status==='rejected'" @click="decide(record,'reject')">拒绝建议</button><button type="button" class="primary" :disabled="props.decisionBusy===record.id" @click="decide(record,'regenerate')">重新生成</button></div>
+    <div class="prompt-expert-actions">
+     <button type="button" class="text-button" :aria-expanded="active===record.id" @click="toggle(record.id)">{{active===record.id?'收起审计详情':'查看审计详情'}}</button>
+     <template v-if="record.canRecordDecision">
+      <button type="button" :disabled="props.decisionBusy===record.id||record.status==='accepted'" @click="decide(record,'accept')">{{props.decisionBusy===record.id?'提交中…':'采用建议'}}</button>
+      <button type="button" :disabled="props.decisionBusy===record.id||record.status==='rejected'" @click="decide(record,'reject')">拒绝建议</button>
+     </template>
+    </div>
+    <p v-if="record.canRecordDecision" class="prompt-expert-note">此处保存审查意见。需要按建议修改或重新生成时，请在本步骤调整后提交。</p>
+    <p v-else-if="record.status==='stale'" class="prompt-expert-note">此审查已失效。请重新提交本步骤以获取当前结果。</p>
     <div v-if="active===record.id" class="prompt-expert-detail">
      <section><h5>质量规则</h5><ul v-if="record.qualityGate.required.length"><li v-for="item in record.qualityGate.required" :key="item">{{item}}</li></ul><p v-else>暂无质量规则记录。</p></section>
      <section><h5>风险与失败原因</h5><ul v-if="record.risks.length"><li v-for="item in record.risks" :key="item">{{item}}</li></ul><p v-else>暂无已记录风险；仍需人工检查真实媒体。</p></section>
      <section><h5>审计证据</h5><ul v-if="record.qualityGate.evidence.length"><li v-for="item in record.qualityGate.evidence" :key="typeof item==='string'?item:JSON.stringify(item)">{{typeof item==='string'?item:(item.label||item.kind||JSON.stringify(item))}}</li></ul><p v-else>暂无证据记录。</p></section>
      <details v-if="record.stage!=='voice'&&(record.prompt.compiled||record.prompt.negative)"><summary>查看提示词内容摘要</summary><p v-if="record.prompt.compiled" class="prompt-expert-code">{{record.prompt.compiled.slice(0,1200)}}<span v-if="record.prompt.compiled.length>1200">…</span></p><p v-if="record.prompt.negative"><strong>负面约束：</strong>{{record.prompt.negative}}</p></details>
      <p v-if="record.rollbackOf" class="prompt-expert-note">本记录回滚自：{{record.rollbackOf}}</p>
-     <p class="prompt-expert-note">采用或拒绝只记录本次建议，不替代质量复核。自动流程在来源缺失、结构阻断、记录过期或已拒绝时停止；旧手动入口仍保留审计兼容模式。发布和导出前须完成当前作品的技术检查与人工复核。</p>
+     <p class="prompt-expert-note">发布和导出前请复核当前作品。</p>
     </div>
    </article>
    <button v-if="records.length>1" type="button" class="prompt-expert-more" @click="expanded=!expanded">{{expanded?'收起历史记录':'查看 '+records.length+' 条历史记录'}}</button>
@@ -160,5 +263,9 @@ function createdLabel(value){if(!value)return '时间未记录';const date=new D
 .prompt-expert-preflight{display:grid;gap:9px;margin-top:12px;padding:11px;border:1px solid var(--border,#354055);border-radius:8px;background:color-mix(in srgb,var(--panel-alt,#171d2a) 55%,transparent)}.prompt-expert-preflight-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}.prompt-expert-preflight-heading h5{margin:0;font-size:12px}.prompt-expert-preflight-heading p{margin:4px 0 0;font-size:11px;line-height:1.55;color:var(--muted,#b9c6df)}.prompt-expert-preflight-state{padding:3px 8px;border-radius:6px;border:1px solid var(--border,#354055);font-size:11px;color:var(--warning,#e7c886);white-space:nowrap}.prompt-expert-preflight-state[data-state=blocked]{color:var(--danger,#ffc2b8);border-color:color-mix(in srgb,var(--danger,#ffc2b8) 45%,var(--border,#354055))}.prompt-expert-preflight-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 12px;margin:0}.prompt-expert-preflight-facts>div{min-width:0}.prompt-expert-preflight-facts dt{font-size:11px;color:var(--muted,#b9c6df)}.prompt-expert-preflight-facts dd{margin:2px 0 0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.prompt-expert-preflight-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.prompt-expert-preflight-columns>div{min-width:0}.prompt-expert-preflight-columns strong{font-size:11px}.prompt-expert-preflight-columns ul{margin:4px 0 0;padding-left:17px;font-size:11px;line-height:1.55;color:var(--muted,#b9c6df)}.prompt-expert-preflight-blocked,.prompt-expert-preflight-pending{margin:0;font-size:11px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-preflight-blocked{color:var(--danger,#ffc2b8)}.prompt-expert-preflight-pending{color:var(--warning,#e7c886)}@media(max-width:900px){.prompt-expert-preflight-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.prompt-expert-preflight-facts,.prompt-expert-preflight-columns{grid-template-columns:1fr}}
 .prompt-expert-voice-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:8px 0}.prompt-expert-voice-grid>div{min-width:0;padding:7px;border:1px solid var(--border,#354055);border-radius:6px}.prompt-expert-voice-grid span{display:block;color:var(--muted,#b9c6df);font-size:10px}.prompt-expert-voice-grid strong{display:block;margin-top:3px;font-size:11px;line-height:1.45;overflow-wrap:anywhere}.prompt-expert-voice-status{padding:3px 7px;border-radius:999px;background:rgba(138,174,255,.18)}.prompt-expert-voice-status[data-status=verified]{color:#a8efc0;background:rgba(45,170,93,.18)}.prompt-expert-voice-status[data-status=stale],.prompt-expert-voice-status[data-status=invalidated]{color:#ffc2b8;background:rgba(200,68,57,.18)}.prompt-expert-voice-line,.prompt-expert-voice-needs,.prompt-expert-voice-ok{margin:3px 0!important;font-size:11px!important;line-height:1.6!important}.prompt-expert-voice-needs{color:#e7c886!important}.prompt-expert-voice-ok{color:#a8efc0!important}@media(max-width:900px){.prompt-expert-voice-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .prompt-expert-model-evidence{display:grid;gap:8px;margin-top:10px;padding:10px;border:1px solid var(--border,#354055);border-radius:8px;min-width:0}.prompt-expert-model-evidence h5{margin:0;font-size:12px}.prompt-expert-model-submission,.prompt-expert-model-calls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:6px 12px;min-width:0}.prompt-expert-model-submission strong,.prompt-expert-model-calls>strong{grid-column:1/-1;font-size:12px}.prompt-expert-model-evidence span,.prompt-expert-model-evidence li{min-width:0;font-size:12px;line-height:1.6;color:var(--muted,#b9c6df);overflow-wrap:anywhere}.prompt-expert-model-calls ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin:0;padding:0;list-style:none}.prompt-expert-model-calls li{display:grid;gap:3px;min-width:0;padding:8px;border:1px solid var(--border,#354055);border-radius:6px}.prompt-expert-model-evidence p{margin:0;font-size:11px;line-height:1.55;color:var(--muted,#b9c6df);overflow-wrap:anywhere}
+.prompt-expert-execution-receipt{display:grid;gap:8px;min-width:0;margin-top:10px;padding:10px;border:1px solid var(--border,#354055);border-radius:8px}.prompt-expert-execution-receipt h5{margin:0;font-size:12px}.prompt-expert-execution-receipt dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:6px 12px;margin:0}.prompt-expert-execution-receipt dl>div{min-width:0}.prompt-expert-execution-receipt dt,.prompt-expert-execution-receipt dd,.prompt-expert-execution-skills{font-size:12px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-execution-receipt dt{color:var(--muted,#b9c6df)}.prompt-expert-execution-receipt dd{margin:0}.prompt-expert-execution-skills ul{margin:3px 0 0;padding-left:18px}.prompt-expert-execution-skills span{color:var(--muted,#b9c6df)}
+.prompt-expert-receipt-binding{display:grid;gap:3px;margin:0;font-size:11px;line-height:1.55;color:var(--muted,#b9c6df)}.prompt-expert-receipt-binding[data-status=conflict]{color:var(--danger,#ffc2b8)}.prompt-expert-receipt-binding[data-status=unverifiable]{color:var(--warning,#e7c886)}.prompt-expert-receipt-binding small{font-size:11px}
+.prompt-expert-claude-evidence{display:grid;gap:5px;min-width:0;padding:8px;border:1px solid var(--border,#354055);border-radius:6px;font-size:11px;line-height:1.55;overflow-wrap:anywhere}.prompt-expert-claude-evidence ul{margin:2px 0 0;padding-left:18px}.prompt-expert-claude-evidence div{min-width:0}
 .prompt-expert-audio{display:grid;gap:10px;min-width:0;margin-top:10px;padding:12px;border:1px solid var(--border,#354055);border-radius:8px;font-size:12px;line-height:1.65}.prompt-expert-audio-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.prompt-expert-audio-heading h5{margin:0;font-size:13px}.prompt-expert-audio-pending{padding:3px 8px;border-radius:6px;color:var(--warning,#e7c886);background:rgba(200,160,50,.12)}.prompt-expert-audio-summary,.prompt-expert-audio-roles dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px 14px;margin:0}.prompt-expert-audio-summary>div,.prompt-expert-audio-roles dl>div{min-width:0}.prompt-expert-audio dt{color:var(--muted,#b9c6df)}.prompt-expert-audio dd{margin:2px 0 0;overflow-wrap:anywhere}.prompt-expert-audio small{display:block;color:var(--muted,#b9c6df);overflow-wrap:anywhere}.prompt-expert-audio-plan{min-width:0;padding-top:9px;border-top:1px solid var(--border,#354055)}.prompt-expert-audio-plan summary{cursor:pointer;overflow-wrap:anywhere}.prompt-expert-audio-plan summary:focus-visible{outline:2px solid var(--primary,#8aaeff);outline-offset:3px}.prompt-expert-audio-meta{margin:6px 0 0;color:var(--muted,#b9c6df);overflow-wrap:anywhere}.prompt-expert-audio-roles{display:grid;gap:8px;list-style:none;padding:0;margin:8px 0 0}.prompt-expert-audio-roles>li{min-width:0;padding:10px;border:1px solid var(--border,#354055);border-radius:6px}.prompt-expert-audio-roles strong{display:block;margin-bottom:7px;overflow-wrap:anywhere}.prompt-expert-audio-evidence{display:grid;gap:8px;list-style:none;margin:8px 0 0;padding:0}.prompt-expert-audio-evidence li{display:grid;gap:2px;overflow-wrap:anywhere}.prompt-expert-audio-evidence span{color:var(--muted,#b9c6df)}.prompt-expert-audio-conflict{margin:0;color:var(--danger,#ffc2b8);overflow-wrap:anywhere}.prompt-expert-audio-notes{margin:0;padding-left:18px;color:var(--warning,#e7c886);overflow-wrap:anywhere}@media(max-width:600px){.prompt-expert-audio{padding:10px}.prompt-expert-audio-summary,.prompt-expert-audio-roles dl{grid-template-columns:1fr}}
+.prompt-expert-claude-review,.prompt-expert-claude-optimization,.prompt-expert-claude-recommendation{display:grid;gap:10px;min-width:0;margin-top:10px;padding:12px;border:1px solid var(--border,#354055);border-radius:8px}.prompt-expert-claude-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}.prompt-expert-claude-heading h5{margin:0;font-size:13px}.prompt-expert-claude-heading p{margin:3px 0 0;font-size:11px;color:var(--muted,#b9c6df)}.prompt-expert-claude-score{padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;background:rgba(255,194,184,.12);color:var(--danger,#ffc2b8)}.prompt-expert-claude-score[data-approved=true]{background:rgba(168,239,192,.12);color:var(--success,#a8efc0)}.prompt-expert-claude-summary{margin:0;font-size:12px;line-height:1.65;color:var(--text,#e3ebfa);overflow-wrap:anywhere}.prompt-expert-claude-issues,.prompt-expert-claude-warnings{min-width:0}.prompt-expert-claude-issues strong,.prompt-expert-claude-warnings strong{font-size:12px}.prompt-expert-claude-issues ul,.prompt-expert-claude-warnings ul{display:grid;gap:8px;margin:6px 0 0;padding:0;list-style:none}.prompt-expert-claude-issues li{display:grid;gap:4px;padding:10px;border-left:3px solid var(--border,#354055);background:rgba(255,194,184,.06);border-radius:0 6px 6px 0;min-width:0}.prompt-expert-claude-issues li[data-severity=blocking]{border-left-color:var(--danger,#ffc2b8);background:rgba(255,194,184,.1)}.prompt-expert-claude-issues li[data-severity=high]{border-left-color:var(--warning,#e7c886)}.prompt-expert-claude-issues .issue-severity{display:inline-block;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;background:rgba(255,194,184,.18);color:var(--danger,#ffc2b8)}.prompt-expert-claude-issues li[data-severity=high] .issue-severity{background:rgba(231,200,134,.18);color:var(--warning,#e7c886)}.prompt-expert-claude-issues .issue-category{font-size:11px;font-weight:600;color:var(--muted,#b9c6df)}.prompt-expert-claude-issues .issue-description{font-size:12px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-claude-issues small{font-size:11px;color:var(--muted,#b9c6df)}.prompt-expert-claude-warnings li{padding:8px;background:rgba(231,200,134,.06);border-radius:6px;font-size:12px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-claude-suggestions,.prompt-expert-claude-changes,.prompt-expert-optimized-prompt{margin-top:8px}.prompt-expert-claude-suggestions summary,.prompt-expert-claude-changes summary,.prompt-expert-optimized-prompt summary{cursor:pointer;font-size:12px;padding:4px 0;overflow-wrap:anywhere}.prompt-expert-claude-suggestions ul,.prompt-expert-claude-changes ul{display:grid;gap:8px;margin:8px 0 0;padding:0;list-style:none}.prompt-expert-claude-suggestions li,.prompt-expert-claude-changes li{display:grid;gap:4px;padding:10px;background:rgba(138,174,255,.06);border-radius:6px;min-width:0}.prompt-expert-claude-suggestions strong,.prompt-expert-claude-changes strong{font-size:11px;color:var(--primary,#8aaeff)}.prompt-expert-claude-suggestions li{font-size:12px;line-height:1.6;overflow-wrap:anywhere}.prompt-expert-claude-changes li{font-size:12px;line-height:1.6}.prompt-expert-claude-changes small{color:var(--muted,#b9c6df)}.prompt-expert-claude-suggestions pre{margin:6px 0 0;padding:8px;background:var(--panel-alt,#171d2a);border-radius:6px;font-size:11px;line-height:1.5;overflow:auto}.prompt-expert-optimized-prompt>div{margin-top:10px}.prompt-expert-optimized-prompt strong{display:block;margin-bottom:6px;font-size:12px}.prompt-expert-optimized-prompt pre{margin:0;padding:10px;background:var(--panel-alt,#171d2a);border-radius:6px;font-size:11px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}.prompt-expert-recommendation-action{padding:12px;border-radius:6px;background:rgba(138,174,255,.08)}.prompt-expert-recommendation-action[data-action=manual-fix]{background:rgba(255,194,184,.08)}.prompt-expert-recommendation-action strong{display:block;font-size:13px;margin-bottom:6px}.prompt-expert-recommendation-action p{margin:0;font-size:12px;line-height:1.65;overflow-wrap:anywhere}.prompt-expert-recommendation-action ul{margin:8px 0 0;padding-left:18px;font-size:12px;line-height:1.6;color:var(--muted,#b9c6df)}
 </style>

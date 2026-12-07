@@ -12,9 +12,14 @@ const {SubtitleFonts}=require('./subtitle-fonts.cjs');
 const {SubtitlePreview}=require('./subtitle-preview.cjs');
 const {keyState,saveKeys}=require('./provider-keys.cjs');
 const {textTimeoutSeconds}=require('./prompt-catalog.mjs');
-const {normalizeTextRoles,textRoleNames}=require('./text-model-routing.mjs');
+const {normalizeTextRoles,textRoleNames,textRoleConfigured}=require('./text-model-routing.mjs');
 const {reviewTextOutput,copyOptions}=require('./text-role-review.cjs');
 const {buildVoicePromptExpert}=require('./voice-prompt-expert.cjs');
+const {compilePromptExpert}=require('./prompt-expert.cjs');
+const {preflightPromptExpert}=require('./prompt-expert-runtime.cjs');
+const {STORY_MODEL_FIELDS,storyModelSettingsPatch}=require('./story-model-settings.cjs');
+const {assertShortDramaSafety}=require('./short-drama-safety.cjs');
+const supportedThemes=require('./themes.json').map(([id])=>id);
 
 function createService(root,secrets={get:async()=>'',set:async()=>{throw new Error('此环境尚未配置密钥存储');}},options={}){
   fs.mkdirSync(root,{recursive:true});const lockFile=path.join(root,'active-service.lock');const owner=crypto.randomUUID();
@@ -45,7 +50,29 @@ function createService(root,secrets={get:async()=>'',set:async()=>{throw new Err
   }
   // 声音任务在进入运行时前先由提示词专家生成中文节奏计划；该计划只读现有音色，不覆盖用户资源。
   const voiceRunParameters=(draft,input,context,extra={})=>{const profile=context.voices.find(item=>item.id===draft.voice?.profile),expert=buildVoicePromptExpert({text:input.text||draft.finalText,request:input,provider:context.provider,voice:draft.voice,voiceProfile:profile,remoteVoiceId:profile?.remoteId||context.provider.voice,systemVoice:input.systemVoice||draft.voice?.systemVoice||context.provider.systemVoice,...extra});return {...extra,input,prompt:expert.prompt.compiled,user:expert.prompt.user,system:expert.prompt.system,negative:expert.prompt.negative,model:{protocol:input.protocol||context.provider.ttsProtocol||'',name:input.model||expert.model.name,revision:expert.model.revision},protocol:input.protocol||context.provider.ttsProtocol||'',source:expert.sourceSnapshot,voicePromptExpert:expert};};
-  const reviewGeneratedVoice=(asset,parameters)=>{const {reviewPromptExpert}=require('./prompt-expert.cjs');const base=parameters?.promptExpertReview;if(!base)return null;let outputHash='';try{outputHash=crypto.createHash('sha256').update(fs.readFileSync(asset.path)).digest('hex');}catch{}return reviewPromptExpert(base,{modelExecuted:true,outputSha256:outputHash,mediaChecks:[{label:'音频可解码',passed:asset.type==='audio'},{label:'音频时长有效',passed:Number(asset.duration)>0}],manualReview:false});};
+  const reviewGeneratedVoice=(asset,parameters)=>{const {reviewPromptExpert}=require('./prompt-expert.cjs');const base=parameters?.promptExpertReview;if(!base)return null;let outputHash='';try{outputHash=crypto.createHash('sha256').update(fs.readFileSync(asset.path)).digest('hex');}catch{}return reviewPromptExpert(base,{modelExecuted:true,outputSha256:outputHash,mediaChecks:[{label:'媒体类型为音频',passed:asset.type==='audio'},{label:'音频时长有效',passed:Number(asset.duration)>0}],manualReview:false});};
+  // 文案创作前的提示词专家记录使用与实际请求相同的模板、用户输入和角色模型。
+  const textPromptExpert=(input,kind,user)=>{
+    const roles=input.generation?.textRoles;
+    if(!roles?.enabled||!textRoleConfigured(roles.review))return null;
+    const sourceHash=crypto.createHash('sha256').update(JSON.stringify({kind,input:input.fields,template:input.template,creativePreset:input.creativePreset||null})).digest('hex');
+    const records=compilePromptExpert({
+      stage:'rewrite',
+      route:input.creativePreset?.id||kind,
+      model:{name:input.generation.model||kind,protocol:input.generation.protocol},
+      sourceSnapshot:{sourceKind:'text-input',sourceHash,creativePreset:input.creativePreset||undefined,contentType:kind},
+      systemPreset:{id:'text-generation-default',rules:['保留原始事实、数字、限制和否定条款。','只生成用户要求的内容，不把模型成功当成质量通过。'],negative:['不得凭空新增事实、参数、功效或案例。']},
+      projectOverride:{},
+      prompt:{system:input.template.content,user,negative:'不得输出标题、分析或原文之外的附言。'}
+    });
+    return {...records,sourceHash};
+  };
+  const assertTextPromptCurrent=async(input,kind,settings,id)=>{
+    const {textInputMatches}=await import('./text-input.mjs');
+    if(!textInputMatches(input,store.draft(id),kind,store.data))throw Object.assign(new Error('文案输入在提示词审核期间已变化，请重新提交'),{evidence:{promptExpertError:'input-changed'}});
+    const current=normalizeTextRoles(store.data.settings.provider.textRoles);
+    if(JSON.stringify(current)!==JSON.stringify(settings))throw Object.assign(new Error('分阶段模型配置在提示词审核期间已变化，请重新提交'),{evidence:{promptExpertError:'text-role-config-changed'}});
+  };
   const accounts=new (require('./account-connections.cjs').AccountConnections)(store,options.accountBrowser,media);
   const publisher=new (require('./publish-jobs.cjs').PublishJobs)(store,accounts,options.accountBrowser);
   // 原生文件选择与拖放/base64导入共用检查，读取已复制的素材，避免桌面导入缺少时长。
@@ -75,7 +102,9 @@ function createService(root,secrets={get:async()=>'',set:async()=>{throw new Err
     state:async()=>({...publicState(),brainCollection:{local:typeof options.videoParserBrowser?.collectProfile==='function',platform:'douyin',sampleLimits:{shallow:3,deep:6},scopes:['sample','all']},license:await license.info(),usage:usageState(),localEnvironment:localEnvironment.state(),accounts:accounts.publicState(),avatarQueryRunIds:[...avatarRecovery.controllers.keys()],taskSummaries:summarizeTasks(store.data),...await keyState(secrets)}),
     licenseInfo:async()=>license.info(),
     licenseActivate:async({code})=>license.activate(code),
-    environmentStatus:async()=>require('./buyer-environment.cjs').buyerEnvironment({store,providers,media,localEnvironment,subtitleFonts}),
+    // 桌面启动时本地服务是异步拉起的；环境检查先等待同一启动协调器完成，
+    // 避免 ComfyUI 仍在加载时把“连接被拒绝”缓存成顶部缺失提醒。
+    environmentStatus:async()=>{await localEnvironment.start();return require('./buyer-environment.cjs').buyerEnvironment({store,providers,media,localEnvironment,subtitleFonts});},
     ensureLocalEnvironment:async()=>localEnvironment.start(),
     saveLocalEnvironment:async({settings})=>{if(localEnvironment.state().checking)throw Error('本地环境正在检查或启动，请稍候再保存');if(store.data.runs.some(run=>['running','queued'].includes(run.status))||(store.data.workflowJobs||[]).some(job=>['running','queued','stopping'].includes(job.status)))throw Error('当前有生成任务，请等待或停止后修改启动配置');const value=require('./local-environment.cjs').validateEnvironmentSettings(settings),before=structuredClone(store.data.settings);try{store.data.settings.localEnvironment=value;store.save();}catch(error){store.data.settings=before;throw error;}return localEnvironment.state();},
     avatarOptimize:async p=>{
@@ -121,16 +150,48 @@ function createService(root,secrets={get:async()=>'',set:async()=>{throw new Err
     },
     proofreadSubtitles:async({id,allowReferenceMapping=false})=>{if(typeof allowReferenceMapping!=='boolean')throw Error('是否允许可信稿字幕映射必须为布尔值');const draft=structuredClone(store.draft(id));const result=await run('subtitle-proofread',id,{allowReferenceMapping},async()=>require('./subtitle-proofread.cjs').preview(draft,store.data,{allowReferenceMapping}));return {...result,runId:store.data.runs.find(r=>r.output===result)?.id};},
     applySubtitleProofread:async({id,runId,selected})=>{const record=store.data.runs.find(r=>r.id===runId&&r.draftId===id&&r.type==='subtitle-proofread'&&r.status==='succeeded');if(!record?.output)throw Error('校对记录不存在，请重新校对');const next=structuredClone(store.draft(id));next.edit.captions=require('./subtitle-proofread.cjs').apply(next,record.output,selected,store.data);next.edit.subtitleProofread={runId,selected,sourceId:next.edit.sourceId||next.video.assetId,referenceKind:record.output.reference.kind,referenceSha256:record.output.referenceSha256,captionsSha256:require('./subtitle-proofread.cjs').hash(JSON.stringify(next.edit.captions))};const prior=record.applications;record.applications=[...(prior||[]),{...next.edit.subtitleProofread,appliedAt:new Date().toISOString()}];try{return store.updateDraft(next);}catch(error){if(prior===undefined)delete record.applications;else record.applications=prior;throw error;}},
-    generateEditTitle:async({id})=>{const draft=require('./story-links.cjs').downstreamDraft(store.draft(id));return run('edit-title',id,{},ctx=>require('./title-generation.cjs').generateTitle(providers,draft,ctx));},
+    generateEditTitle:async({id})=>{
+      if(store.data.runs.some(record=>record.draftId===id&&record.type==='edit-title'&&['running','queued'].includes(record.status))){
+        throw Error('该任务正在生成主副标题，请等待或停止后重试');
+      }
+      const {downstreamDraft}=require('./story-links.cjs');
+      const {prepareTitle,generateTitle}=require('./title-generation.cjs');
+      const currentDraft=()=>downstreamDraft(store.draft(id));
+      const draft=currentDraft(),prepared=prepareTitle(providers,draft);
+      return run('edit-title',id,prepared.parameters,ctx=>generateTitle(providers,draft,ctx,{prepared,currentDraft}));
+    },
     saveSubtitleStyle:async({id,style})=>{const normalized=await subtitlePreview.validate(style),draft=structuredClone(store.draft(id));draft.edit.subtitleCustom=normalized;draft.edit.subtitleMode='custom';return store.updateDraft(draft);},
-    saveAppearance:async({fontSize})=>{if(!['compact','standard','comfortable','large'].includes(fontSize))throw new Error('界面字号无效，请选择紧凑、标准、舒适或大');const before=store.data.settings.fontSize;store.data.settings.fontSize=fontSize;try{store.save();}catch(error){store.data.settings.fontSize=before;throw error;}return {fontSize};},
+    saveAppearance:async({fontSize,theme}={})=>{
+      if(fontSize!==undefined&&!['compact','standard','comfortable','large'].includes(fontSize))throw new Error('界面字号无效，请选择紧凑、标准、舒适或大');
+      if(theme!==undefined&&!supportedThemes.includes(theme))throw new Error('界面主题无效，请重新选择');
+      if(fontSize===undefined&&theme===undefined)throw new Error('没有可保存的外观设置');
+      const before={fontSize:store.data.settings.fontSize,theme:store.data.settings.theme};
+      if(fontSize!==undefined)store.data.settings.fontSize=fontSize;
+      if(theme!==undefined)store.data.settings.theme=theme;
+      try{store.save();}catch(error){Object.assign(store.data.settings,before);throw error;}
+      return {fontSize:store.data.settings.fontSize,theme:store.data.settings.theme};
+    },
     newDraft:async()=>{const d=createDraft();d.template=(await import('./prompt-catalog.mjs')).resolvePrompt('rewrite',store.data).id;d.voice.profile=require('./draft-defaults.cjs').localDefaultVoice(store.data);Object.assign(d.cover,{modelVersion:1,template:store.data.settings.coverDefaultTemplate||'default',fontSize:110,mask:0});store.data.drafts.unshift(d);store.data.currentId=d.id;store.save();return d;},
     selectDraft:async({id})=>{const d=store.draft(id);store.data.currentId=d.id;store.save();return d;},
     deleteDraft:async({id})=>{store.draft(id);if(store.data.workflowJobs?.some(j=>j.draftId===id&&['queued','running','stopping','unknown'].includes(j.status)))throw new Error('自动流程尚未结束或远程结果待确认，请先处理');if(store.data.runs.some(r=>r.draftId===id&&['running','queued'].includes(r.status)))throw new Error('任务正在运行或排队，请先停止');if(store.data.runs.some(r=>r.draftId===id&&r.status==='unknown'))throw new Error('远程任务结果尚未确认，暂不能删除其查询记录');const before=structuredClone(store.data);try{store.data.drafts=store.data.drafts.filter(d=>d.id!==id);if(store.data.extractionBatches)store.data.extractionBatches=store.data.extractionBatches.filter(batch=>batch.draftId!==id);store.data.runs=store.data.runs.filter(r=>r.draftId!==id);if(store.data.workflowJobs){store.data.workflowJobs=store.data.workflowJobs.filter(j=>j.draftId!==id);if(!store.data.workflowJobs.length)delete store.data.workflowJobs;}if(!store.data.drafts.length)store.data.drafts.push(createDraft());if(store.data.currentId===id)store.data.currentId=store.data.drafts[0].id;store.save();return true;}catch(error){store.data=before;throw error;}},
-    saveSettings:async p=>{if(typeof p.outputDir!=='string'||!p.provider||typeof p.provider!=='object')throw new Error('设置参数不完整');const {key,capabilityKeys,...settings}=p;let usageLimits;
+    saveSettings:async p=>{if(typeof p.outputDir!=='string'||!p.provider||typeof p.provider!=='object')throw new Error('设置参数不完整');const {key,capabilityKeys:submittedKeys,reuseReasoningKeyForReview,...settings}=p;let capabilityKeys=submittedKeys,usageLimits;
+    if(reuseReasoningKeyForReview!==undefined&&reuseReasoningKeyForReview!==true)throw Error('复用审核密钥选项无效');
+    if(reuseReasoningKeyForReview){
+      const previous=normalizeTextRoles(store.data.settings.provider.textRoles);
+      const next=normalizeTextRoles(settings.provider.textRoles);
+      const source=previous.reasoning;
+      const matchesSource=route=>route.protocol===source.protocol&&route.baseUrl===source.baseUrl&&route.model===source.model;
+      if(!previous.enabled||!next.enabled||source.protocol!=='anthropic'||!textRoleConfigured(source)||!matchesSource(next.review)||!matchesSource(next.reasoning))throw Error('审核只能复用已保存的Claude接入，请核对协议、地址和模型');
+      if(submittedKeys!==undefined&&(!submittedKeys||typeof submittedKeys!=='object'||Array.isArray(submittedKeys)))throw Error('独立密钥能力无效');
+      if(Object.hasOwn(submittedKeys||{},'textReview')||Object.hasOwn(submittedKeys||{},'textReasoning'))throw Error('复用时不能同时填写审核密钥或推理密钥');
+      const savedReasoningKey=await secrets.getScoped?.('textReasoning');
+      if(!savedReasoningKey)throw Error('推理角色缺少已保存的Claude密钥');
+      // 密钥只在主进程内复制，和模型配置一并提交或回滚。
+      capabilityKeys={...submittedKeys,textReview:savedReasoningKey};
+    }
     if(settings.usageLimits!==undefined){const value=settings.usageLimits;if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['dailyTextRequests','dailyTokens'].includes(key))||['dailyTextRequests','dailyTokens'].some(key=>!Number.isSafeInteger(value[key])||value[key]<1||value[key]>1000000000))throw Error('云端额度需为1至1000000000的整数，请检查每日次数与token上限');usageLimits={dailyTextRequests:value.dailyTextRequests,dailyTokens:value.dailyTokens};}
-    if(Object.hasOwn(settings.provider,'textTimeoutSeconds'))textTimeoutSeconds(settings.provider);if(key!==undefined&&typeof key!=='string')throw new Error('密钥格式无效');if(settings.fontSize!==undefined&&!['compact','standard','comfortable','large'].includes(settings.fontSize))throw new Error('界面字号无效，请选择紧凑、标准、舒适或大');if(settings.theme!==undefined&&!['default','midnight','aurora','graphite','light','high-contrast'].includes(settings.theme))throw new Error('界面主题无效，请重新选择');
-const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprobePath','subtitleFontsDir','subtitlePythonPath'];const provider={};for(const k of [...new Set([...Object.keys(store.data.settings.provider),'visionProtocol','visionBaseUrl','visionModel','ttsBaseUrl','asrBaseUrl','ttsClassicModel','ttsFastModel','indexttsHome','voiceStudioBaseUrl','voiceStudioModel','voiceStudioVoice','voiceStudioResponseFormat','voiceStudioTimeoutSeconds','voiceDesignHome','musetalkHome','portraitPython','portraitModel','avatarProtocol','extractProtocol','extractPythonPath','extractPackagePath','textTimeoutSeconds'])]){if(k==='textRoles')continue;const value=settings.provider[k];if(typeof value==='string')provider[k]=value.trim();else if(['textMaxTokens','textContextTokens','textTimeoutSeconds','voiceStudioTimeoutSeconds'].includes(k)&&typeof value==='number'&&Number.isFinite(value))provider[k]=String(value);}
+    if(Object.hasOwn(settings.provider,'textTimeoutSeconds'))textTimeoutSeconds(settings.provider);if(key!==undefined&&typeof key!=='string')throw new Error('密钥格式无效');if(settings.fontSize!==undefined&&!['compact','standard','comfortable','large'].includes(settings.fontSize))throw new Error('界面字号无效，请选择紧凑、标准、舒适或大');if(settings.theme!==undefined&&!supportedThemes.includes(settings.theme))throw new Error('界面主题无效，请重新选择');
+const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprobePath','subtitleFontsDir','subtitlePythonPath'];const provider=storyModelSettingsPatch(settings.provider,store.data.settings.provider);for(const k of [...new Set([...Object.keys(store.data.settings.provider),'visionProtocol','visionBaseUrl','visionModel','ttsBaseUrl','asrBaseUrl','ttsClassicModel','ttsFastModel','indexttsHome','voiceStudioBaseUrl','voiceStudioModel','voiceStudioVoice','voiceStudioResponseFormat','voiceStudioTimeoutSeconds','comfyTtsBaseUrl','comfyTtsWorkflow','comfyTtsNodeMap','comfyTtsModel','comfyTtsVoice','comfyTtsTimeoutSeconds','voiceDesignHome','musetalkHome','portraitPython','portraitModel','avatarProtocol','extractProtocol','extractPythonPath','extractPackagePath','textTimeoutSeconds'])]){if(k==='textRoles'||STORY_MODEL_FIELDS.includes(k))continue;const value=settings.provider[k];if(k==='comfyTtsNodeMap'&&value&&typeof value==='object')provider[k]=JSON.parse(JSON.stringify(value));else if(typeof value==='string')provider[k]=value.trim();else if(['textMaxTokens','textContextTokens','textTimeoutSeconds','voiceStudioTimeoutSeconds'].includes(k)&&typeof value==='number'&&Number.isFinite(value))provider[k]=String(value);}
     if(Object.hasOwn(settings.provider,'textRoles')){
       const previous=normalizeTextRoles(store.data.settings.provider.textRoles),next=normalizeTextRoles(settings.provider.textRoles);
       for(const [index,role] of textRoleNames.entries()){
@@ -138,13 +199,26 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
         const changedOrigin=previous[role].baseUrl&&(!next[role].baseUrl||new URL(previous[role].baseUrl).origin!==new URL(next[role].baseUrl).origin);
         if(changedOrigin&&!Object.hasOwn(capabilityKeys||{},scope)&&secrets.getScoped&&await secrets.getScoped(scope))throw Error(label+'服务域名改变，请重新填写对应密钥或清除旧密钥');
         const available=Object.hasOwn(capabilityKeys||{},scope)?typeof capabilityKeys[scope]==='string'&&capabilityKeys[scope].trim():secrets.getScoped&&await secrets.getScoped(scope);
-        if(next.enabled&&!available)throw Error(label+'缺少独立服务密钥，不能启用分阶段模型');
+        const configured=textRoleConfigured(next[role]),protocol=next[role].protocol||'compatible';
+        if(next.enabled&&configured&&protocol!=='ollama'&&!available)throw Error(label+'缺少独立服务密钥，不能启用分阶段模型');
       }
       provider.textRoles=next;
     }else if(store.data.settings.provider.textRoles?.enabled&&['textCopy','textReview','textReasoning'].some(scope=>typeof capabilityKeys?.[scope]==='string'&&!capabilityKeys[scope].trim()))throw Error('请先关闭分阶段模型，再清除角色密钥');
     const before=structuredClone(store.data.settings),rollback=await saveKeys(secrets,{key,capabilityKeys});try{for(const k of allowed)if(typeof settings[k]==='string')store.data.settings[k]=settings[k];if(usageLimits)store.data.settings.usageLimits=usageLimits;store.data.settings.provider={...store.data.settings.provider,...provider};store.save();}catch(error){store.data.settings=before;try{await rollback?.();}catch{throw Error('设置保存失败，密钥回退也未完成；请在模型设置核对密钥，原业务配置未更新');}throw error;}return true;},
-    testConnection:async()=>providers.test(),
+    testConnection:async({role,format}={})=>role===undefined&&format===undefined
+      ?providers.test()
+      :providers.testTextRole(role,format),
     discoverModels:async p=>modelDiscovery.discover(p),
+    discoverArkModels:async({provider,capabilityKeys,timeoutMs}={})=>{
+      const {discoverArkModels,catalogForStorage}=require('./ark-model-manager.cjs');
+      const result=await discoverArkModels({modelDiscovery,provider:provider||store.data.settings.provider,capabilityKeys,timeoutMs});
+      if(result.status==='ready'){
+        const before=store.data.settings.provider.arkModelCatalog;
+        store.data.settings.provider.arkModelCatalog=catalogForStorage(result);
+        try{store.save();}catch(error){store.data.settings.provider.arkModelCatalog=before;throw error;}
+      }
+      return result;
+    },
     cancelModelDiscovery:async({requestId})=>modelDiscovery.cancel(requestId),
     checkLocalAsr:async()=>providers.localAsr().check(),
     checkLocalSpeech:async()=>providers.localIndexTTS().check(),
@@ -160,10 +234,133 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
     saveResource:async({type,item})=>{if(type==='account')return accounts.save(item);if(type==='prompt')return prompts.save(item);const key={voice:'voices',avatar:'avatars',brain:'brains',account:'accounts',prompt:'prompts'}[type];if(!key)throw new Error('资源类型无效');const value=structuredClone(item);if(!value.name?.trim())throw new Error('请填写名称');value.id=value.id||crypto.randomUUID();value.createdAt=value.createdAt||new Date().toISOString();if(type==='account')value.status='unconnected';if(type==='voice'&&value.sampleId&&!value.remoteId)value.status='sample-only';const i=store.data[key].findIndex(v=>v.id===value.id);if(i<0)store.data[key].push(value);else store.data[key][i]=value;if(type==='prompt'&&value.active)for(const p of store.data.prompts)p.active=p.id===value.id;store.save();return value;},
     deleteResource:async({type,id})=>{if(type==='prompt')return prompts.remove(id);const key={voice:'voices',avatar:'avatars',brain:'brains',account:'accounts',prompt:'prompts'}[type];if(!key||id==='default')throw new Error('此资源不能删除');if(store.data.drafts.some(d=>JSON.stringify(d).includes(id)))throw new Error('资源正被创作任务引用，请先解除引用');const before=store.data[key];store.data[key]=before.filter(r=>r.id!==id);try{store.save();}catch(error){store.data[key]=before;throw error;}if(type==='account')accounts.close(id);return true;},
     addCategory:async({name})=>{if(!name?.trim())throw new Error('请填写分类名称');if(!store.data.categories.includes(name))store.data.categories.push(name);store.save();return true;},
-    text:async({id,kind})=>{const {textInput,textInputMatches}=await import('./text-input.mjs');const d=structuredClone(store.draft(id)),input=textInput(d,kind,store.data);if(['rewrite','marketing'].includes(kind)&&(!Number.isSafeInteger(Number(d.wordLimit))||Number(d.wordLimit)<=0))throw new Error('字数限制请输入正整数');let user;const brain=d.brain?.activeId?store.data.brains.find(b=>b.id===d.brain.activeId):null;const selectedAnalysis=d.brain?.analysis||brain?.analysis;const styleHint=selectedAnalysis?`\n\n请参考以下已学习档案，仅模仿表达方式，不新增事实：\n${JSON.stringify(selectedAnalysis)}`:'';switch(kind){case'rewrite':if(!d.sourceText.trim())throw new Error('请先输入原文案');user=(await import('./rewrite-request.mjs')).rewriteRequest(input).user;break;case'legal':user='请检查以下口播文案中可能存在的虚构、夸大、绝对化、误导性或侵权风险。逐项给出原句和修改建议，不承诺合规，不虚构法律条文：\n'+d.rewrite;break;case'marketing':if(!d.marketing.name.trim()&&!d.marketing.selling.trim())throw new Error('请至少输入产品名称或卖点');user='请生成约'+d.wordLimit+'字的营销口播文案，产品信息：'+JSON.stringify(d.marketing)+styleHint;break;case'topic':if(!d.topic.industry.trim())throw new Error('请填写行业或产品');user='根据以下信息给出5条选题，每条包含标题、切入点和约200字口播文案，用清晰段落输出：'+JSON.stringify(d.topic)+styleHint;break;case'title':user='请为以下文案生成一个适合封面的简洁中文标题，仅输出标题：'+(d.finalText||d.rewrite||d.sourceText);break;case'translate':user='请将以下文案翻译成'+d.language+'，只输出译文：'+d.finalText;break;default:throw new Error('未知文案操作');}if(store.data.runs.some(r=>r.draftId===id&&r.status==='running'&&['rewrite','legal','marketing','topic','title','translate'].includes(r.type)))throw new Error('该任务已有文案操作正在执行，请等待或停止后重试');return run(kind,id,{kind,brainId:d.brain?.activeId||'',input},async ctx=>{let result=kind==='title'?await require('./title-copy.cjs').generateCoverTitle(providers,d,store.data,ctx):kind==='rewrite'?await (await import('./rewrite-generation.mjs')).generateRewrite(providers,input,ctx):await providers.text(input.template.content,user+require('./creative-presets.mjs').creativePresetPrompt(input.creativePreset),ctx,{model:input.generation.model,...(input.generation.textRoles?(kind==='legal'?{role:'reasoning',textRolesSnapshot:input.generation.textRoles}:copyOptions(input.generation.textRoles)):{})});if(!['title','legal'].includes(kind)&&input.generation.textRoles&&textInputMatches(input,store.draft(id),kind,store.data))result=await reviewTextOutput(providers,input,result,ctx);let quality=kind==='rewrite'?(await import('./copy-quality.mjs')).assessRewrite(d.sourceText,result.text,d.wordLimit,input.template,result.assembly):null;if(quality&&Array.isArray(result.attempts)){const historicalIssues=result.attempts.flatMap(attempt=>Array.isArray(attempt?.quality?.issues)?attempt.quality.issues:[]);quality={...quality,issues:[...new Set([...historicalIssues,...quality.issues])]};}const rejectedPreview=quality?.status==='rejected'&&typeof result.rawText==='string'?result.rawText:result.text;return {...result,...(quality?{quality}:{}),...(input.creativePreset?{creativePreset:input.creativePreset}:{}),input,text:rejectedPreview,stale:!textInputMatches(input,store.draft(id),kind,store.data)};});},
+    text:async({id,kind})=>{
+      const {textInput,textInputMatches}=await import('./text-input.mjs');
+      const d=structuredClone(store.draft(id)),input=textInput(d,kind,store.data);
+      if(['rewrite','marketing'].includes(kind)&&(!Number.isSafeInteger(Number(d.wordLimit))||Number(d.wordLimit)<=0))throw new Error('字数限制请输入正整数');
+      let user;
+      const brain=d.brain?.activeId?store.data.brains.find(b=>b.id===d.brain.activeId):null;
+      const selectedAnalysis=d.brain?.analysis||brain?.analysis;
+      const styleHint=selectedAnalysis?`\n\n请参考以下已学习档案，仅模仿表达方式，不新增事实：\n${JSON.stringify(selectedAnalysis)}`:'';
+      switch(kind){
+        case'rewrite':
+          if(!d.sourceText.trim())throw new Error('请先输入原文案');
+          user=(await import('./rewrite-request.mjs')).rewriteRequest(input).user;
+          break;
+        case'legal':
+          user='请检查以下口播文案中可能存在的虚构、夸大、绝对化、误导性或侵权风险。逐项给出原句和修改建议，不承诺合规，不虚构法律条文：\n'+d.rewrite;
+          break;
+        case'marketing':
+          if(!d.marketing.name.trim()&&!d.marketing.selling.trim())throw new Error('请至少输入产品名称或卖点');
+          user='请生成约'+d.wordLimit+'字的营销口播正文。按资料已有的特点、使用步骤和适用条件组织内容，增减字数只调整这些信息的表达详略。保留资料原有的否定、范围和限制。结果只描述资料明确支持的内容。禁止虚构试用经历、评价、商品参数、价格或功效。只输出正文。\n产品资料：'+JSON.stringify(d.marketing)+styleHint;
+          break;
+        case'topic':
+          if(!d.topic.industry.trim())throw new Error('请填写行业或产品');
+          user='根据以下信息给出5条选题，每条包含标题、切入点和约200字口播文案，用清晰段落输出：'+JSON.stringify(d.topic)+styleHint;
+          break;
+        case'title':
+          user='请为以下文案生成一个适合封面的简洁中文标题，仅输出标题：'+(d.finalText||d.rewrite||d.sourceText);
+          break;
+        case'translate':
+          user='请将以下文案翻译成'+d.language+'，只输出译文：'+d.finalText;
+          break;
+        default:throw new Error('未知文案操作');
+      }
+      if(store.data.runs.some(r=>r.draftId===id&&r.status==='running'&&['rewrite','legal','marketing','topic','title','translate'].includes(r.type)))throw new Error('该任务已有文案操作正在执行，请等待或停止后重试');
+      const creativePrompt=require('./creative-presets.mjs').creativePresetPrompt(input.creativePreset);
+      const promptRecord=['rewrite','marketing','topic'].includes(kind)?textPromptExpert(input,kind,user+creativePrompt):null;
+      const promptReview=promptRecord?{...promptRecord.promptExpertReview,promptCompilation:promptRecord.promptCompilation}:null;
+      const parameters={kind,brainId:d.brain?.activeId||'',input,...(promptRecord?{promptCompilation:promptRecord.promptCompilation,promptExpertReview:promptReview,promptExpertPolicy:'strict'}:{})};
+      return run(kind,id,parameters,async ctx=>{
+          let expert=promptRecord?{...promptRecord,promptExpertReview:promptReview}:null;
+        try{
+          const shortDramaMode=kind==='rewrite'&&(
+            d.video?.mode==='story'||
+            input.creativePreset?.id==='story'||
+            input.creativePreset?.contentProfile?.type==='story-drama'
+          );
+          if(shortDramaMode)assertShortDramaSafety(d.sourceText,{stage:'rewrite',mode:'story'});
+          if(expert){
+            const settings=input.generation.textRoles;
+            await assertTextPromptCurrent(input,kind,settings,id);
+            const audited=await preflightPromptExpert({providers,stage:'rewrite',promptExpertReview:expert.promptExpertReview,settings,ctx:{...ctx,textRolesSnapshot:settings}});
+            expert={...expert,...audited};
+            await assertTextPromptCurrent(input,kind,settings,id);
+            ctx.checkpoint?.({promptCompilation:expert.promptCompilation,promptExpertReview:expert.promptExpertReview});
+          }
+          let result=kind==='title'?await require('./title-copy.cjs').generateCoverTitle(providers,d,store.data,ctx):kind==='rewrite'?await (await import('./rewrite-generation.mjs')).generateRewrite(providers,input,ctx):await providers.text(input.template.content,user+creativePrompt,ctx,{model:input.generation.model,...(input.generation.textRoles?(kind==='legal'?{role:'reasoning',textRolesSnapshot:input.generation.textRoles}:copyOptions(input.generation.textRoles)):{})});
+          if(shortDramaMode)assertShortDramaSafety(result.text,{stage:'rewrite',mode:'story'});
+          if(!['title','legal'].includes(kind)&&input.generation.textRoles&&textInputMatches(input,store.draft(id),kind,store.data))result=await reviewTextOutput(providers,input,result,ctx);
+          if(expert&&typeof result.text==='string'){
+            const receipt=[...(result.attempts||[]),result].reverse().find(item=>item?.request||item?.returnedModel||item?.requestId)||result;
+            const hashText=text=>crypto.createHash('sha256').update(text).digest('hex');
+            const outputTextHash=hashText(result.text);
+            const optimization=result.copyReview?.status==='reviewed'?result.copyReview:null;
+            expert.promptExpertReview=require('./prompt-expert.cjs').reviewPromptExpert(expert.promptExpertReview,{
+              modelExecuted:true,
+              outputTextHash,
+              manualReview:false
+            });
+            expert.promptExpertReview.executionReceipt={
+              phase:'rewrite-generation',
+              model:receipt.returnedModel||receipt.request?.model||input.generation.model||'',
+              protocol:receipt.request?.protocol||input.generation.protocol||'',
+              requestId:receipt.requestId||'',
+              outputTextHash:optimization?hashText(optimization.originalText):outputTextHash,
+              finishedAt:new Date().toISOString()
+            };
+            if(optimization){
+              expert.promptExpertReview.optimizationReceipt={
+                phase:'rewrite-optimization',
+                model:optimization.model||'',
+                protocol:optimization.protocol||'',
+                requestId:optimization.requestId||'',
+                outputTextHash
+              };
+            }
+          }
+          let finalQuality=kind==='rewrite'?(await import('./copy-quality.mjs')).assessRewrite(d.sourceText,result.text,d.wordLimit,input.template,result.assembly):null;
+          // 正常返回只提示最终稿；拒绝时保留各次失败原因，方便核对原始回包。
+          if(finalQuality?.status==='rejected'&&Array.isArray(result.attempts)){
+            const historicalIssues=result.attempts.flatMap(attempt=>attempt?.quality?.issues||[]);
+            finalQuality={...finalQuality,issues:[...new Set([...finalQuality.issues,...historicalIssues])]};
+          }
+          const rejectedPreview=finalQuality?.status==='rejected'&&typeof result.rawText==='string'?result.rawText:result.text;
+          return {...result,...(finalQuality?{quality:finalQuality}:{}),...(input.creativePreset?{creativePreset:input.creativePreset}:{}),...(expert?{promptCompilation:expert.promptCompilation,promptExpertReview:expert.promptExpertReview}:{}),input,text:rejectedPreview,stale:!textInputMatches(input,store.draft(id),kind,store.data)};
+        }catch(error){
+          if(expert){
+            const failedReview=error.evidence?.promptExpertReview||expert.promptExpertReview;
+            error.evidence={...(error.evidence||{}),promptCompilation:structuredClone(expert.promptCompilation),promptExpertReview:structuredClone(failedReview)};
+          }
+          throw error;
+        }
+      });
+    },
     checkLinkExtractor:async()=>new (require('./local-link-extractor.cjs').LocalLinkExtractor)(store,media,providers).check(),
     extract:async({id,assetId})=>{service.batchExtraction.assertAvailable(id);if(store.data.runs.some(r=>r.draftId===id&&['extract','reference-analysis','reference-script'].includes(r.type)&&['running','queued','unknown'].includes(r.status)))throw Error('该任务已有文案提取或远程结果待确认，请等待、停止或确认后再试');const d=structuredClone(store.draft(id)),{shareLink,extractionMode}=require('./local-link-extractor.cjs'),mode=assetId?'asset':extractionMode(providers.config()),url=assetId?'':shareLink(d.sourceUrl);if(url)service.batchExtraction.assertSourcesAvailable([url]);return run('extract',id,{assetId:assetId||'',...(assetId?{}:{sourceUrl:url,originalShareText:d.sourceUrl,protocol:mode})},ctx=>extractReferenceSource({id,assetId},ctx));},
-    speech:async({id})=>{if(store.data.runs.some(r=>r.draftId===id&&['speech','speech-test'].includes(r.type)&&['running','queued','unknown'].includes(r.status)))throw new Error('该任务已有语音生成或试听，请等待或停止后再试');const d=structuredClone(store.draft(id)),{speechContext,speechRequest,speechCurrent}=require('./speech-request.cjs'),context=speechContext(store.data),input=speechRequest(d,context),parameters=voiceRunParameters(d,input,context);return run('speech',id,parameters,async ctx=>{const asset=await providers.speech(d,ctx,context),review=reviewGeneratedVoice(asset,ctx.parameters||parameters);if(asset?.speech&&review){asset.speech.promptExpertReview=structuredClone(review);store.save();}if(!speechCurrent(input,store.draft(id),store.data))return {...asset,promptExpertReview:review,stale:true};return {...attach(id,'voice.audioId',asset,d),promptExpertReview:review};});},
+    speech:async({id})=>{
+      if(store.data.runs.some(r=>r.draftId===id&&['speech','speech-test'].includes(r.type)&&['running','queued','unknown'].includes(r.status)))throw Error('该任务已有语音生成或试听，请等待或停止后再试');
+      const draft=structuredClone(store.draft(id));
+      const {speechContext,speechRequest,speechCurrent}=require('./speech-request.cjs');
+      const context=speechContext(store.data),input=speechRequest(draft,context);
+      const parameters=voiceRunParameters(draft,input,context);
+      const current=()=>speechCurrent(input,store.draft(id),store.data);
+      return run('speech',id,parameters,async ctx=>{
+        ctx.allowLocalSpeechWithoutReview=true;
+        ctx.assertSpeechCurrent=()=>{
+          if(!current())throw Error('文案或声音设置在预审期间变化，未提交合成');
+        };
+        const asset=await providers.speech(draft,ctx,context);
+        const review=asset.promptExpertReview||reviewGeneratedVoice(asset,ctx.parameters||parameters);
+        if(asset.speech&&review&&!asset.promptExpertReview){
+          asset.speech.promptExpertReview=structuredClone(review);
+          store.save();
+        }
+        ctx.signal?.throwIfAborted();
+        if(!current())return {...asset,promptExpertReview:review,stale:true};
+        return {...attach(id,'voice.audioId',asset,draft),promptExpertReview:review};
+      });
+    },
     testSpeech:async({id,text,profile,speed,systemVoice,model})=>{if(typeof text!=='string'||!text.trim()||text.length>5000)throw new Error('请填写5000字以内的测试文本');if(store.data.runs.some(r=>r.draftId===id&&['speech','speech-test'].includes(r.type)&&['running','queued','unknown'].includes(r.status)))throw new Error('该任务已有语音生成或试听，请等待或停止后再试');const d=structuredClone(store.draft(id));d.finalText=text;d.voice.profile=profile;d.voice.speed=speed;d.voice.emotion='';if(model!==undefined)d.voice.model=model;if(systemVoice!==undefined)d.voice.systemVoice=systemVoice;const {speechContext,speechRequest,speechCurrent}=require('./speech-request.cjs'),context=speechContext(store.data),input=speechRequest(d,context),parameters=voiceRunParameters(d,input,context,{text,profile,speed,systemVoice:systemVoice||'',model:d.voice.model});return run('speech-test',id,parameters,async ctx=>{const asset=await providers.speech(d,ctx,context),review=reviewGeneratedVoice(asset,ctx.parameters||parameters);if(asset?.speech&&review){asset.speech.promptExpertReview=structuredClone(review);store.save();}return speechCurrent(input,d,store.data)?{...asset,promptExpertReview:review}:{...asset,promptExpertReview:review,stale:true};});},
     trainVoice:async({id,name,sampleId})=>{if(!name?.trim()||name.length>10)throw new Error('请填写10字以内的声音名称');store.asset(sampleId);return run('voice-training',id,{name,sampleId},async ctx=>{const result=await providers.cloneVoice(name,sampleId,ctx);return handlers.saveResource({type:'voice',item:{name,sampleId,remoteId:result.voiceId,status:'service-returned'}});});},
     avatar:async({id})=>{if(store.data.runs.some(r=>r.draftId===id&&r.type==='avatar'&&['running','queued','unknown'].includes(r.status)))throw Error('该任务已有视频生成或远程结果待确认，请等待、停止或确认远程结果后再试');const d=structuredClone(store.draft(id)),{avatarContext,avatarCurrent}=require('./avatar-request.cjs'),context=avatarContext(store,d);return run('avatar',id,{input:context.input},async ctx=>{const asset=await providers.avatar(d,ctx,context);ctx.signal.throwIfAborted();if(!avatarCurrent(context.input,store,store.draft(id)))return {...asset,stale:true};const next=structuredClone(store.draft(id));next.video.assetId=asset.id;store.updateDraft(next,{preserveCurrentId:true});return asset;});},
@@ -233,9 +430,20 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
     if(backups.busy&&action!=='state')throw new Error('备份或恢复正在进行，请稍候');
     const jobs=store.data.workflowJobs||[],active=jobs.some(j=>['queued','running','stopping'].includes(j.status));
     if(active&&['saveSettings','saveAppearance','backup','restoreBackup'].includes(action))throw new Error('自动流程正在执行，请停止或等待完成后修改设置、备份或恢复');
-    const protectedActions=['startExtractBatch','useExtractBatchItem','analyzeReferenceVideo','createReferenceScript','useReferenceScript','confirmReferenceVisualFacts','detachReferenceSource','confirmCopy','planVideo','copyTopics','copyCandidates','useCopyCandidate','analyzeMaterial','text','extract','speech','trainVoice','avatar','avatarOptimize','render','transcribe','frame','saveCover','coverVideo','importCaptions','saveSubtitleStyle','subtitleAuxiliary','generateEditTitle','brainStudy','brainReview','brainTopics','brainCopies','selectBrain','useBrainCopy','publish','preparePublish','reviewPublish','exportPackage','deleteDraft'];
+    const protectedActions=['startExtractBatch','useExtractBatchItem','analyzeReferenceVideo','createReferenceScript','useReferenceScript','confirmReferenceVisualFacts','detachReferenceSource','confirmCopy','planVideo','copyTopics','copyCandidates','useCopyCandidate','analyzeMaterial','text','extract','speech','trainVoice','avatar','avatarOptimize','render','transcribe','frame','saveCover','coverVideo','importCaptions','saveSubtitleStyle','subtitleAuxiliary','generateEditTitle','brainStudy','brainReview','brainTopics','brainCopies','selectBrain','useBrainCopy','publish','preparePublish','reviewPublish','exportPackage','deleteDraft','collectProduct','createProductScript','useProductScript','syncProductShots','generateProductVideo','useProductVideo','prepareProductIntroduction','proposeProductShotDesign','translateProductDesign'];
     if(p.id&&(protectedActions.includes(action)||['saveVideoShots','testSpeech','prepareVoiceSample','trimVoiceSample','importVoiceSample','importRecording','designVoice','saveDesignedVoice','prepareVoicePreset'].includes(action))&&require('./workflow-state.cjs').workflowActive(store.data,p.id))throw new Error('该任务的自动流程正在执行，请先停止后手动操作');
     if(p.id&&/Story/.test(action)&&require('./workflow-state.cjs').workflowActive(store.data,p.id))throw new Error('该任务的自动流程正在执行，请先停止后编辑非口播内容');
+    // 自动建议还未确认时，第四步的分镜和商品生成入口同样停止在提交前。
+    const storyActions=['splitStoryEpisodes','splitStoryShots','extractStoryAssets','generateStoryImage','generateStoryAssetImages','generateStoryVideo','generateStoryShotSpeech','composeStoryEpisode'];
+    const productActions=['generateProductVideo','prepareProductIntroduction'];
+    if(p.id&&(storyActions.includes(action)||productActions.includes(action))){
+      const draft=store.draft(p.id);
+      if(['story','product'].includes(draft.video?.mode)){
+        const route=require('./video-routing.cjs').effectiveVideoRoute(draft,store.data);
+        const reason=require('./video-route-confirmation.mjs').videoRouteConfirmationReason(draft,route);
+        if(reason)throw Error(reason);
+      }
+    }
     if(['proofreadSubtitles','applySubtitleProofread','restoreCaptionHistory'].includes(action)&&require('./workflow-state.cjs').workflowActive(store.data,p.id))throw new Error('该任务的自动流程正在执行，请先停止后校对或恢复字幕');
     if(['saveSettings','saveAppearance','saveStoryModels','saveLocalEnvironment','saveCoverDefault','restoreBackup'].includes(action)){
       if(settingsSaving)throw new Error('设置正在保存，请稍候再试');
@@ -258,7 +466,7 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
   handlers.listVoicePresets=()=>voicePresets.list();handlers.prepareVoicePreset=p=>voicePresets.prepare(p);
   const workflows=new (require('./workflow-jobs.cjs').WorkflowJobs)(service);service.workflows=workflows;
   handlers.planWorkflow=async({id})=>workflows.plan(id);
-  handlers.startWorkflow=async({id,mode})=>workflows.enqueue(id,mode);
+  handlers.startWorkflow=async({id,mode,reference,resumeId})=>workflows.enqueue(id,mode,{reference,resumeId});
   handlers.stopWorkflow=async({jobId})=>workflows.stop(jobId);
   const brains=new (require('./brain.cjs').Brain)(service);service.brains=brains;
   for(const [action,method]of Object.entries({brainStudy:'study',brainReview:'review',brainTopics:'topics',brainCopies:'copies',selectBrain:'select',useBrainCopy:'use',deleteBrain:'remove'}))handlers[action]=p=>brains[method](p);
@@ -271,12 +479,14 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
   handlers.learnReferenceTechniques=p=>service.techniques.learn(p);
   handlers.updateReferenceTechniques=p=>service.techniques.update(p);
   handlers.reviewReferenceTechniques=p=>service.techniques.review(p);
-  handlers.analyzeReferenceVideo=async p=>{
-   const output=await service.references.analyze(p),record=store.data.runs.find(r=>r.output===output);
+  service.analyzeReference=async(p,workflow)=>{
+   const output=await service.references.analyze(p,workflow),record=store.data.runs.find(r=>r.output===output);
+   workflow?.assertCurrent();
    // 技巧归纳失败不伪装成视频解析失败；原报告保留，界面独立显示学习状态。
    if(record&&!output.stale){try{output.techniqueLearning=service.techniques.learn({id:p.id,runId:record.id});}catch(error){output.techniqueLearning={status:'not-saved',message:error.message};}}
    store.save();return record?{...output,runId:record.id}:output;
   };
+  handlers.analyzeReferenceVideo=p=>service.analyzeReference(p);
   handlers.createReferenceScript=async p=>{
    const output=await service.references.create(p),record=store.data.runs.find(r=>r.output===output);
    return record?{...output,runId:record.id}:output;
@@ -345,6 +555,9 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
   };
   const stories=new (require('./story-studio.cjs').StoryStudio)({store,media,providers,runtime,generator:storyGenerator,service});service.stories=stories;stories.normalizeBatchRuns();
   for(const [action,method] of Object.entries({saveStory:'save',splitStoryEpisodes:'splitEpisodes',splitStoryShots:'splitShots',extractStoryAssets:'extractAssets',alignStoryNarration:'alignNarration',generateStoryImage:'generateImage',generateStoryAssetImages:'generateAssetImages',selectStoryImage:'selectImage',generateStoryVideo:'generateVideo',selectStoryVideo:'selectVideo',generateStoryShotSpeech:'generateShotSpeech',selectStoryShotSpeech:'selectShotSpeech',composeStoryEpisode:'composeEpisode',useStoryEpisode:'useEpisode',queryStoryResult:'recover',confirmStoryLost:'confirmLost'}))handlers[action]=p=>stories[method](p);
+  // 对齐正式分镜工作台的资产确认顺序，保留独立素材处理与历史查询接口。
+  handlers.generateStoryImage=p=>stories.generateImage(p,{requireShotAssets:store.draft(p.id).video.mode==='story'});
+  handlers.generateStoryVideo=p=>stories.generateVideo(p,{requireShotAssets:store.draft(p.id).video.mode==='story'});
   handlers.previewStoryProductBinding=p=>stories.previewProductBinding(p);
   handlers.confirmStoryProductBinding=p=>stories.confirmProductBinding(p);
   handlers.clearStoryProductBinding=p=>stories.clearProductBinding(p);
@@ -363,7 +576,9 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
     if(!review||typeof review!=='object'||Array.isArray(review))throw Error('该运行记录缺少提示词专家审查凭据');
     if(reviewId&&review.id&&reviewId!==review.id)throw Error('提示词专家审查记录与运行记录不匹配');
     if(selected==='regenerate')throw Error('当前提示词专家记录没有安全的同阶段重入凭据，未重新生成；请返回对应步骤重新提交');
-    if(selected==='accept'&&review.status==='stale')throw Error('提示词专家审查已失效，请返回对应步骤重新生成审查记录');
+    if(selected==='accept'&&(review.status==='stale'||review.stale===true||runRecord.output?.stale===true)){
+      throw Error('提示词专家审查已失效，请返回对应步骤重新生成审查记录');
+    }
     if(note!==undefined&&typeof note!=='string')throw Error('提示词专家备注必须是文本');
     const trimmedNote=String(note||'').trim().slice(0,2000),before=structuredClone(runRecord),decidedAt=new Date().toISOString();
     const history=Array.isArray(review.decisionHistory)?review.decisionHistory.slice():[];
@@ -385,16 +600,8 @@ const allowed=['theme','fontSize','view','mode','outputDir','ffmpegPath','ffprob
   handlers.checkStoryModels=({provider}={})=>{if(provider!==undefined&&(!provider||typeof provider!=='object'||Array.isArray(provider)))throw Error('模型检查草稿无效');const keys=['storyImageProtocol','storyImageBaseUrl','storyImageModel','storyImageArchitecture','storyImageZUnet','storyImageZClip','storyImageZVae','storyImageReferenceFit','storyImageDenoise','storyImagePromptLanguage','storyVideoProtocol','storyVideoBaseUrl','storyVideoModel','storyReferenceVideoModel','storyWanModel','storyWanClip','storyWanVae'];const draft={};for(const key of keys)if(provider?.[key]!==undefined){if(!['storyImageDenoise'].includes(key)&&(typeof provider[key]!=='string'||provider[key].length>1000))throw Error('模型检查字段无效');draft[key]=key==='storyImageDenoise'?provider[key]:provider[key].trim();}return storyGenerator.check({},draft);};
   handlers.saveStoryModels=async({provider})=>{
     if(store.data.runs.some(run=>['running','queued'].includes(run.status))||(store.data.workflowJobs||[]).some(job=>['running','queued','stopping'].includes(job.status)))throw Error('当前有任务正在执行，请结束后修改非口播模型设置');
-    if(!provider||!['comfy','compatible'].includes(provider.storyImageProtocol)||!['comfy-h3','comfy-wan22','bridge'].includes(provider.storyVideoProtocol))throw Error('请选择有效的图片和视频服务');
-    const keys=['storyImageProtocol','storyImageBaseUrl','storyImageModel','storyVideoProtocol','storyVideoBaseUrl','storyVideoModel'],checked={};
-    for(const key of keys){if(typeof provider[key]!=='string'||!provider[key].trim()||provider[key].length>1000)throw Error('请完整填写非口播模型与服务地址');checked[key]=provider[key].trim();}
-    const referenceModel=provider.storyReferenceVideoModel??store.data.settings.provider.storyReferenceVideoModel??require('./story-generator.cjs').DEFAULT_REFERENCE_H3;
-    if(typeof referenceModel!=='string'||!referenceModel.trim()||referenceModel.length>1000)throw Error('请填写有效的H3资产参考视频模型');checked.storyReferenceVideoModel=referenceModel.trim();
-    for(const [key,fallback]of Object.entries(require('./story-wan.cjs').WAN_DEFAULTS)){const value=provider[key]??store.data.settings.provider[key]??fallback;if(typeof value!=='string'||!value.trim()||value.length>1000)throw Error('请完整填写Wan的模型、文本编码器与VAE');checked[key]=value.trim();}
-    checked.storyImageArchitecture=require('./story-generator.cjs').imageArchitecture(provider);
-    const imageSettings=require('./story-generator.cjs').imageReferenceSettings({...store.data.settings.provider,...provider});checked.storyImageReferenceFit=imageSettings.fit;checked.storyImageDenoise=imageSettings.denoise;checked.storyImagePromptLanguage=imageSettings.language;
-    for(const [key,fallback]of Object.entries(require('./story-generator.cjs').Z_IMAGE_DEFAULTS)){const value=provider[key]??store.data.settings.provider[key]??fallback;if(typeof value!=='string'||!value.trim()||value.length>1000)throw Error('请完整填写Z-Image的模型、文本编码器与VAE');checked[key]=value.trim();}
-    for(const key of ['storyImageBaseUrl','storyVideoBaseUrl']){let url;try{url=new URL(checked[key]);}catch{throw Error('服务地址需要完整HTTP或HTTPS网址');}if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('服务地址需为HTTP或HTTPS，密钥请在模型设置中填写');const local=key==='storyImageBaseUrl'?checked.storyImageProtocol==='comfy':['comfy-h3','comfy-wan22'].includes(checked.storyVideoProtocol);if(local&&(url.protocol!=='http:'||!['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw Error('本地ComfyUI需填写本机HTTP服务地址');}
+    if(!provider||typeof provider!=='object'||Array.isArray(provider))throw Error('请选择有效的图片和视频服务');
+    const checked=storyModelSettingsPatch(provider,store.data.settings.provider,{complete:true});
     const previous=store.data.settings.provider;store.data.settings.provider={...previous,...checked};try{store.save();}catch(error){store.data.settings.provider=previous;throw error;}return {saved:true};
   };
   return service;

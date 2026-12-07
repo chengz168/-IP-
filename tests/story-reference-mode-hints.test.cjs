@@ -5,7 +5,7 @@ const source=fs.readFileSync(path.resolve(__dirname,'../src/components/StoryStud
 async function renderFragment(template,context){
  const {storySelectedCandidate}=await import('../src/story-ui.mjs');
  const compiled=compile(template,{mode:'function',prefixIdentifiers:true}).code,render=new Function('Vue',compiled)(vue);
- return renderToString(vue.createSSRApp({components:{I:{render:()=>vue.h('span')}},setup:()=>({selectedReady:node=>storySelectedCandidate(node,'image',undefined,undefined,'reference'),...context}),render}));
+ return renderToString(vue.createSSRApp({components:{I:{render:()=>vue.h('span')}},setup:()=>({selectedReady:node=>storySelectedCandidate(node,'image',undefined,undefined,'reference'),locked:false,...context}),render}));
 }
 const planningBinding=descriptor.template.content.match(/<fieldset class="story-bindings"><legend>绑定本镜头资产<\/legend>[\s\S]*?<\/fieldset>/)?.[0];
 const base=()=>({story:{assets:[{id:'stove',kind:'prop',name:'扒炉',selectedImageId:'stove-image'}]},shot:{assetIds:['stove']},locked:false,boundAssets:[{id:'stove',name:'扒炉',kind:'prop'}],storyKindLabel:{prop:'道具'},setBinding(){},primaryReference:'stove',localImage:true,textOnlyImage:true,assetReferenceMode:false});

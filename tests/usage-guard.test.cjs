@@ -37,6 +37,20 @@ test('云端次数池限制跨文本与视觉共享，拒绝发生在发请求�
   assert.throws(() => f.guard.reserve(cloud()), error => error.code === 'USAGE_REQUEST_LIMIT'); assert.equal(f.disk().days['2026-11-25'].requests, 2);
 });
 
+test('Claude 原生文本接口仍计入同一云端额度账本', t => {
+  const f=fixture(t),ticket=f.guard.reserve(cloud({protocol:'anthropic',reservedTokens:500}));
+  assert.equal(ticket.local,false);assert.equal(f.guard.info().requests,1);
+  assert.equal(f.guard.succeed(ticket,{prompt_tokens:200,completion_tokens:100,total_tokens:300}).tokens,300);
+  assert.equal(f.guard.info().tokens,300);
+});
+
+test('OpenAI Responses 文本接口仍计入同一云端额度账本', t => {
+  const f=fixture(t),ticket=f.guard.reserve(cloud({protocol:'openai-responses',reservedTokens:500}));
+  assert.equal(ticket.local,false);assert.equal(f.guard.info().requests,1);
+  assert.equal(f.guard.succeed(ticket,{input_tokens:200,output_tokens:100,total_tokens:300}).tokens,300);
+  assert.equal(f.guard.info().tokens,300);
+});
+
 test('并发预留先占token预算，多个manager也无法分别穿透额度', t => {
   const f = fixture(t, {limits: {dailyTokens: 100}}), other = createUsageGuard(f.config), ticket = f.guard.reserve(cloud({reservedTokens: 60}));
   assert.throws(() => other.reserve(cloud({reservedTokens: 60})), error => error.code === 'USAGE_TOKEN_LIMIT');
@@ -76,6 +90,24 @@ test('成功清除连续失败计数，但迟到成功不能撤销已熔断状�
   for (let i = 0; i < 3; i++) f.guard.fail(f.guard.reserve(cloud()));
   f.guard.succeed(late, {total_tokens: 1}); assert.equal(f.guard.info().circuitOpen.text, true);
   assert.throws(() => f.guard.reserve(cloud()), error => error.code === 'USAGE_CIRCUIT_OPEN');
+});
+
+test('当天熔断后每个文本角色仅能手动诊断一次，沿用共享额度且不解除正式任务熔断', t => {
+  const f = fixture(t, {limits: {dailyRequests: 5}});
+  for (let i = 0; i < 3; i++) f.guard.fail(f.guard.reserve(cloud()));
+  const probe = f.guard.reserve(cloud({circuitProbe: 'review'}));
+  const rebuilt = createUsageGuard(f.config);
+  assert.throws(() => rebuilt.reserve(cloud({circuitProbe: 'review'})), {code: 'USAGE_PROBE_LIMIT'});
+  rebuilt.succeed(probe, {total_tokens: 22});
+  assert.throws(() => rebuilt.reserve(cloud()), {code: 'USAGE_CIRCUIT_OPEN'});
+  const other = rebuilt.reserve(cloud({circuitProbe: 'copy'}));
+  rebuilt.fail(other, {usage: {total_tokens: 11}});
+  assert.throws(() => rebuilt.reserve(cloud({circuitProbe: 'reasoning'})), {code: 'USAGE_REQUEST_LIMIT'});
+  const state = rebuilt.info();
+  assert.equal(state.circuitOpen.text, true);
+  assert.equal(state.consecutiveFailures.text, 3);
+  assert.equal(state.requests, 5);
+  assert.equal(state.tokens, 3033);
 });
 
 test('七天滚动保留含当天，跨午夜结算记原请求日期，配置时区使用北京时间', t => {

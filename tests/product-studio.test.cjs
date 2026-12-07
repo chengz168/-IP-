@@ -95,6 +95,142 @@ test('手工图片结合注入文本服务生成脚本，留证据且不覆盖�
   assert.ok(output.evidence.system.includes('不得虚构'));
   assert.equal(service.store.data.runs[0].status, 'succeeded');
 });
+test('商品初稿通过检查后，审核失败可以续审，换图后重新生成', async t => {
+  const { service, id, asset } = fixture(t);
+  const roles = {
+    enabled: true,
+    copy: { baseUrl: 'https://copy.example.invalid/v1', model: 'draft-model' },
+    review: { baseUrl: 'https://review.example.invalid/v1', model: 'review-model' },
+  };
+  service.providers.config = () => ({ textRoles: roles });
+  const draftModel = service.providers.text;
+  const calls = [];
+  let reviewUnavailable = true;
+  service.providers.text = async (system, user, ctx, options) => {
+    if (options.schema?.properties?.score) {
+      calls.push('preflight');
+      assert.match(user, /visualObservations/);
+      assert.match(user, /实际使用的输出 JSON Schema/);
+      assert.match(user, /imageIndex/);
+      return { text: JSON.stringify({ issues: [], warnings: [], suggestions: [], score: 93, approved: true, summary: '商品事实边界清楚' }), returnedModel: roles.review.model, requestId: 'product-preflight' };
+    }
+    calls.push(options.role);
+    if (options.role === 'copy') return { ...await draftModel(), returnedModel: 'actual-draft-model', requestId: 'product-copy', request: { protocol: 'compatible' } };
+    if (reviewUnavailable) throw Error('审核暂不可用');
+    const optimizedText = user.split('【完整初稿】\n')[1];
+    return { text: JSON.stringify({ optimizedText, issues: [], changes: [] }), returnedModel: roles.review.model };
+  };
+  await assert.rejects(service.invoke('createProductScript', { id }), /初稿保留/);
+  const failed = service.store.data.runs[0];
+  assert.equal(failed.status, 'failed');
+  assert.equal(service.store.draft(id).product.scriptRunId, '');
+  roles.review.model = 'restored-review-model';
+  reviewUnavailable = false;
+  const resumed = await service.invoke('createProductScript', { id });
+  assert.deepEqual(calls, ['preflight', 'copy', 'review', 'review']);
+  assert.equal(resumed.evidence.resumedFromRunId, failed.id);
+  assert.equal(resumed.promptExpertReview.claudeReview.requestId, 'product-preflight');
+  assert.equal(resumed.promptExpertReview.claudeReview.claudeModel, 'review-model');
+  assert.deepEqual(resumed.promptExpertReview.executionReceipt, {
+    phase: 'product-script-generation', model: 'actual-draft-model', protocol: 'compatible',
+    requestId: 'product-copy', outputTextHash: hash(resumed.text),
+  });
+  assert.equal(resumed.evidence.response.copyReview.model, 'restored-review-model');
+  assert.equal(resumed.promptExpertReview.qualityGate.passed, false);
+  assert.equal(resumed.stale, false);
+
+  reviewUnavailable = true;
+  await assert.rejects(service.invoke('createProductScript', { id }), /初稿保留/);
+  fs.appendFileSync(asset.path, '商品图内容已改变');
+  reviewUnavailable = false;
+  const fresh = await service.invoke('createProductScript', { id });
+  assert.deepEqual(calls.slice(-6), ['preflight', 'copy', 'review', 'preflight', 'copy', 'review']);
+  assert.equal(fresh.evidence.resumedFromRunId, undefined);
+});
+test('商品预审未通过、输入过期或被取消时，不请求创作模型且保留旧脚本', async t => {
+  for (const [reason, expected] of [
+    ['reject', /商品事实冲突/],
+    ['image', /图片.*变化/],
+    ['product', /商品资料.*变化/],
+    ['model', /模型配置.*变化/],
+    ['cancel', /停止|取消|aborted/i],
+  ]) {
+    await t.test(reason, async t => {
+      const { service, id, asset } = fixture(t);
+      const roles = {
+        enabled: true,
+        copy: { baseUrl: 'https://copy.example.invalid/v1', model: 'draft-model' },
+        review: { baseUrl: 'https://review.example.invalid/v1', model: 'review-model' },
+      };
+      service.providers.config = () => ({ textRoles: roles });
+      service.store.draft(id).product.scriptRunId = 'old-script';
+      let calls = 0;
+      service.providers.text = async (system, user, ctx, options) => {
+        calls++;
+        assert.ok(options.schema?.properties?.score);
+        if (reason === 'image') fs.appendFileSync(asset.path, '更换的图');
+        if (reason === 'product') service.store.draft(id).product.title = '修改后的商品';
+        if (reason === 'model') roles.copy.model = 'new-draft-model';
+        if (reason === 'cancel') await service.invoke('cancelRun', { id: service.store.data.runs[0].id });
+        const approved = reason !== 'reject';
+        return { text: JSON.stringify({ issues: approved ? [] : [{ id: 'fact', severity: 'blocking', description: '商品事实冲突' }], warnings: [], suggestions: [], score: approved ? 93 : 30, approved, summary: '商品检查' }), returnedModel: 'review-model', requestId: 'product-preflight' };
+      };
+      await assert.rejects(service.invoke('createProductScript', { id }), expected);
+      assert.equal(calls, 1);
+      assert.equal(service.store.draft(id).product.scriptRunId, 'old-script');
+      const run = service.store.data.runs[0];
+      assert.equal(run.status, reason === 'cancel' ? 'cancelled' : 'failed');
+      if (reason !== 'cancel') assert.equal(run.failureOutput.promptExpertReview.claudeReview.requestId, 'product-preflight');
+    });
+  }
+});
+test('从对标进入自动商品创作，上传替换图后只把可复用结构传给模型', async t => {
+  const { service, id, asset } = fixture(t);
+  const draft = service.store.draft(id);
+  const sourceFile = path.join(service.store.root, 'reference.mp4');
+  fs.writeFileSync(sourceFile, '参考视频契约测试');
+  const source = service.store.addAsset(sourceFile);
+  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(source.path)).digest('hex');
+  const { signature: referenceSignature } = require('../server/reference-analysis.cjs');
+  draft.sourceText = '已有文案';
+  draft.sourceUrl = 'https://example.com/reference';
+  service.references.source.unchanged = async () => true;
+  const runId = 'reference-fixture';
+  service.store.data.runs.push({
+    id: runId, draftId: id, type: 'reference-analysis', status: 'succeeded',
+    output: {
+      inputSignature: referenceSignature(draft), source: { assetId: source.id, sha256 },
+      analysis: {
+        contentType: 'spoken', hook: { kind: '问题引入', basis: 'transcript', quote: '参考品牌及功效口号' },
+        sections: [{ label: '细节展示', purpose: '局部细节', basis: 'transcript' }],
+        ending: { explanation: '总结', basis: 'transcript' },
+      },
+    },
+  });
+  const selected = await service.invoke('useReferenceScript', { id, runId, kind: 'product' });
+  assert.equal(selected.tab, 'product');
+  assert.equal(selected.mode, 'auto');
+  assert.equal(selected.sourceText, '已有文案');
+  assert.deepEqual(selected.product.assetIds, []);
+  const original = service.providers.text;
+  let prompt;
+  service.providers.text = async (system,user,...rest) => {
+    prompt = { system, user: JSON.parse(user) };
+    return original(system,user,...rest);
+  };
+  await assert.rejects(service.invoke('createProductScript', { id }), /先上传你要宣传的商品图片/);
+  assert.equal(prompt, undefined);
+  const current = service.store.draft(id);
+  current.product.assetIds = [asset.id];
+  const result = await service.invoke('createProductScript', { id });
+  assert.equal(result.stale, false);
+  assert.equal(result.shots.every(shot => shot.imageId === asset.id), true);
+  assert.equal(prompt.user.reference.sourceRunId, runId);
+  assert.ok(prompt.user.reference.reusableStructure.includes('用问题引入'));
+  assert.equal(JSON.stringify(prompt.user).includes('参考品牌及功效口号'), false);
+  fs.appendFileSync(source.path, '来源变化');
+  await assert.rejects(service.invoke('useProductScript', { id, runId: result.runId, shots: result.shots }), /参考视频关联已失效/);
+});
 test('生成期间改资料使脚本过期，不能附着到当前稿', async t => {
   const { service, id } = fixture(t);
   const original = service.providers.text;
@@ -122,6 +258,39 @@ test('选用商品脚本进入第二步待确认，保留商品模式与原图�
   assert.equal(saved.story.episodes[0].shots.length, 3);
   assert.ok(saved.product.shots.every(shot => shot.imageId === asset.id));
   assert.equal(saved.story.assets[0].selectedImageId, asset.id);
+});
+test('自动创作选用商品脚本后保留自动分流，确认文案后安排配音和商品分镜', async t => {
+  const { service, id } = fixture(t);
+  const draft = structuredClone(service.store.draft(id));
+  draft.mode = 'auto';
+  draft.product.narration = true;
+  await service.invoke('saveDraft', draft);
+  service.store.data.settings.provider.ttsProtocol = 'windows';
+  const output = await service.invoke('createProductScript', { id });
+  const selected = await service.invoke('useProductScript', { id, runId: output.runId, shots: output.shots });
+  assert.equal(selected.video.mode, 'product');
+  assert.equal(selected.video.routing.policy, 'auto');
+  assert.equal(selected.confirmed, false);
+
+  const { confirmationInput } = await import('../server/copy-confirmation.mjs');
+  const confirmed = await service.invoke('confirmCopy', { id, input: confirmationInput(selected) });
+  assert.equal(confirmed.video.routing.policy, 'auto');
+  assert.equal(confirmed.finalText, output.text);
+  const plan = await service.invoke('planWorkflow', { id });
+  assert.deepEqual(plan.issues, []);
+  assert.deepEqual(plan.stages.map(stage => stage.key), ['speech', 'prepareProduct', 'storyReview']);
+});
+test('选用商品脚本后分镜保留用户编辑的产品动作、运镜和生成指令', async t => {
+  const { service, id, output } = await scriptFixture(t);
+  const shots = structuredClone(output.shots);
+  Object.assign(shots[0], {
+    action: '手把商品转至正面，停下让标签完整可见',
+    camera: '固定近景，保留商品边缘',
+    videoPrompt: '固定近景，沿用原图的商品结构，只执行当前镜头动作。',
+  });
+  const saved = await service.invoke('useProductScript', { id, runId: output.runId, shots });
+  const actual = saved.story.episodes[0].shots[0];
+  for (const field of ['action', 'camera', 'videoPrompt']) assert.equal(actual[field], shots[0][field]);
 });
 test('同步镜头逐字保留确认稿与原图绑定，不重新生成台词', async t => {
   const { service, id, output } = await scriptFixture(t);

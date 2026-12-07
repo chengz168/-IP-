@@ -11,3 +11,10 @@ function keys(e){if([...document.querySelectorAll('.modal[role="dialog"]')].at(-
 onMounted(async()=>{previous=document.activeElement;studio?.dismissTransientNotice();document.addEventListener('keydown',keys);await nextTick();panel.value.querySelector('input,textarea,select,button')?.focus();});onUnmounted(()=>{document.removeEventListener('keydown',keys);previous?.focus();});
 </script>
 <template><Teleport to="body"><div class="modal-backdrop" :class="variant&&variant+'-backdrop'" :style="backdropStyle" @mousedown.self="maskClosable&&requestClose()"><section ref="panel" class="modal" :class="[{wide},variant&&variant+'-modal']" role="dialog" aria-modal="true" :aria-label="title"><header><h2>{{title}}</h2><slot name="header-actions"/><button class="icon-button" :disabled="closeDisabled" aria-label="关闭弹窗" @click="requestClose"><I name="X"/></button></header><div class="modal-body"><slot/></div><footer v-if="$slots.footer"><slot name="footer"/></footer></section></div></Teleport></template>
+
+<style scoped>
+.modal > header > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+</style>

@@ -1,5 +1,12 @@
 /* 声音页按参考两栏和上传弹窗统一布局；局部规则放在公共样式之后。 */
-.voice-studio.voice-columns{grid-template-columns:minmax(0,.63fr) minmax(0,1fr);gap:18px;height:calc(100% - 50px);min-height:560px;align-items:stretch}
+.voice-studio.voice-columns {
+  grid-template-columns: minmax(0, .63fr) minmax(0, 1fr);
+  gap: 18px;
+  height: auto;
+  min-height: 560px;
+  flex: 1 0 auto;
+  align-items: stretch;
+}
 .voice-studio>.voice-copy{padding:19px;min-height:0}
 .voice-studio>.voice-copy>.card-heading{flex-wrap:nowrap;gap:10px;margin:0 0 14px;min-height:28px}
 .voice-language{display:flex;align-items:center;gap:8px;min-width:0}
@@ -141,7 +148,7 @@
 /* 裁剪内容按自身高度撑开整行，滚动由弹窗承担，避免边框与保存列提前收缩。 */
 .voice-upload-grid:has(.voice-sample-editor){grid-template-rows:max-content;align-content:start}
 .voice-upload-selected:has(.voice-sample-editor)>*{flex-shrink:0}
-@media(max-width:1200px){.voice-studio.voice-columns{height:auto;min-height:645px}.voice-stack{min-height:645px}}
+@media(max-width:1200px){.voice-studio.voice-columns,.voice-stack{min-height:645px}}
 .voice-design-modal{width:760px;max-width:calc(100vw - 40px)}
 .voice-design-modal>.modal-body{display:flex;flex-direction:column;gap:16px;min-height:0;overflow:auto}
 .voice-design-intro{margin:0;color:var(--text-muted,#a0b0c7);line-height:1.7}

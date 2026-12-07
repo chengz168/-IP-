@@ -28,8 +28,8 @@ test('声音引擎摘要展示真实来源、模型版本与阻塞原因',async(
 test('兼容语音请求确实选择对应模型和语速，无音轨响应不入库',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-tts-route-'));try{
   const config={baseUrl:'http://127.0.0.1:1/v1',ttsModel:'fallback',ttsClassicModel:'real-classic',ttsFastModel:'real-fast',voice:'remote-voice'},requests=[],assets=[];
-  let valid=true;const provider=new Providers({data:{settings:{provider:config},voices:[]},outputDir:()=>root,addAsset:(file,extra)=>{assets.push(extra);return {id:String(assets.length),...extra};}},{probe:async()=>({streams:valid?[{codec_type:'audio'}]:[{codec_type:'video'}],format:{duration:1.2}})},{get:async()=>''});
-  provider.request=async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return {arrayBuffer:async()=>Buffer.from('仅验证协议的模拟数据，非真实媒体')};};
+  let valid=true;const provider=new Providers({data:{settings:{provider:config},voices:[]},outputDir:()=>root,addAsset:(file,extra)=>{assets.push(extra);return {id:String(assets.length),...extra};}},{binaries:()=>require('../server/model-paths.cjs').existingMediaTools(),probe:async()=>({streams:valid?[{codec_type:'audio'}]:[{codec_type:'video'}],format:{duration:1.2}})},{get:async()=>''});
+  provider.request=async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return {arrayBuffer:async()=>require('./support/speech-wav.cjs').speechWav()};};
   const d={finalText:'文案',voice:{model:'classic',speed:1.5}};await provider.speech(d,{signal:new AbortController().signal});d.voice.model='fast';await provider.speech(d,{});
   assert.deepEqual(requests.map(r=>r.body.model),['real-classic','real-fast']);assert(requests.every(r=>r.body.voice==='remote-voice'&&r.body.speed===1.5));assert.equal(assets[0].speech.model,'real-classic');assert.equal(assets[0].speech.textLength,2);
   valid=false;await assert.rejects(provider.speech(d,{}),/有效音轨/);assert.equal(assets.length,2);

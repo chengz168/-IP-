@@ -8,7 +8,9 @@ import {call,mediaUrl} from '../api';
 import {fields,needsTranslation,productShotView} from '../../server/shot-localization-view.mjs';
 
 const props=defineProps({phase:{type:String,default:'source'}});
-const {state,draft:d,busy,workflowLocked,act,save,refresh,importAssets,notify}=inject('studio');
+const {state,draft:d,busy,currentWorkflow,workflowLocked,act,save,refresh,importAssets,notify,startWorkflow}=inject('studio');
+const registerStoryHandoffStatus=inject('registerStoryHandoffStatus',null);
+const pendingReferenceProduct=computed(()=>currentWorkflow?.value?.status==='awaiting_product_input'&&currentWorkflow.value.reference?.sourceUrl===d.value.sourceUrl?currentWorkflow.value:null);
 const error=ref(''),errorAt=ref('collect'),operation=ref(''),manualEntry=ref(false),failedImages=ref({}),previewRunId=ref('');
 const pendingCollection=ref(null);
 const storyEditor=ref(null);
@@ -18,7 +20,7 @@ async function handoffToEditing(){
   if(storyEditor.value)return storyEditor.value.handoffToEditing();
   notify('请先准备产品介绍分镜并合成当前集，再进入网感剪辑','error');return false;
  }
- if(!previewRun.value?.id||previewStale.value){notify('请先生成并检查有效的商品视频，再进入网感剪辑','error');return false;}
+ if(presentationHandoffReason.value){notify(presentationHandoffReason.value,'error');return false;}
  const id=d.value.id;await useVideo();return d.value.id===id&&d.value.step===4;
 }
 defineExpose({handoffToEditing});
@@ -49,18 +51,27 @@ const runs=computed(()=>state.value.runs.filter(run=>run.draftId===d.value.id));
 const collectRuns=computed(()=>runs.value.filter(run=>run.type==='product-collect'&&run.status==='succeeded'&&run.output?.product));
 const sourceRun=computed(()=>collectRuns.value.find(run=>run.id===p.value.sourceRunId));
 const images=computed(()=>sourceRun.value?.output?.product?.images||[]);
+const referenceProduct=computed(()=>!!pendingReferenceProduct.value||d.value.referenceSelection?.kind==='product');
+const selectablePageImages=computed(()=>referenceProduct.value?[]:images.value);
 const scriptRun=computed(()=>runs.value.find(run=>run.id===p.value.scriptRunId&&run.type==='product-script'&&run.status==='succeeded'));
 const scriptImages=computed(()=>scriptRun.value?.output?.images||[]);
 function scriptInput(product){if(!product)return '';return JSON.stringify({url:product.url,sourceRunId:product.sourceRunId,title:product.title,description:product.description,brand:product.brand,sku:product.sku,price:product.price,currency:product.currency,specifications:product.specifications,selectedIndices:product.selectedIndices,assetIds:product.assetIds,imageRoles:product.imageRoles||{},duration:product.duration,aspect:product.aspect,brief:product.brief});}
-const scriptStale=computed(()=>!scriptRun.value||!!scriptRun.value.output.stale||scriptInput(scriptRun.value.snapshot?.product)!==scriptInput(p.value));
+const scriptStale=computed(()=>{
+ const run=scriptRun.value;
+ if(pendingReferenceProduct.value||!run||!run.output||run.output.stale)return true;
+ const selection=d.value.referenceSelection;
+ const referenceId=selection?.kind==='product'?selection.sourceRunId||'':'';
+ return (run.output.input?.reference?.sourceRunId||'')!==referenceId||
+  scriptInput(run.snapshot?.product)!==scriptInput(p.value);
+});
 const localImages=computed(()=>p.value.assetIds.map(id=>state.value.assets.find(asset=>asset.id===id&&asset.type==='image')).filter(Boolean));
 const shotImages=computed(()=>scriptImages.value);
 const activeRun=computed(()=>runs.value.find(run=>(['product-collect','product-script','product-video','product-introduction'].includes(run.type)||String(run.type).startsWith('story-'))&&['queued','running','unknown'].includes(run.status)));
 const locked=computed(()=>!!busy.value||!!workflowLocked.value||!!operation.value||!!activeRun.value);
 const sourceStale=computed(()=>!!sourceRun.value&&(sourceRun.value.output.stale||String(sourceRun.value.output.sourceUrl??sourceRun.value.snapshot?.product?.url??'').trim()!==p.value.url.trim()));
-const selectedCount=computed(()=>p.value.selectedIndices.filter(index=>images.value[index]).length+localImages.value.length);
+const selectedCount=computed(()=>p.value.selectedIndices.filter(index=>selectablePageImages.value[index]).length+localImages.value.length);
 const hasFacts=computed(()=>manualEntry.value||!!p.value.title||!!sourceRun.value||!!localImages.value.length);
-const hasProductImage=computed(()=>p.value.selectedIndices.some(index=>images.value[index]&&imageRole('remote:'+index,images.value[index].kind)!=='icon')||localImages.value.some(image=>imageRole(image.id)!=='icon'));
+const hasProductImage=computed(()=>p.value.selectedIndices.some(index=>selectablePageImages.value[index]&&imageRole('remote:'+index,selectablePageImages.value[index].kind)!=='icon')||localImages.value.some(image=>imageRole(image.id)!=='icon'));
 const canScript=computed(()=>!locked.value&&!sourceStale.value&&!!p.value.title.trim()&&hasProductImage.value&&selectedCount.value>0&&selectedCount.value<=20&&Number.isFinite(p.value.duration)&&p.value.duration>=5&&p.value.duration<=180);
 const renderMode=computed({get:()=>['introduction','presentation'].includes(p.value.renderMode)?p.value.renderMode:p.value.scriptRunId||p.value.shots?.length?'presentation':'introduction',set:value=>{if(locked.value||!['introduction','presentation'].includes(value))return;p.value.renderMode=value;if(value==='introduction')p.value.narration=true;}});
 const introduction=computed(()=>renderMode.value==='introduction');
@@ -86,6 +97,18 @@ const preview=computed(()=>previewRun.value?.output);
 function renderInput(product){if(!product)return '';return JSON.stringify({url:product.url,sourceRunId:product.sourceRunId,title:product.title,description:product.description,brand:product.brand,sku:product.sku,price:product.price,currency:product.currency,specifications:product.specifications,selectedIndices:product.selectedIndices,assetIds:product.assetIds,duration:product.duration,aspect:product.aspect,brief:product.brief,scriptRunId:product.scriptRunId,narration:product.narration,shots:product.shots});}
 function voiceInput(voice){const {audioId,...settings}=voice||{};return JSON.stringify(settings);}
 const previewStale=computed(()=>!preview.value||!!preview.value.stale||!d.value.confirmed||!String(d.value.finalText||'').trim()||renderInput(previewRun.value.snapshot?.product)!==renderInput(p.value)||previewRun.value.snapshot?.language!==d.value.language||voiceInput(previewRun.value.snapshot?.voice)!==voiceInput(d.value.voice)||(p.value.narration&&previewRun.value.snapshot?.voice?.audioId!==d.value.voice?.audioId)||String(previewRun.value.snapshot?.finalText||'')!==String(d.value.finalText||''));
+const presentationHandoffReason=computed(()=>{
+ if(locked.value)return '当前商品制作任务正在处理或等待确认。';
+ if(!previewRun.value?.id||previewStale.value)return '请先生成并检查有效的商品视频，再进入网感剪辑。';
+ if(!state.value.assets.some(asset=>asset.id===preview.value?.asset?.id&&asset.type==='video'))return '当前商品视频不可用，请重新生成后选用。';
+ return '';
+});
+// 旧图文展示没有分集编辑器，切换为动态介绍后由分镜编辑器接管交接状态。
+watch([()=>props.phase,introduction,()=>d.value.id],([phase,isIntroduction,id],_,onCleanup)=>{
+ if(phase!=='video'||isIntroduction)return;
+ const unregister=registerStoryHandoffStatus?.(id,presentationHandoffReason);
+ onCleanup(()=>unregister?.());
+},{immediate:true,flush:'sync'});
 const warnings=computed(()=>sourceRun.value?.output?.product?.warnings||[]);
 function findRun(type,result){return result?.runId||runs.value.find(run=>run.type===type&&run.status==='succeeded'&&run.output?.inputSignature===result?.inputSignature)?.id||'';}
 function showFailure(message){errorAt.value=operation.value||(props.phase==='video'?'video':'collect');error.value=String(message||'操作未完成，请重试或查看任务中心。');}
@@ -105,7 +128,7 @@ async function collect(){
 async function commitCollection(){
  const next=pendingCollection.value;if(!next||next.id!==d.value.id||next.url!==p.value.url.trim()){pendingCollection.value=null;return;}
  const product=next.product;for(const key of ['title','description','brand','sku','price','currency'])p.value[key]=String(product[key]??'');
- p.value.specifications=JSON.parse(JSON.stringify(product.specifications||[]));p.value.selectedIndices=(product.images||[]).slice(0,8).map((_,index)=>index);p.value.sourceRunId=next.runId;p.value.scriptRunId='';p.value.shots=[];failedImages.value={};manualEntry.value=true;pendingCollection.value=null;await save();notify('商品资料已读取，请核对事实并选择宣传图片。','success');
+ p.value.specifications=JSON.parse(JSON.stringify(product.specifications||[]));p.value.selectedIndices=referenceProduct.value?[]:(product.images||[]).slice(0,8).map((_,index)=>index);p.value.sourceRunId=next.runId;p.value.scriptRunId='';p.value.shots=[];failedImages.value={};manualEntry.value=true;pendingCollection.value=null;await save();notify('商品资料已读取，请核对事实并选择宣传图片。','success');
 }
 async function applyCollection(){if(locked.value)return;try{await commitCollection();}catch(e){errorAt.value='collect';error.value=e.message;}}
 async function addImages(){
@@ -113,6 +136,11 @@ async function addImages(){
  try{const assets=await importAssets('image');if(d.value.id!==id)return;const ids=assets.filter(asset=>asset.type==='image').map(asset=>asset.id);p.value.assetIds=[...new Set([...p.value.assetIds,...ids])];if(ids.length)manualEntry.value=true;await save();}catch(e){showFailure(e.message);}finally{operation.value='';}
 }
 async function createScript(){
+ const referenceJob=pendingReferenceProduct.value;
+ if(referenceJob){
+  if(canScript.value)await startWorkflow(referenceJob.mode,d.value.id,{resumeId:referenceJob.id});
+  return;
+ }
  if(!canScript.value)return;error.value='';operation.value='script';const id=d.value.id;
  try{await save();const result=await request('生成商品宣传脚本','createProductScript',{id});if(!result)return;if(result.stale||d.value.id!==id){showFailure('商品资料已变化，脚本保留在执行记录，请重新生成。');return;}
   const runId=findRun('product-script',result);if(!runId||!result.shots?.length)throw Error('未收到完整的商品分镜脚本，请检查模型设置后重试。');
@@ -130,7 +158,7 @@ async function prepareIntroduction(){
  try{await save();const result=await request('准备产品介绍分镜','prepareProductIntroduction',{id});if(!result)return;if(result.stale||d.value.id!==id){showFailure('商品资料或配音已变化，未替换当前分镜，请核对后重新准备。');return;}await refresh(true);notify('产品介绍分镜已关联商品原图和旁白，请逐镜生成动态视频并确认。','success');}catch(e){showFailure(e.message);}finally{operation.value='';}
 }
 async function useVideo(){
- if(locked.value||previewStale.value||!previewRun.value?.id)return;error.value='';operation.value='use';const id=d.value.id;
+ if(presentationHandoffReason.value)return;error.value='';operation.value='use';const id=d.value.id;
  try{await save();const result=await request('选用商品宣传视频','useProductVideo',{id,runId:previewRun.value.id});if(!result)return;await refresh(true);notify('已选用商品视频、文案和配音，进入网感剪辑。','success');}catch(e){showFailure(e.message);}finally{operation.value='';}
 }
 async function useScript(){
@@ -163,6 +191,7 @@ watch([()=>d.value.id,()=>p.value.url],()=>{pendingCollection.value=null;});
   <p v-if="activeRun?.status==='unknown'" class="product-notice" role="status">上次操作结果尚待确认，请先在任务中心核对，避免重复提交。</p>
   <article v-if="props.phase==='source'" class="card product-source">
    <div class="card-heading"><h4>商品资料与图片</h4><span>{{sourceRun?'已读取商品资料':'输入商品链接，或手动添加'}}</span></div>
+   <p v-if="referenceProduct" class="product-notice" role="status"><strong>下一步&#58; 上传你要宣传的商品图</strong><span>已关联对标的开场和段落结构。生成脚本前，请上传商品原图并核对本次要宣传的商品资料。</span></p>
    <div v-if="pendingCollection" class="product-notice" role="status"><strong>已读取：{{pendingCollection.product.title}}</strong><p>取得 {{pendingCollection.product.images?.length||0}} 张图片。现有脚本仍保留；使用新资料后需要重新生成脚本。</p><div class="product-actions"><button :disabled="locked" @click="pendingCollection=null">保留现有脚本</button><button :disabled="locked" @click="applyCollection">使用新资料，重新制作脚本</button></div></div>
    <p v-if="error&&['collect','import'].includes(errorAt)" class="product-error" role="alert">{{error}}<span>可修改输入后重试，或上传商品原图并手动补充资料。</span></p>
    <label class="product-field">商品详情页链接<div class="product-link-row"><input v-model="p.url" :disabled="locked" aria-label="商品详情页链接" placeholder="粘贴商品详情页或商品分享链接"/><button class="primary" :disabled="locked||!p.url.trim()" @click="collect"><I :name="operation==='collect'?'LoaderCircle':'Link'" :size="16" :class="{spin:operation==='collect'}"/>{{operation==='collect'?'读取中…':sourceRun?'重新读取商品':'读取商品详情'}}</button></div></label>
@@ -173,10 +202,10 @@ watch([()=>d.value.id,()=>p.value.url],()=>{pendingCollection.value=null;});
     <div class="product-facts"><label class="product-field product-full">商品名称 <input v-model="p.title" :disabled="locked" maxlength="500" placeholder="请输入准确的商品名称"/></label><label class="product-field">品牌<input v-model="p.brand" :disabled="locked" maxlength="200" placeholder="未提供可留空"/></label><label class="product-field">型号 / 规格<input v-model="p.sku" :disabled="locked" maxlength="300" placeholder="填写本次推广的规格"/></label><label class="product-field">页面价格<input v-model="p.price" :disabled="locked" maxlength="100" placeholder="可留空；发布前核对价格"/></label><label class="product-field">货币<input v-model="p.currency" :disabled="locked" maxlength="20" placeholder="如 CNY，未确认可留空"/></label><label class="product-field product-full">商品描述与已核实卖点<textarea v-model="p.description" :disabled="locked" maxlength="12000" placeholder="仅填写详情页或你已核实的信息，避免虚构功效、销量或评价。"/></label></div>
     <details v-if="p.specifications.length" class="product-specifications"><summary>核对商品参数（{{p.specifications.length}} 项）</summary><div v-for="(spec,index) in p.specifications" :key="index" class="product-spec-row"><label class="product-field">参数名<input v-model="spec.name" :disabled="locked" :aria-label="'参数名称 '+(index+1)"/></label><label class="product-field">参数值<input v-model="spec.value" :disabled="locked" :aria-label="'参数值 '+(index+1)"/></label></div></details>
     <ul v-if="warnings.length" class="product-warnings"><li v-for="(warning,index) in warnings" :key="index">{{warning}}</li></ul>
-    <div class="product-image-heading"><strong>商品与图标素材</strong><span>已选 {{selectedCount}} / 20 张 · 勾选图片并标注用途</span><button v-if="images.length" class="text-button" :disabled="locked" @click="selectPageImages">选择页面图片（最多20张）</button><button v-if="p.selectedIndices.length" class="text-button" :disabled="locked" @click="p.selectedIndices=[]">清除页面选择</button></div>
+    <div class="product-image-heading"><strong>商品与图标素材</strong><span>已选 {{selectedCount}} / 20 张 · 标注图片用途</span><button v-if="selectablePageImages.length" class="text-button" :disabled="locked" @click="selectPageImages">选择页面图片（最多20张）</button><button v-if="selectablePageImages.length&&p.selectedIndices.length" class="text-button" :disabled="locked" @click="p.selectedIndices=[]">清除页面选择</button></div>
     <p class="product-help">商品图和详情图用于识别产品与设计镜头；图标作为独立素材叠加到成片。至少选择一张商品图或详情图，不能只用图标生成产品。</p>
-    <div v-if="images.length||localImages.length" class="product-image-grid">
-     <label v-for="(image,index) in images" :key="sourceRun.id+':'+index" class="product-image-card" :class="{selected:p.selectedIndices.includes(index),'load-failed':failedImages['remote-'+index]}"><span class="product-image-check"><input type="checkbox" :checked="p.selectedIndices.includes(index)" :disabled="locked" :aria-label="'选择商品图片 '+(index+1)" @change="toggleImage(index)"/><span>{{image.kind==='detail'?'详情图':'商品图'}} {{index+1}}</span></span><span class="product-image-visual"><img v-if="!failedImages['remote-'+index]" :src="image.url" :alt="image.name||'商品图片 '+(index+1)" loading="lazy" referrerpolicy="no-referrer" @error="imageFailed('remote-'+index)"/><span v-else class="product-image-fallback"><I name="Image" :size="25"/>图片预览加载失败<small>可重试，或下载原图后上传</small></span></span><span class="product-image-name" :title="image.name">{{image.name||'页面图片 '+(index+1)}}</span><span class="product-image-role"><span>素材用途</span><select :value="imageRole('remote:'+index,image.kind)" :disabled="locked" :aria-label="'商品图片 '+(index+1)+' 用途'" @click.stop @change="setImageRole('remote:'+index,$event.target.value)"><option value="product">商品主体图</option><option value="detail">商品详情图</option><option value="icon">功能图标 / 标识</option></select></span></label>
+    <div v-if="selectablePageImages.length||localImages.length" class="product-image-grid">
+     <label v-for="(image,index) in selectablePageImages" :key="sourceRun.id+':'+index" class="product-image-card" :class="{selected:p.selectedIndices.includes(index),'load-failed':failedImages['remote-'+index]}"><span class="product-image-check"><input type="checkbox" :checked="p.selectedIndices.includes(index)" :disabled="locked" :aria-label="'选择商品图片 '+(index+1)" @change="toggleImage(index)"/><span>{{image.kind==='detail'?'详情图':'商品图'}} {{index+1}}</span></span><span class="product-image-visual"><img v-if="!failedImages['remote-'+index]" :src="image.url" :alt="image.name||'商品图片 '+(index+1)" loading="lazy" referrerpolicy="no-referrer" @error="imageFailed('remote-'+index)"/><span v-else class="product-image-fallback"><I name="Image" :size="25"/>图片预览加载失败<small>可重试，或下载原图后上传</small></span></span><span class="product-image-name" :title="image.name">{{image.name||'页面图片 '+(index+1)}}</span><span class="product-image-role"><span>素材用途</span><select :value="imageRole('remote:'+index,image.kind)" :disabled="locked" :aria-label="'商品图片 '+(index+1)+' 用途'" @click.stop @change="setImageRole('remote:'+index,$event.target.value)"><option value="product">商品主体图</option><option value="detail">商品详情图</option><option value="icon">功能图标 / 标识</option></select></span></label>
      <article v-for="image in localImages" :key="image.id" class="product-image-card selected"><span class="product-image-check"><I name="Check" :size="15"/><span>已上传 · 已选用</span><button type="button" :disabled="locked" :aria-label="'移除商品图片 '+image.name" @click="removeImage(image.id)"><I name="X" :size="14"/></button></span><span class="product-image-visual"><img v-if="!failedImages[image.id]" :src="mediaUrl(image.id)" :alt="image.name" loading="lazy" @error="imageFailed(image.id)"/><span v-else class="product-image-fallback">本地图片无法预览<small>请重新上传原图</small></span></span><span class="product-image-name" :title="image.name">{{image.name}}</span><label class="product-image-role">素材用途<select :value="imageRole(image.id)" :disabled="locked" :aria-label="image.name+' 用途'" @change="setImageRole(image.id,$event.target.value)"><option value="product">商品主体图</option><option value="detail">商品详情图</option><option value="icon">功能图标 / 标识</option></select></label></article>
     </div><p v-else class="product-empty">尚无可用图片，请上传商品主图或详情图。只填写商品文字无法生成宣传视频。</p>
    </template>
@@ -188,7 +217,7 @@ watch([()=>d.value.id,()=>p.value.url],()=>{pendingCollection.value=null;});
    <template v-if="props.phase==='source'">
     <div class="product-settings"><label class="product-field">目标时长（秒）<input v-model.number="p.duration" type="number" min="5" max="180" step="1" :disabled="locked"/></label><label class="product-field">视频比例<select v-model="p.aspect" :disabled="locked"><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option></select></label></div>
     <label class="product-field">宣传要求<textarea v-model="p.brief" :disabled="locked" maxlength="4000" placeholder="例如：面向养猫家庭，突出日常使用场景，语气自然，不夸大效果。"/></label>
-    <div class="product-actions"><button class="primary" :disabled="!canScript" @click="createScript"><I :name="operation==='script'?'LoaderCircle':'PencilLine'" :class="{spin:operation==='script'}" :size="16"/>{{operation==='script'?'生成脚本中…':p.shots.length?'重新生成宣传脚本':'生成宣传脚本'}}</button><span class="product-help">{{sourceStale?'请先重新读取当前商品链接':!p.title.trim()?'请先填写商品名称':!selectedCount?'请先选择或上传至少一张图片':!hasProductImage?'请至少选择一张商品图或详情图，图标不能作为唯一主体':'使用脚本后，继续第二步文案确认和第三步配音。'}}</span></div>
+    <div class="product-actions"><button class="primary" :disabled="!canScript" @click="createScript"><I :name="operation==='script'?'LoaderCircle':'PencilLine'" :class="{spin:operation==='script'}" :size="16"/>{{operation==='script'?'生成脚本中…':pendingReferenceProduct?'确认商品资料，生成脚本':p.shots.length?'重新生成宣传脚本':'生成宣传脚本'}}</button><span class="product-help">{{sourceStale?'请先重新读取当前商品链接':!p.title.trim()?'请先填写商品名称':!selectedCount?'请先选择或上传至少一张图片':!hasProductImage?'请至少选择一张商品图或详情图，图标不能作为唯一主体':'使用脚本后，继续第二步文案确认和第三步配音。'}}</span></div>
    </template>
    <p v-if="p.shots.length&&scriptStale" class="product-notice">商品资料、所选图片或宣传要求已变化，请回第一步重新生成脚本。</p>
    <div v-if="props.phase==='source'&&p.shots.length" class="product-shot-summaries"><article v-for="(shot,index) in displayShots" :key="index"><header><strong>镜头 {{index+1}}{{shot.stage?' · '+shot.stage:''}}</strong><span>{{Number(shot.duration).toFixed(1)}} 秒</span></header><p>{{shot.text}}</p><small v-if="shot.sellingPoint">卖点：{{shot.sellingPoint}}</small><small v-if="shot.evidence">依据：{{shot.evidence}}</small><small>画面：{{shot.visual}}</small><small v-if="shot.action">动作：{{shot.action}}</small><small v-if="shot.camera">运镜：{{shot.camera}}</small></article></div>
@@ -214,7 +243,7 @@ watch([()=>d.value.id,()=>p.value.url],()=>{pendingCollection.value=null;});
    <ul v-if="preview?.warnings?.length" class="product-warnings"><li v-for="(warning,index) in preview.warnings" :key="index">{{warning}}</li></ul>
    <p v-if="previewStale&&preview" class="product-notice">当前文案尚未确认，或商品、分镜、正文及配音已变化。这份视频可继续预览，请确认输入并重新生成匹配的版本后选用。</p>
    <p class="product-help">检查商品外观、文字、配音和节奏后，选用进入「网感剪辑」添加音乐、标题与字幕样式。脚本已生成，无需重复改写。</p>
-   <button class="primary" :disabled="locked||previewStale||!preview?.asset?.id" @click="useVideo"><I name="Scissors" :size="16"/>{{operation==='use'?'选用中…':'使用此视频，进入网感剪辑'}}</button>
+   <button class="primary" :disabled="!!presentationHandoffReason" :title="presentationHandoffReason" @click="useVideo"><I name="Scissors" :size="16"/>{{operation==='use'?'选用中…':'使用此视频，进入网感剪辑'}}</button>
   </article>
  </section>
 </template>

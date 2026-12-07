@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 
-const {reviewCopy}=require('../server/text-role-review.cjs');
+const {reviewCopy,reviewTextOutput}=require('../server/text-role-review.cjs');
 const settings=()=>({
  enabled:true,
  copy:{baseUrl:'https://copy.example.invalid/v1',model:'doubao-unit'},
@@ -25,6 +25,37 @@ function untouched(f,before){
  assert.deepEqual(f.input.settings,before.settings);
 }
 const snapshot=f=>structuredClone({result:f.result,source:f.source,settings:f.input.settings});
+
+test('审核拒绝偏离初稿字数范围的 85 字稿，保留初稿；合格稿重新登记实际字数',async()=>{
+ const opening='先看盒内的分格安排。桌面上零散的文具可以先集中摆好，再按取用先后分别放进不同格子。记事本和便签放在顺手的位置，需要时一打开就能找到。';
+ const draft=opening+'收好以后关上盒盖，取用之后也把东西放回原处，桌面会更容易整理。最后看看有没有遗漏。';
+ const originalText=draft.slice(0,99)+'。';
+ const lengthAdjustment={targetCharacters:100,minCharacters:95,maxCharacters:105,outputCharacters:100,inRange:true,attemptCount:1};
+ const adjust=(n)=>originalText.slice(0,n-1)+'。';
+ const input={kind:'rewrite',generation:{textRoles:settings()},fields:{sourceText:'把分格收纳盒的文具摆放步骤重新组织。',wordLimit:100},template:{}};
+ const result={text:originalText,lengthAdjustment};
+ assert.equal(originalText.length,100);
+ const checks=[];
+ const call=n=>{
+  const review=fixture({optimizedText:adjust(n),issues:[],changes:[]});
+  return reviewTextOutput(review.providers,input,result,{checkpoint:row=>checks.push(row)}).finally(()=>{
+   assert.match(review.calls[0].system,/95 至 105 字/);
+   assert.match(review.calls[0].system,/初稿实测为 100 字/);
+   assert.match(review.calls[0].system,/标点和内部换行均计入/);
+  });
+ };
+ await assert.rejects(call(85),error=>{
+  assert.match(error.message,/85 字.*95 至 105 字/);
+  assert.equal(error.evidence.copyReview.originalText,originalText);
+  return true;
+ });
+ const valid=await call(98);
+ assert.equal(valid.text.length,98);
+ assert.equal(valid.lengthAdjustment.outputCharacters,98);
+ assert.equal(valid.lengthAdjustment.inRange,true);
+ assert.equal(result.lengthAdjustment.outputCharacters,100);
+ assert.equal(checks.at(-1).rewriteLength.outputCharacters,98);
+});
 
 test('关闭三模型链路时不请求审核，原结果完整保留',async()=>{
  const f=fixture();f.input.settings.enabled=false;const before=snapshot(f);
@@ -150,6 +181,13 @@ for(const [label,text]of [
  const f=fixture({optimizedText:text,issues:[],changes:['调整表达。']}),before=snapshot(f);
  await assert.rejects(reviewCopy(f.providers,f.input));
  assert.equal(f.calls.length,1);untouched(f,before);
+});
+
+test('审核保留常见口语化否定改写，不把等义表达误判为遗漏限制',async()=>{
+ const f=fixture({optimizedText:'桌面收纳盒能分类放文具和小物件。买之前先量好桌面空间，再看分隔结构适不适合你的东西。别光看外观，也别买尺寸不合的款式。',issues:[],changes:[]});
+ f.result.text='桌面收纳盒可以分类放置文具和小物件。选购时先测量桌面空间，再检查分隔结构是否适合自己的物品。不要只看外观，也不要购买尺寸不合适的款式。';
+ const result=await reviewCopy(f.providers,f.input);
+ assert.equal(result.text,'桌面收纳盒能分类放文具和小物件。买之前先量好桌面空间，再看分隔结构适不适合你的东西。别光看外观，也别买尺寸不合的款式。');
 });
 
 test('审核开始前已经取消时不再请求模型',async()=>{

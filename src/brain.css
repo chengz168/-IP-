@@ -19,6 +19,7 @@
 .brain-collection-progress.is-partial{border-color:#b48a4155}.brain-collection-progress>strong{display:block;font-size:var(--app-font-size-caption)}
 .brain-coverage-state.is-partial{color:#e8c995}
 .brain-progress-counts{display:flex;flex-wrap:wrap;gap:8px 18px;margin:8px 0}.brain-progress-counts>span{color:var(--muted)}.brain-progress-counts b{font-weight:600;color:var(--text-primary)}
+.brain-current-post{display:grid;gap:2px;margin:10px 0 2px;padding:9px 10px;border-left:3px solid var(--accent);background:var(--panel-strong);line-height:1.5}.brain-current-post strong{font-size:var(--app-font-size-meta)}.brain-current-post span,.brain-current-post small{color:var(--muted);overflow-wrap:anywhere}.brain-current-post .brain-error{margin:2px 0 0;padding:0;border:0;background:none}
 .brain-collection-progress>p{margin:8px 0 0}.brain-collection-progress>button{min-height:36px;margin-top:10px;font-size:var(--app-font-size-meta)}
 .brain-more-sources{margin-top:18px;min-height:36px;width:100%;white-space:normal;font-size:var(--app-font-size-caption)}
 /* 大账号逐批展开，关闭时不挂载长分析正文，保留键盘可用的原生折叠控件。 */

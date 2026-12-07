@@ -16,11 +16,13 @@ test('提示词专家面板接收生成前预检契约',()=>{
  assert.match(models,/buildPreflight\(step,rows,draft\.value\)/);
 });
 
-test('故事和商品未合成时禁止从第四步进入网感剪辑',()=>{
+test('第四步底部按当前分集或商品预览的交接状态禁用下一步',()=>{
  const workflow=read('src/views/Workflow.vue');
- assert.match(workflow,/activeStoryEpisode/);
- assert.match(workflow,/!!activeStoryEpisode\.value\?\.resultId/);
- assert.match(workflow,/请先完成当前集所有镜头并合成当前集，再进入网感剪辑。/);
+ const story=read('src/components/StoryStudio.vue'),product=read('src/components/ProductStudio.vue');
+ assert.match(workflow,/current\?\.draftId===d\.value\.id\)return current\.blockedReason\.value/);
+ assert.match(story,/registerStoryHandoffStatus\?\.\(taskId,handoffBlockedReason\)/);
+ assert.match(story,/请先完成当前集所有镜头并合成当前集，再进入网感剪辑。/);
+ assert.match(product,/registerStoryHandoffStatus\?\.\(id,presentationHandoffReason\)/);
  assert.match(workflow,/:disabled="nextDisabled"/);
 });
 

@@ -27,6 +27,25 @@ test('短片实际生成图采用首帧和三字段提示词，不编造驱动�
  for(const duration of [NaN,Infinity,0,-1,15.01])assert.throws(()=>buildGraph({duration}),/时长无效/);
 });
 
+test('ComfyUI 上传回执使用实际表单字节的摘要',async t=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'comfy-upload-receipt-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const file=path.join(root,'reference.png'),original=Buffer.from('上传前的素材');
+ fs.writeFileSync(file,original);
+ const runner=new ComfyH3({},{});
+ let uploaded;
+ runner.json=async(_base,route,{body})=>{
+  assert.equal(route,'/upload/image');
+  fs.writeFileSync(file,'请求进行时被替换的素材');
+  uploaded=Buffer.from(await body.get('image').arrayBuffer());
+  return {type:'input',subfolder:'refs',name:'reference.png'};
+ };
+ const result=await runner.upload('http://localhost:8188',file,'refs');
+ assert.deepEqual(uploaded,original);
+ assert.equal(result.sha256,crypto.createHash('sha256').update(uploaded).digest('hex'));
+});
+
 test('查询 H3 原任务不重交，明确区分队列、完成、失败与未知',async t=>{
  let mode='running';const calls=[];
  const server=http.createServer((req,res)=>{calls.push([req.method,req.url]);res.setHeader('Content-Type','application/json');

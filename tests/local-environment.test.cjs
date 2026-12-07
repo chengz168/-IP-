@@ -22,6 +22,7 @@ function fixture(t,provider={},settings={}){
 function processMock(){const child=new EventEmitter();child.pid=process.pid;child.unref=()=>{};child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.kill=()=>{throw Error('不能终止已有或共享服务');};return child;}
 const comfyResponse=()=>new Response(JSON.stringify({system:{os:'win32'},devices:[]}),{status:200,headers:{'content-type':'application/json'}});
 const ollamaResponse=()=>new Response(JSON.stringify({models:[]}),{status:200,headers:{'content-type':'application/json'}});
+const voiceStudioResponse=()=>new Response(JSON.stringify({status:'ok',device:'cuda',engine:'omnivoice'}),{status:200,headers:{'content-type':'application/json'}});
 const offline=()=>Promise.reject(Object.assign(Error('连接未建立'),{cause:{code:'ECONNREFUSED'}}));
 
 test('未选择本地协议时不探测、不启动、不修改业务数据',async t=>{
@@ -30,11 +31,20 @@ test('未选择本地协议时不探测、不启动、不修改业务数据',asy
  const result=await manager.start();assert.equal(result.status,'idle');assert.equal(result.checking,false);assert.deepEqual(result.services,[]);assert.equal(calls,0);assert.deepEqual(f.store.data,before);
 });
 
-test('图视频形象及文本视觉同址服务去重，健康服务直接复用且state深拷贝',async t=>{
+test('独立运行的ComfyUI只标记为外部服务，不显示为工作台已接管',async t=>{
+ const f=fixture(t,{storyImageProtocol:'comfy'}),manager=f.manager({fetch:async()=>comfyResponse(),spawn:()=>{throw Error('独立服务不应重复启动');}});
+ const result=await manager.start(),service=result.services[0];
+ assert.equal(service.status,'external');
+ assert.equal(service.managed,false);
+ assert.match(service.message,/独立运行.*工作台未接管/);
+ assert.equal(service.baseUrl,'http://127.0.0.1:8188');
+});
+
+test('图视频形象及文本视觉同址服务去重，健康手工服务标记外部且state深拷贝',async t=>{
  const f=fixture(t,{storyImageProtocol:'comfy',storyVideoProtocol:'comfy-h3',avatarProtocol:'comfy-h3',textProtocol:'ollama',baseUrl:'http://127.0.0.1:11434/v1',visionProtocol:'ollama',visionBaseUrl:'http://127.0.0.1:11434/api'}),before=structuredClone(f.store.data),calls=[];
  const manager=f.manager({fetch:async url=>{calls.push(url);return url.endsWith('/system_stats')?comfyResponse():ollamaResponse();},spawn:()=>{throw Error('已有服务不可再启动');}});
  const result=await manager.start();assert.equal(result.status,'ready');assert.equal(result.services.length,2);assert.deepEqual(calls.sort(),['http://127.0.0.1:11434/api/tags','http://127.0.0.1:8188/system_stats']);
- assert(result.services.every(row=>row.status==='ready'&&row.inferenceVerified===false));result.services[0].status='伪造';assert.equal(manager.state().services[0].status,'ready');assert.deepEqual(f.store.data,before);
+ assert(result.services.every(row=>row.status==='external'&&row.managed===false&&row.inferenceVerified===false));result.services[0].status='伪造';assert.equal(manager.state().services[0].status,'external');assert.deepEqual(f.store.data,before);
 });
 
 test('自动启动关闭时仅探测并反馈不可用，生成前失败标记停止批量',async t=>{
@@ -52,7 +62,7 @@ test('远端地址失败只报告，不使用本机程序尝试启动',async t=>
 test('一个服务启动失败不妨碍其他服务就绪，启动检测不整批reject',async t=>{
  const f=fixture(t,{storyImageProtocol:'comfy',textProtocol:'ollama',baseUrl:'http://127.0.0.1:11434/v1'});fs.unlinkSync(f.comfyPython);
  const manager=f.manager({fetch:async url=>url.endsWith('/api/tags')?ollamaResponse():offline(),spawn:()=>{throw Error('缺失程序不可启动');}}),result=await manager.start();
- assert.equal(result.status,'degraded');assert.equal(result.services.length,2);assert.equal(result.services.find(row=>row.id.startsWith('ollama:')).status,'ready');assert.equal(result.services.find(row=>row.id.startsWith('comfy:')).status,'failed');
+ assert.equal(result.status,'degraded');assert.equal(result.services.length,2);assert.equal(result.services.find(row=>row.id.startsWith('ollama:')).status,'external');assert.equal(result.services.find(row=>row.id.startsWith('ollama:')).managed,false);assert.equal(result.services.find(row=>row.id.startsWith('comfy:')).status,'failed');
 });
 
 test('HTTP错误、错误服务及非法JSON视为端口已有响应，不重复启动',async t=>{
@@ -72,7 +82,7 @@ test('现有Comfy安装只启动一次，并等待健康检查后才放行并发
  const f=fixture(t,{storyImageProtocol:'comfy'}),calls=[];let ready=false,launches=0;
  const manager=f.manager({fetch:async()=>ready?comfyResponse():offline(),spawn:(file,args,options)=>{launches++;calls.push({file,args,options});return processMock();},sleep:async()=>{await new Promise(resolve=>setTimeout(resolve,1));ready=true;}});
  await Promise.all([manager.start(),manager.ensureComfy('http://127.0.0.1:8188'),manager.ensureComfy('http://127.0.0.1:8188')]);
- assert.equal(launches,1);assert.equal(manager.state().status,'ready');const launch=calls[0];assert.equal(launch.file,f.comfyPython);assert.equal(launch.options.cwd,f.comfyRoot);assert.equal(launch.options.windowsHide,true);assert.equal(launch.options.detached,false);assert.equal(launch.args[launch.args.indexOf('--port')+1],'8188');assert(launch.args.includes('--disable-auto-launch'));assert(launch.args.includes('--user-directory'));assert.equal(launch.options.env.PYTHONUTF8,'1');assert.equal(launch.options.env.USERNAME,os.userInfo().username);
+ assert.equal(launches,1);assert.equal(manager.state().status,'ready');assert.equal(manager.state().services[0].managed,true);const launch=calls[0];assert.equal(launch.file,f.comfyPython);assert.equal(launch.options.cwd,f.comfyRoot);assert.equal(launch.options.windowsHide,true);assert.equal(launch.options.detached,false);assert.equal(launch.args[launch.args.indexOf('--port')+1],'8188');assert(launch.args.includes('--disable-auto-launch'));assert(launch.args.includes('--user-directory'));assert.equal(launch.options.env.PYTHONUTF8,'1');assert.equal(launch.options.env.USERNAME,os.userInfo().username);
 });
 
 test('两个工作台共享启动锁，不会为同一地址各起一个进程',async t=>{
@@ -116,6 +126,40 @@ test('关闭管理器停止等待但不kill进程，后续管理器复用原启�
 test('Ollama使用现有可执行文件serve且将配置地址写入子进程环境',async t=>{
  const f=fixture(t,{textProtocol:'ollama',baseUrl:'http://127.0.0.1:11434/v1'});let ready=false,launch;
  const manager=f.manager({fetch:async url=>{assert.equal(url,'http://127.0.0.1:11434/api/tags');return ready?ollamaResponse():offline();},spawn:(file,args,options)=>{launch={file,args,options};return processMock();},sleep:async()=>{ready=true;}});await manager.start();assert.equal(manager.state().status,'ready');assert.equal(launch.file,f.ollamaExecutable);assert.deepEqual(launch.args,['serve']);assert.equal(launch.options.env.OLLAMA_HOST,'http://127.0.0.1:11434');
+});
+
+test('VoiceStudio本地配音服务在启动时自动检查并使用后台参数启动',async t=>{
+ const f=fixture(t,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900'});
+ fs.writeFileSync(path.join(f.root,'VoiceStudio.exe'),'测试夹具');
+ f.store.data.settings.localEnvironment.voiceStudioExecutable=path.join(f.root,'VoiceStudio.exe');
+ let launches=0,launch;
+ const sequence=[offline,offline,offline,offline,voiceStudioResponse];
+ const manager=f.manager({
+  fetch:async()=>sequence.shift()(),
+  spawn:(file,args,options)=>{launches++;launch={file,args,options};return processMock();},
+  sleep:async()=>{}
+ });
+ const result=await manager.start();
+ assert.equal(result.status,'ready');
+ assert.equal(launches,1);
+ assert.equal(launch.file,path.join(f.root,'VoiceStudio.exe'));
+ assert.deepEqual(launch.args,['--voicestudio-background']);
+ assert.equal(launch.options.cwd,f.root);
+ assert.equal(launch.options.windowsHide,true);
+ assert.equal(launch.options.detached,false);
+ assert.equal(result.services[0].name,'VoiceStudio 本地配音服务');
+});
+
+test('VoiceStudio地址统一去除兼容API后缀，生成前可复用同一启动入口',async t=>{
+ const f=fixture(t,{ttsProtocol:'voicestudio-local',voiceStudioBaseUrl:'http://127.0.0.1:3900/v1'});
+ const manager=f.manager({fetch:async url=>{assert.equal(url,'http://127.0.0.1:3900/health');return voiceStudioResponse();},spawn:()=>{throw Error('已运行服务不应重复启动');}});
+ const descriptors=manager.descriptors();
+ assert.equal(descriptors.length,1);
+ assert.equal(descriptors[0].kind,'voicestudio');
+ assert.equal(descriptors[0].baseUrl,'http://127.0.0.1:3900');
+ await manager.ensureVoiceStudio('http://127.0.0.1:3900/v1');
+ assert.equal(manager.state().services[0].status,'external');
+ assert.equal(manager.state().services[0].managed,false);
 });
 
 test('本地按需语音环境只预检文件，不提前加载模型或启动常驻服务',async t=>{

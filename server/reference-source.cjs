@@ -1,6 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {shareLink}=require('./local-link-extractor.cjs');
 const {runProcess}=require('./media.cjs');
+const {referenceMediaSignals}=require('./reference-media-signals.cjs');
 const sha=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 function transcript(result,duration){
  if(typeof result?.text!=='string'||!result.text.trim())throw Error('参考媒体未识别到有效正文，分享标题不能代替正文');
@@ -23,6 +24,23 @@ async function referenceVision(providers,ctx={}){
  const response=await providers.request(config.baseUrl.replace(/\/v1\/?$/,'')+'/api/show',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:config.model})},ctx,15000),metadata=await response.json();
  if(!Array.isArray(metadata.capabilities)||!metadata.capabilities.includes('vision'))return null;
  const viewer=Object.create(providers);viewer.config=()=>({...config,visionModel:config.model,visionProtocol:'ollama',visionBaseUrl:config.baseUrl});return viewer;
+}
+function mediaSpec(info,duration,hasVideo,hasAudio){
+ const stream=Array.isArray(info?.streams)?info.streams.find(row=>row?.codec_type==='video'):null;
+ const parseRate=value=>{
+  const parts=String(value||'').split('/').map(Number);
+  return parts.length===2&&Number.isFinite(parts[0])&&Number.isFinite(parts[1])&&parts[1]>0?parts[0]/parts[1]:null;
+ };
+ const width=Number.isFinite(Number(stream?.width))?Number(stream.width):null;
+ const height=Number.isFinite(Number(stream?.height))?Number(stream.height):null;
+ const fps=parseRate(stream?.avg_frame_rate||stream?.r_frame_rate);
+ return {
+  durationSec:Number.isFinite(Number(duration))?Number(Number(duration).toFixed(3)):null,
+  width,height,
+  fps:fps===null?null:Number(fps.toFixed(3)),
+  aspectRatio:width&&height?Number((width/height).toFixed(5)):null,
+  hasVideo:!!hasVideo,hasAudio:!!hasAudio,verified:true
+ };
 }
 // 无音轨来源只保留可核实的空转写，不把画面描述或标题当作原片台词。
 function silentTranscript(){return {text:'',segments:[],timingAvailable:false,unavailableReason:'源视频没有音轨，仅能分析实际可见画面',evidence:{engine:'none',hasAudio:false}};}
@@ -76,9 +94,12 @@ class ReferenceSource{
   }
   ctx.signal?.throwIfAborted();const text=value.hasAudio?transcript(result,value.duration):silentTranscript();if(sha(value.asset.path)!==value.sha256)throw Error('参考源媒体在识别期间变化，未接收结果');
   const source={url,title:String(original?.title||value.asset.sourceTitle||value.asset.name||'').slice(0,2000),assetId:value.asset.id,sha256:value.sha256,duration:value.duration,basis:value.hasVideo?'video':'audio',hasVideo:value.hasVideo,hasAudio:value.hasAudio,...(reusedRunId?{reusedRunId}:{}),...(original?{extraction:{extractor:original.extractor||'',version:original.version||''}}:{})};
-  const visual=includeVisual?await this.observe(source,ctx):{status:'not-requested',observations:[],limitation:'本次仅采集音轨文案，未观察画面。'};if(!await this.unchanged(source,ctx))throw Error('参考源媒体在采集期间发生变化');
+  const visual=includeVisual?await this.observe(source,ctx):{status:'not-requested',observations:[],limitation:'本次仅采集音轨文案，未观察画面。'};
+  const ffmpeg=includeVisual&&this.service.media.binaries?.().ffmpeg;
+  const mediaSignals=ffmpeg?await referenceMediaSignals({file:value.asset.path,duration:value.duration,hasVideo:value.hasVideo,hasAudio:value.hasAudio,ffmpeg,runProcess:this.process,signal:ctx.signal}):undefined;
+  if(!await this.unchanged(source,ctx))throw Error('参考源媒体在采集期间发生变化');
   if(!value.hasAudio&&visual.status!=='succeeded')throw Error(visual.status==='unconfigured'?'无声参考视频需要可用的视觉模型，请在模型设置配置视觉模型后重试':'无声参考视频的画面观察未成功：'+(visual.error||visual.limitation));
-  return {source,transcript:text,visual,evidence:{collection:{kind:!value.hasAudio?'verified-silent-video':assetId?'local-media-asr':reusedRunId?'verified-cached-media-asr':'downloaded-media-asr',reusedRunId,sourceSha256:value.sha256,mediaVerified:true},transcription:text.evidence,visual:visual.evidence||[]}};
+  return {source:{...source,media:mediaSpec(value.info,value.duration,value.hasVideo,value.hasAudio)},transcript:text,visual,mediaSignals,evidence:{collection:{kind:!value.hasAudio?'verified-silent-video':assetId?'local-media-asr':reusedRunId?'verified-cached-media-asr':'downloaded-media-asr',reusedRunId,sourceSha256:value.sha256,mediaVerified:true},transcription:text.evidence,visual:visual.evidence||[]}};
   }finally{for(const asset of owned)this.unlock(asset);}
  }
  async unchanged(source,ctx={}){ctx.signal?.throwIfAborted();if(!source?.assetId||!source.sha256)return false;let asset;try{asset=this.service.store.asset(source.assetId);if(!fs.existsSync(asset.path)||!fs.statSync(asset.path).isFile())return false;return sha(asset.path)===source.sha256;}catch{ctx.signal?.throwIfAborted();return false;}}
@@ -105,4 +126,4 @@ class ReferenceSource{
   finally{fs.rmSync(directory,{recursive:true,force:true});}
  }
 }
-module.exports={ReferenceSource,transcript,sampleTimes,visionConfig,referenceVision};
+module.exports={ReferenceSource,transcript,sampleTimes,visionConfig,referenceVision,mediaSpec};

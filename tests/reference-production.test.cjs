@@ -21,6 +21,33 @@ test('生产参考隔离全部原报告描述，仅保留固定方法及来源�
  assert.equal(ref.contentType,'music-visual');assert(ref.reusableStructure.includes('先展示整体'));assert(ref.reusableStructure.includes('再展示局部细节'));assert.deepEqual(ref.sections[0].visualSamples,[0]);assert.equal(ref.sections[0].basis,'visual');assert.equal(ref.visualObservations[0].sample,0);assert.deepEqual(f.run,before);
 });
 
+test('参考蓝图只投影受限摘要并绑定来源哈希',t=>{
+ const f=fixture(t);
+ f.run.output.blueprint={
+  version:1,
+  media:f.run.output.source.media||{durationSec:12,width:1080,height:1920,aspectRatio:.5625,hasVideo:true,hasAudio:true,verified:true},
+  contentType:'music-visual',
+  rhythm:{beatCount:2,averageBeatDuration:6,beatDensity:.16,timingBasis:'validated-evidence'},
+  shots:[{boundary:'sample-observation'},{boundary:'sample-observation'}],
+  audio:{hasAudio:true,timingAvailable:true,segmentCount:2},
+  captions:{status:'unconfirmed'},
+  visualStyle:{status:'sampled',sampleCount:2},
+  cta:{detected:false,basis:'none'},
+  evidence:{sourceSha256:f.run.output.source.sha256},
+  generationGuide:{keep:['原始观察不应直接进入生成'],replace:['当前素材']},
+  learningSignals:{confidence:'candidate',candidateTechniques:['原始候选不应直接进入生成']}
+ };
+ const ref=productionReference(f.draft,f.data,{strict:true});
+ assert.equal(ref.blueprint.sourceSha256,f.run.output.source.sha256);
+ assert.equal(ref.blueprint.rhythm.beatCount,2);
+ assert.equal(ref.blueprint.shots.sampleCount,2);
+ assert.equal(ref.blueprint.generationGuide.keep[0],'开场与结尾的组织方式');
+ assert.equal(ref.blueprint.learning.status,'candidate');
+ assert.doesNotMatch(JSON.stringify(ref),/原始观察不应直接进入生成|原始候选不应直接进入生成/);
+ f.run.output.blueprint.evidence.sourceSha256='b'.repeat(64);
+ assert.equal(productionReference(f.draft,f.data),null);
+});
+
 test('模型路由和后续执行提示均不复制报告里的实体参数或性能',async t=>{
  const f=fixture(t),p=provider(),ref=productionReference(f.draft,f.data,{strict:true}),plan=await inferProductionPlan({draft:f.draft,reference:ref,providers:p});
  assert.equal(p.calls.length,1);assert.equal(plan.status,'inferred');assert.equal(plan.mode,'story');assert.equal(plan.narrationMode,'none');assert.doesNotMatch(p.calls[0].user,contamination);assert.doesNotMatch(planPrompt(plan),contamination);
@@ -45,6 +72,28 @@ test('来源替换、错归属、过期与非成功状态仍受strict及verifyFi
   const f=fixture(t);change(f);assert.equal(productionReference(f.draft,f.data,{verifyFile:true}),null);assert.throws(()=>productionReference(f.draft,f.data,{verifyFile:true,strict:true}),/关联已失效/);
  }
  const f=fixture(t);delete f.draft.referenceSelection;assert.equal(productionReference(f.draft,f.data,{strict:true}),null);
+});
+
+test('新报告缺少媒体核验或默认文件哈希不匹配时不能进入生产参考',t=>{
+ const f=fixture(t);
+ f.run.output.source.media={durationSec:10,width:1080,height:1920,fps:30,aspectRatio:.5625,hasVideo:true,hasAudio:true,verified:false};
+ f.run.output.blueprint={version:1,evidence:{sourceSha256:f.run.output.source.sha256},media:f.run.output.source.media,contentType:'music-visual',rhythm:{},audio:{},visualStyle:{},cta:{},shots:[],structure:{}};
+ assert.equal(productionReference(f.draft,f.data),null);
+ f.run.output.source.media.verified=true;
+ fs.writeFileSync(f.file,'来源已被替换');
+ assert.equal(productionReference(f.draft,f.data),null);
+});
+
+test('文字桥接和音频来源不能借历史视频兼容路径进入生产参考',t=>{
+ const f=fixture(t);
+ for(const basis of ['text-bridge','audio']){
+  f.run.output.source.basis=basis;
+  f.run.output.source.media=undefined;
+  f.run.output.source.hasVideo=basis==='audio';
+  f.run.output.source.hasAudio=true;
+  f.data.assets[0].type='video';
+  assert.equal(productionReference(f.draft,f.data),null);
+ }
 });
 
 test('依据指纹兼容旧输入并校验格式，采样非法编号仍拒绝',t=>{

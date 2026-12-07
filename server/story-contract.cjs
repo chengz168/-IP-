@@ -2,18 +2,19 @@ const crypto=require('node:crypto');
 const {projectVoiceReference,audioReferenceProjection}=require('./story-audio-reference.cjs');
 const {normalizeVideoExecutionScope}=require('./motion-shot-scope.cjs');
 const {projectSoundtrack,validateSoundtrack,EXTERNAL_VOICEOVER_COMPILER_VERSION}=require('./story-shot-speech.cjs');
+const {storyBlueprint,storyBlueprintInput}=require('./reference-blueprint-projection.cjs');
 // 仅为经过镜号作用域编译的动态视频标记执行语义；普通镜头摘要保持兼容。
 const MOTION_SCOPE_COMPILER_VERSION=1;
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)??'null').digest('hex');
 const uid=()=>crypto.randomUUID();
 const string=(v,label,max=50000)=>{if(typeof v!=='string'||v.length>max)throw Error(label+'格式无效');return v;};
-function createStory(draft={}){const sourceText=draft.confirmed?draft.finalText||'':'',plan=draft.video?.routing?.policy==='auto'?require('./video-production-plan.cjs').currentPlan(draft):null;return {version:1,revision:0,sourceMode:'upstream',sourceKind:'confirmed-finalText',sourceText,sourceHash:hash(sourceText),episodesSourceHash:'',narrationMode:plan?.narrationMode||'none',originalAudioVolume:null,episodeCount:1,episodeDuration:30,aspect:'9:16',style:plan?.style||'',instructions:'',episodes:[],assets:[],...(plan?{productionPlanHash:plan.inputHash}:{})};}
+function createStory(draft={}){const sourceText=draft.confirmed?draft.finalText||'':'',plan=draft.video?.routing?.policy==='auto'?require('./video-production-plan.cjs').currentPlan(draft):null,referenceBlueprint=storyBlueprint(plan);return {version:1,revision:0,sourceMode:'upstream',sourceKind:'confirmed-finalText',sourceText,sourceHash:hash(sourceText),episodesSourceHash:'',narrationMode:plan?.narrationMode||'none',originalAudioVolume:null,episodeCount:1,episodeDuration:30,aspect:'9:16',style:plan?.style||'',instructions:'',episodes:[],assets:[],...(plan?{productionPlanHash:plan.inputHash}:{ } ),...(referenceBlueprint?{referenceBlueprint}:{})};}
 // 缺字段的旧稿保持旧合成输入；null 表示新稿按旁白模式自动选择原声音量。
 function storyAudioMix(story){
  if(story.productIntroduction||story.originalAudioVolume===undefined)return undefined;
  const volume=story.originalAudioVolume;
  if(volume!==null&&(!Number.isFinite(volume)||volume<0||volume>1))throw Error('镜头原声音量请输入0至100%');
- return {version:1,originalAudioVolume:volume===null?(story.narrationMode==='upstream'?.2:1):volume,limiter:.95};
+ return {version:1,originalAudioVolume:volume===null?(story.narrationMode==='upstream'?0:1):volume,limiter:.95};
 }
 function candidate(item){if(!item||typeof item.id!=='string')throw Error('候选素材记录无效');return {...item};}
 // 图标权限来自服务端冻结的商品来源，不采信可编辑资产上的角色标签。
@@ -24,6 +25,10 @@ function frozenProductIcons(productIntroduction){
 function validateStory(value){
  if(!value||value.version!==1||!Number.isSafeInteger(value.revision)||value.revision<0)throw Error('非口播创作版本无效');
  const s=structuredClone(value);string(s.sourceText,'剧本');string(s.style,'视觉风格',3000);string(s.instructions,'补充要求',5000);
+ if(s.referenceBlueprint!==undefined){
+  if(!s.referenceBlueprint||s.referenceBlueprint.version!==1||typeof s.referenceBlueprint.sourceSha256!=='string'||!/^[a-f0-9]{64}$/i.test(s.referenceBlueprint.sourceSha256)||typeof s.referenceBlueprint.evidenceSha256!=='string'||!/^[a-f0-9]{64}$/i.test(s.referenceBlueprint.evidenceSha256))throw Error('参考视频蓝图凭据无效');
+  s.referenceBlueprint=structuredClone(s.referenceBlueprint);
+ }
  if(s.commerceBinding!==undefined){if(s.productIntroduction)throw Error('商品短剧绑定不能与产品介绍合同并用');require('./story-commerce.cjs').validateCommerceBinding(s.commerceBinding);}
  s.sourceMode=s.sourceMode||'upstream';s.narrationMode=s.narrationMode||'none';if(!['upstream','custom'].includes(s.sourceMode)||!['none','upstream'].includes(s.narrationMode))throw Error('剧本来源或旁白模式无效');
  if(s.originalAudioVolume!==undefined&&s.originalAudioVolume!==null&&(!Number.isFinite(s.originalAudioVolume)||s.originalAudioVolume<0||s.originalAudioVolume>1))throw Error('镜头原声音量请输入0至100%');
@@ -68,8 +73,9 @@ function commerceVideoPromptScope(s,shot,{protocol,instruction=''}={}){
 }
 // 已核对商品prop是来源输入，保留原图候选签名；非商品资产旧污染候选不能沿用新规则。
 function commerceAssetInput(s,a){if(s.commerceBinding===undefined)return {};const projection=require('./story-commerce.cjs').commerceFingerprint(s);return s.commerceBinding.productAsset.id===a.id?{}:{...projection,commerceImagePromptScope:commerceImagePromptScope(s,{assetId:a.id})};}
-function assetInput(s,a){return {...(s.productionPlanHash?{productionPlanHash:s.productionPlanHash}:{}),...(s.referenceFacts?{referenceFacts:s.referenceFacts}:{}),...commerceAssetInput(s,a),aspect:s.aspect,style:s.style,instructions:s.instructions,kind:a.kind,name:a.name,description:a.description,prompt:a.prompt};}
-function shotInput(s,shot){const scope=commerceImagePromptScope(s,{assetIds:shot.assetIds});return {...(s.productionPlanHash?{productionPlanHash:s.productionPlanHash}:{}),...(s.referenceFacts?{referenceFacts:s.referenceFacts}:{}),...(s.commerceBinding!==undefined?require('./story-commerce.cjs').commerceFingerprint(s):{}),...(scope&&!scope.includeProductFacts?{commerceImagePromptScope:scope}:{}),aspect:s.aspect,style:s.style,instructions:s.instructions,text:shot.text,visual:shot.visual,action:shot.action,camera:shot.camera,sound:shot.sound,duration:shot.duration,imagePrompt:shot.imagePrompt,videoPrompt:shot.videoPrompt,primaryReferenceAssetId:shot.primaryReferenceAssetId||'',...(s.productIntroduction?{product:{sellingPoint:shot.sellingPoint||'',evidence:shot.evidence||'',iconIds:shot.iconIds||[],audioId:s.productIntroduction.audioId,productHash:s.productIntroduction.productHash}}:{}),assets:shot.assetIds.map(id=>{const a=s.assets.find(a=>a.id===id);return a?{id,input:assetInput(s,a),selectedImageId:a.selectedImageId}:null;})};}
+function blueprintInput(s){return s.referenceBlueprint?{referenceBlueprint:s.referenceBlueprint}:{ };}
+function assetInput(s,a){return {...(s.productionPlanHash?{productionPlanHash:s.productionPlanHash}:{}),...blueprintInput(s),...(s.referenceFacts?{referenceFacts:s.referenceFacts}:{}),...commerceAssetInput(s,a),aspect:s.aspect,style:s.style,instructions:s.instructions,kind:a.kind,name:a.name,description:a.description,prompt:a.prompt};}
+function shotInput(s,shot){const scope=commerceImagePromptScope(s,{assetIds:shot.assetIds});return {...(s.productionPlanHash?{productionPlanHash:s.productionPlanHash}:{}),...blueprintInput(s),...(s.referenceFacts?{referenceFacts:s.referenceFacts}:{}),...(s.commerceBinding!==undefined?require('./story-commerce.cjs').commerceFingerprint(s):{}),...(scope&&!scope.includeProductFacts?{commerceImagePromptScope:scope}:{}),aspect:s.aspect,style:s.style,instructions:s.instructions,text:shot.text,visual:shot.visual,action:shot.action,camera:shot.camera,sound:shot.sound,duration:shot.duration,imagePrompt:shot.imagePrompt,videoPrompt:shot.videoPrompt,primaryReferenceAssetId:shot.primaryReferenceAssetId||'',...(s.productIntroduction?{product:{sellingPoint:shot.sellingPoint||'',evidence:shot.evidence||'',iconIds:shot.iconIds||[],audioId:s.productIntroduction.audioId,productHash:s.productIntroduction.productHash}}:{}),assets:shot.assetIds.map(id=>{const a=s.assets.find(a=>a.id===id);return a?{id,input:assetInput(s,a),selectedImageId:a.selectedImageId}:null;})};}
 // 尾帧和种子仅控制动态视频，保持无参数旧镜头的输入结构兼容。
 function videoInput(s,shot,{audioReferencePlan,videoExecutionScope,compiledMotion=false}={}){const audio=audioReferenceProjection(audioReferencePlan),scope=videoExecutionScope||shot.videoExecutionScope;return {shot:shotInput(s,shot),...(shot.referenceMode==='assets'?{referenceMode:'assets'}:{imageId:shot.selectedImageId}),...(shot.lastFrameId?{lastFrameId:shot.lastFrameId}:{}),...(shot.videoSeed!==undefined&&shot.videoSeed!==null?{videoSeed:shot.videoSeed}:{}),...(audio?{audioReferencePlan:audio}:{}),...(projectSoundtrack(shot.soundtrack)?{soundtrack:{version:1,mode:'external-voiceover',compilerVersion:EXTERNAL_VOICEOVER_COMPILER_VERSION}}:{}),...(scope?{videoExecutionScope:{version:scope.version,sourceInstructionsSha256:scope.sourceInstructionsSha256,shotId:scope.shotId,clauses:scope.clauses}}:{}),...(scope&&compiledMotion===true?{motionScopeCompilerVersion:MOTION_SCOPE_COMPILER_VERSION}:{})};}
 function validateVideoControls(shot){if(shot.referenceMode!==undefined&&!['first-frame','assets'].includes(shot.referenceMode))throw Error('请选择有效的视频参考方式');if(shot.referenceMode==='assets'&&shot.lastFrameId)throw Error('资产参考生成不支持尾帧，请清除尾帧或选择首帧图生视频');if(shot.lastFrameId!==undefined)string(shot.lastFrameId,'尾帧素材ID',120);if(shot.videoSeed!==undefined&&shot.videoSeed!==null&&(!Number.isSafeInteger(shot.videoSeed)||shot.videoSeed<0||shot.videoSeed>4294967295))throw Error('固定种子请输入0至4294967295的整数，留空则随机');}

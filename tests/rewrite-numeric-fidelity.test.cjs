@@ -88,13 +88,15 @@ test('真实历史无标点长稿改走正文生成，旧JSON回包仍拒绝并�
  assert.equal(calls,2);assert.equal(JSON.stringify(h),before);
 });
 
-test('后文请求明确由应用拼固定首段，保留模板原件并补执行分工，合格后文只拼一次',async()=>{
+test('后文请求由应用拼固定首段，段落低于目标区间时只重试一次并保留模板原件',async()=>{
  const {generateRewrite}=await import('../server/rewrite-generation.mjs'),{rewriteUnits}=await import('../server/rewrite-units.mjs');
  const input={fields:{sourceText:'先把书放好。按类别整理卡片。',wordLimit:25},template:{content:'原厂可见system模板原文',source:{kind:'reference-visible'}},generation:{model:'fixture'}},plan=rewriteUnits(input.fields.sourceText,25);
- const raw=JSON.stringify({units:{u1:'请先按不同类别把卡片整理好。'}});let calls=0;
+ const short=JSON.stringify({units:{u1:'请先按不同类别把卡片整理好。'}}),corrected=JSON.stringify({units:{u1:'请按不同类别把卡片逐一整理好。'}});let calls=0;
  const provider={text:async(system,user,ctx,options)=>{
   calls++;assert(system.startsWith(input.template.content));assert.match(system,/已经由应用完成/);assert.match(user,/应用已完成模板的首段保留步骤/);assert.match(user,/不得返回opening字段/);assert.match(user,/不含固定首段/);
-  assert.match(options.schema.properties.units.properties.u1.description,/不重复固定首段/);assert.equal(options.schema.additionalProperties,false);assert.deepEqual(options.schema.properties.units.required,['u1']);return {text:raw};
+  assert.match(options.schema.properties.units.properties.u1.description,/不重复固定首段/);assert.equal(options.schema.additionalProperties,false);assert.deepEqual(options.schema.properties.units.required,['u1']);
+  if(calls===2)assert.match(user,/信息单元u1为\d+字符，参考/);
+  return {text:calls===1?short:corrected};
  }};
- const result=await generateRewrite(provider,input,{});assert.equal(calls,1);assert.equal(result.text,plan.opening+'\n请先按不同类别把卡片整理好。');assert.equal(result.rawText,raw);assert.equal(result.wrapperSource,'local-reference-rewrite-units-v2');
+ const result=await generateRewrite(provider,input,{});assert.equal(calls,2);assert.equal(result.text,plan.opening+'\n请按不同类别把卡片逐一整理好。');assert.equal(result.attempts[0].rawText,short);assert.equal(result.rawText,corrected);assert.equal(result.wrapperSource,'local-reference-rewrite-units-v2');
 });

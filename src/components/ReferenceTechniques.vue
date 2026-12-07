@@ -9,8 +9,9 @@ const data=ref(null),loading=ref(false),pending=ref(false),error=ref(''),reviewi
 let token=0,changeToken=0,alive=true;
 const locked=computed(()=>props.disabled||pending.value||loading.value||!!busy?.value||!!workflowLocked?.value);
 const currentVideo=computed(()=>data.value?.videos?.find(v=>v.runId===video.value));
-const statusName=status=>({candidate:'待成片验证 · 自动试用', 'user-reviewed':'已有用户成片反馈', 'needs-improvement':'用户反馈待改进'}[status]||'待确认');
+const statusName=status=>({candidate:'待成片验证 · 仅参考任务试用', 'user-reviewed':'已有用户成片反馈', 'needs-improvement':'用户反馈待改进'}[status]||'待确认');
 const phaseName=status=>({succeeded:'已返回结果',failed:'失败',cancelled:'已停止',running:'进行中',unknown:'结果待确认'}[status]||status);
+const modelPhaseName=phase=>({returned:'模型已返回',failed:'请求失败',cancelled:'请求已停止',requesting:'已发起请求'}[phase]||'结果待确认');
 const context=()=>JSON.stringify([draft.value.id,props.stage,props.runId]);
 const current=value=>alive&&value===context();
 function resetReview(){reviewing.value='';video.value='';note.value='';verdict.value='fail';}
@@ -46,9 +47,9 @@ onBeforeUnmount(()=>{alive=false;token++;changeToken++;emit('busy-change',false)
   <p v-if="data&&!data.entries.length" class="techniques-empty">还没有对标技巧。解析一条有真实来源的视频后会自动归纳；已有报告可点击上方按钮归纳。</p>
   <article v-for="entry in data?.entries||[]" :key="entry.id" class="technique-card">
    <header><div><h4>{{entry.name}}</h4><p>{{entry.profileName}} · 第 {{entry.revision}} 版 · {{statusName(entry.status)}}</p></div><button :disabled="locked" @click="toggle(entry)">{{entry.enabled?'停用':'启用'}}</button></header>
-   <p class="technique-stages">适用：{{entry.stages.map(s=>data.stages[s]).join('、')}}<span v-if="!entry.sourceAvailable"> · 来源报告已变化，暂停匹配</span></p>
+   <p class="technique-stages">适用：{{entry.stages.map(s=>data.stages[s]).join('、')}}<span v-if="entry.validation?.status==='validated'"> · 已通过 {{entry.validation.passCount}} 次成片反馈验证</span><span v-else-if="entry.validation?.status==='needs-improvement'"> · 最近成片反馈待改进，已暂停匹配</span><span v-if="!entry.sourceAvailable"> · 来源报告已变化，暂停匹配</span></p>
    <ol><li v-for="(rule,index) in entry.writing.reusableStructure" :key="index">{{rule}}</li></ol>
-   <details><summary>依据、适用边界与反馈</summary><p>来源：{{entry.source.title}}<br/>解析任务：{{entry.source.runId}}<br/>媒体校验：{{entry.source.mediaSha256}}</p><ul><li v-for="(item,index) in entry.evidence" :key="index">{{item.label||item.kind||'结尾'}} · {{item.basis==='visual'?'画面采样 '+item.visualSamples.map(n=>n+1).join('、'):'转写引用'}}<p>{{item.purpose||item.explanation}}</p></li></ul><ul><li v-for="(item,index) in entry.limitations" :key="index">{{item}}</li></ul><p v-for="(item,index) in entry.feedback" :key="index">{{item.verdict==='pass'?'用户本次认可':'用户反馈待改进'}} · {{item.note}}<br/>视频任务：{{item.runId}} · 实际使用第 {{item.usedRevision}} 版</p></details>
+   <details><summary>依据、适用边界与反馈</summary><p>来源：{{entry.source.title}}<br/>解析任务：{{entry.source.runId}}<br/>媒体校验：{{entry.source.mediaSha256}}</p><p v-if="entry.validation">验证状态：{{entry.validation.status==='validated'?'已验证':entry.validation.status==='needs-improvement'?'待改进':'待验证'}}；通过 {{entry.validation.passCount||0}} 次，待改进 {{entry.validation.failCount||0}} 次。只有真实成片、前序调用和媒体哈希都核对通过的反馈，才会进入验证统计。</p><p v-if="entry.evolution?.learnedMethods?.length">已验证的抽象方法：{{entry.evolution.learnedMethods.join('；')}}</p><ul><li v-for="(item,index) in entry.evidence" :key="index">{{item.label||item.kind||'结尾'}} · {{item.basis==='visual'?'画面采样 '+item.visualSamples.map(n=>n+1).join('、'):'转写引用'}}<p>{{item.purpose||item.explanation}}</p></li></ul><ul><li v-for="(item,index) in entry.limitations" :key="index">{{item}}</li></ul><p v-for="(item,index) in entry.feedback" :key="index">{{item.verdict==='pass'?'用户本次认可':'用户反馈待改进'}} · {{item.note}}<br/>视频任务：{{item.runId}} · 实际使用第 {{item.usedRevision}} 版</p></details>
    <button class="technique-review-button" :disabled="locked||!data.videos?.length" :title="data.videos?.length?'选择成片并记录真实对照意见':'本任务还没有可用于反馈的视频产物'" @click="openReview(entry)">记录成片对照反馈</button>
    <p v-if="!data.videos?.length" class="technique-stages">本任务还没有可用于反馈的视频产物，生成后可回来记录。</p>
    <form v-if="reviewing===entry.id" class="technique-review" @submit.prevent="review(entry)">
@@ -59,7 +60,19 @@ onBeforeUnmount(()=>{alive=false;token++;changeToken++;emit('busy-change',false)
     <p>只接受存在该技能前序调用记录的真实视频。一次好评不会代表所有题材均已通过。</p><div><button type="button" :disabled="locked" @click="resetReview">取消</button><button class="primary" :disabled="locked||!currentVideo||note.trim().length<8||note.length>1000">保存反馈</button></div>
    </form>
   </article>
-  <details v-if="data?.history.length" class="techniques-history"><summary>本任务的实际调用记录</summary><article v-for="run in data.history" :key="run.id"><p>{{run.id}} · {{phaseName(run.status)}}</p><p>{{run.entries.map(e=>e.name+'（第 '+e.revision+' 版）').join('、')}}</p><p>{{run.applications.length?'已加入 '+run.applications.length+' 次文本规划请求':'仅匹配，尚无请求调用凭据'}}</p></article></details>
+  <details v-if="data?.history.length" class="techniques-history">
+   <summary>本任务的实际调用记录</summary>
+   <article v-for="run in data.history" :key="run.id">
+    <p>{{run.id}} · {{phaseName(run.status)}}</p>
+    <p>{{run.entries.map(e=>e.name+'（第 '+e.revision+' 版）').join('、')}}</p>
+    <template v-if="run.modelCalls?.length">
+     <p v-for="(call,index) in run.modelCalls" :key="index">
+      {{data.stages[call.referenceTechniques.stage]}} · {{call.returnedModel||call.model}} · {{modelPhaseName(call.phase)}}
+     </p>
+    </template>
+    <p v-else>{{run.applications.length?'历史记录有 '+run.applications.length+' 次技巧调用，缺少逐次回包凭据':'已匹配，尚无调用凭据'}}</p>
+   </article>
+  </details>
  </section>
 </template>
 <style scoped>

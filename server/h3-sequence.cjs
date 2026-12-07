@@ -1,6 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {runProcess}=require('./media.cjs');
+const {inspectH3VisualQuality}=require('./h3-quality.cjs');
 const {segmentPlan,multiShotPlan,digest,h3Prompt}=require('./h3-plan.cjs');
 const {buildGraph,graphSignature,localBase}=require('./comfy-h3.cjs');
 const hash=file=>digest(fs.readFileSync(file));
@@ -196,8 +197,10 @@ class H3Sequence{
    await runProcess(this.media.binaries().ffmpeg,['-v','error','-y','-f','concat','-safe','1','-i',manifest,'-i',remote.plan.sourceAudio,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-movflags','+faststart',output],{signal:ctx.signal});
    const info=await this.media.probe(output),duration=Number(info.format.duration),video=info.streams.find(stream=>stream.codec_type==='video');
    if(!info.streams.some(stream=>stream.codec_type==='audio')||!video||Number(video.nb_frames)!==remote.plan.totalFrames||Math.abs(duration-remote.plan.duration)>.12)throw Error('长片实际音视频流、帧数或总时长不满足计划');
-   await runProcess(this.media.binaries().ffmpeg,['-v','error','-i',output,'-f','null','-'],{signal:ctx.signal});this.validate(remote);ctx.signal?.throwIfAborted();
-   created=this.store.addAsset(output,{origin:'comfy-h3-sequence',duration,avatarRequest:input,h3:{model:'MiniMax H3',planId:remote.plan.id,planSha256:remote.planSha256,segments:remote.segments.map(segment=>({index:segment.index,promptId:segment.remoteId,sha256:segment.output.sha256,...(remote.plan.mode==='multi'?{shotIndex:remote.plan.segments[segment.index].shotIndex,avatarId:remote.plan.shots[remote.plan.segments[segment.index].shotIndex].avatarId}:{})})),sourceImageSha256:remote.plan.imageSha256,driverSha256:remote.plan.sourceAudioSha256,outputSha256:hash(output),audioOrigin:'original-full-driver-remuxed',qualityAccepted:false}},{persist:false});
+   await runProcess(this.media.binaries().ffmpeg,['-v','error','-i',output,'-f','null','-'],{signal:ctx.signal});
+   const qualityEvidence=await inspectH3VisualQuality(this.media,output,{width:Number(video.width),height:Number(video.height),signal:ctx.signal});
+   this.validate(remote);ctx.signal?.throwIfAborted();
+   created=this.store.addAsset(output,{origin:'comfy-h3-sequence',duration,avatarRequest:input,h3:{model:'MiniMax H3',planId:remote.plan.id,planSha256:remote.planSha256,segments:remote.segments.map(segment=>({index:segment.index,promptId:segment.remoteId,sha256:segment.output.sha256,...(remote.plan.mode==='multi'?{shotIndex:remote.plan.segments[segment.index].shotIndex,avatarId:remote.plan.shots[remote.plan.segments[segment.index].shotIndex].avatarId}:{})})),sourceImageSha256:remote.plan.imageSha256,driverSha256:remote.plan.sourceAudioSha256,outputSha256:hash(output),audioOrigin:'original-full-driver-remuxed',qualityEvidence,qualityAccepted:false}},{persist:false});
    if(options.persist!==false)this.store.save();return created;
   }catch(error){if(created){this.store.data.assets=this.store.data.assets.filter(asset=>asset.id!==created.id);fs.rmSync(created.path,{force:true});}throw error;}
   finally{fs.rmSync(directory,{recursive:true,force:true});}

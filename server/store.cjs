@@ -1,30 +1,31 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
-const {selectDefaultCopyId}=require('./prompt-default.mjs');
+const {defaultCopyContent,selectDefaultCopyId}=require('./prompt-default.mjs');
 const {defaultProviderPaths,remapProviderPaths}=require('./model-paths.cjs');
-const supportedThemes=['default','midnight','aurora','graphite','light','high-contrast'];
-const defaultCopyContent=`你是一名中文短视频口播文案助手。
-
-请根据用户提供的原文、创作资料和补充要求生成文案。
-
-写作规则：
-1. 只使用输入中已经提供或可以明确确认的事实，不编造人物、经历、参数、价格、效果、案例、数据或结论。
-2. 如果是原文改写，保留原文的核心事实、时间顺序、否定条件、风险提示和关键步骤，不改变原意。
-3. 使用自然、清楚、适合口播的中文，避免空泛开场、模板化问候、堆砌形容词和夸张承诺。
-4. 每段只推进一个主要信息，使用具体动作和明确结果，避免重复表达。
-5. 产品内容只能描述已提供的特点和证据，不能把宣传语改写成亲测结论、功效保证或绝对推荐。
-6. 数字、单位、年份、专有名词和条件限制必须保持准确；资料不足时明确保留不确定性。
-7. 按用户指定的字数输出；未指定时保持内容完整、句子自然，不为了凑字数重复观点。
-8. 不输出写作过程、提示词说明、分析、标题或前言，只输出最终文案正文。
-9. 不使用“原文”“作者”“文章”等解释性词语，不输出辱骂、攻击性或明显的AI套话。
-10. 除非用户明确要求，否则不新增人物对白、剧情反转、虚构经历或未经证实的行动结果。`;
-
+const supportedThemes=require('./themes.json').map(([id])=>id);
+// 分阶段文案链启用后，默认文本槽位也要指向文案生成角色。
+// 这样设置页、模型中心和未指定角色的旧调用不会继续显示或使用旧的本地模型。
+function syncDefaultTextProvider(provider){
+  const roles=provider?.textRoles;
+  const copy=roles?.enabled===true&&roles.copy&&typeof roles.copy==='object'?roles.copy:null;
+  const baseUrl=typeof copy?.baseUrl==='string'?copy.baseUrl.trim():'';
+  const model=typeof copy?.model==='string'?copy.model.trim():'';
+  if(!baseUrl||!model)return false;
+  const protocol=typeof copy.protocol==='string'&&copy.protocol.trim()?copy.protocol.trim():'compatible';
+  const changed=provider.textProtocol!==protocol||provider.baseUrl!==baseUrl||provider.model!==model;
+  if(changed){
+    provider.textProtocol=protocol;
+    provider.baseUrl=baseUrl;
+    provider.model=model;
+  }
+  return changed;
+}
 const createDraft=()=>({id:crypto.randomUUID(),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),step:0,tab:'extract',title:'新建创作任务',mode:'manual',sourceUrl:'',sourceText:'',rewrite:'',rewriteRequirements:'',finalText:'',confirmed:false,language:'中文',template:'default',wordLimit:'200',brain:{url:'',mode:'shallow'},topic:{industry:'',persona:'通用个人IP',audience:'',bio:''},marketing:{name:'',audience:'',selling:'',persona:'',offer:''},voice:{profile:'',model:'fast',speed:1,emotion:'',strength:0.5,prosodyReferenceId:'',audioId:''},video:{mode:'single',routing:{policy:'auto',mode:'single',sourceHash:'',confidence:'low',reason:'等待确认最终文案后自动判断。',cues:[]},avatarId:'',audioId:'',model:'v2',shots:[],assetId:''},edit:{sourceId:'',volume:1,speed:1,titleEnabled:false,title:'',subtitle:'',titleStyle:'yellow',subtitlesEnabled:true,captions:[],cardEnabled:false,cardName:'',cardDescription:'',sfxEnabled:false,sfxId:'',bgmEnabled:false,bgmId:'',bgmVolume:0.3,pipEnabled:false,pipMode:'continuous',pipId:'',pipSize:0.35,pipPosition:'bottom-right',cutSilence:false,silenceThreshold:-35,silenceMinimum:.35,silencePadding:.09,subtitleStyle:'white',subtitleFontSize:48,subtitlePosition:'bottom',subtitleMargin:.055,subtitleMaxChars:18,resultId:''},cover:{template:'V0',backgroundId:'',frameTime:0,title:'',subtitle:'',color:'#ffffff',fontSize:76,y:0.5,mask:0.3,blur:0,layers:[],assetId:''},publish:{videoId:'',coverId:'',title:'',description:'',tags:[],accountIds:[],mode:'draft',recordId:''},artifacts:{}});
-const defaults=()=>({version:1,currentId:'',drafts:[],assets:[],voices:[],avatars:[],brains:[],accounts:[],runs:[],publishRecords:[],categories:['全部素材'],prompts:[{id:'default',name:'默认文案写作提示词',type:'copy',content:defaultCopyContent,active:true}],settings:{theme:'default',fontSize:'comfortable',view:'new',mode:'cloud',outputDir:'',ffmpegPath:'',ffprobePath:'',provider:{textProtocol:'compatible',textMaxTokens:'2048',textContextTokens:'',ttsProtocol:'compatible',systemVoice:'',baseUrl:'',model:'',ttsModel:'',asrModel:'',asrProtocol:'compatible',asrLanguage:'zh',voice:'',voiceStudioBaseUrl:'',voiceStudioModel:'',voiceStudioVoice:'',voiceStudioResponseFormat:'wav',voiceStudioTimeoutSeconds:'120',avatarUrl:'',cloneUrl:'',extractUrl:'',brainUrl:'',publishUrl:'',embeddingUrl:'',...defaultProviderPaths()}}});
+const defaults=()=>({version:1,currentId:'',drafts:[],assets:[],voices:[],avatars:[],brains:[],accounts:[],runs:[],publishRecords:[],categories:['全部素材'],prompts:[{id:'default',name:'默认文案写作提示词',type:'copy',content:defaultCopyContent,active:true}],settings:{theme:'default',fontSize:'comfortable',view:'new',mode:'cloud',outputDir:'',ffmpegPath:'',ffprobePath:'',provider:{textProtocol:'compatible',textMaxTokens:'2048',textContextTokens:'',ttsProtocol:'compatible',systemVoice:'',baseUrl:'',model:'',ttsModel:'',asrModel:'',asrProtocol:'compatible',asrLanguage:'zh',voice:'',voiceStudioBaseUrl:'',voiceStudioModel:'',voiceStudioVoice:'',voiceStudioResponseFormat:'wav',voiceStudioTimeoutSeconds:'120',comfyTtsBaseUrl:'http://127.0.0.1:8188',comfyTtsWorkflow:'',comfyTtsNodeMap:{text:{nodeId:'',input:'text'}},comfyTtsModel:'',comfyTtsVoice:'',comfyTtsTimeoutSeconds:'1800',avatarUrl:'',cloneUrl:'',extractUrl:'',brainUrl:'',publishUrl:'',embeddingUrl:'',arkModelCatalog:{checkedAt:'',models:[]},...defaultProviderPaths()}}});
 
 class Store{
-  constructor(root){this.root=root;fs.mkdirSync(root,{recursive:true});this.file=path.join(root,'studio.json');this.assetDir=path.join(root,'assets');fs.mkdirSync(this.assetDir,{recursive:true});this.data=this.load();if(!supportedThemes.includes(this.data.settings.theme))this.data.settings.theme='default';if(!['compact','standard','comfortable','large'].includes(this.data.settings.fontSize))this.data.settings.fontSize='comfortable';for(const d of this.data.drafts){const base=createDraft(),legacy=!d.video?.routing;for(const key of ['brain','voice','video','edit','cover','publish'])d[key]={...base[key],...d[key]};if(legacy)d.video.routing={policy:'manual',mode:d.video.mode,reason:'保留历史制作方式，可恢复自动识别。',cues:[]};}if(!this.data.drafts.length){const d=createDraft();d.template=selectDefaultCopyId(this.data);this.data.drafts.push(d);this.data.currentId=d.id;}this.recover();this.save();}
+  constructor(root){this.root=root;fs.mkdirSync(root,{recursive:true});this.file=path.join(root,'studio.json');this.assetDir=path.join(root,'assets');fs.mkdirSync(this.assetDir,{recursive:true});this.data=this.load();if(!supportedThemes.includes(this.data.settings.theme))this.data.settings.theme='default';if(!['compact','standard','comfortable','large'].includes(this.data.settings.fontSize))this.data.settings.fontSize='comfortable';syncDefaultTextProvider(this.data.settings.provider);for(const d of this.data.drafts){const base=createDraft(),legacy=!d.video?.routing;for(const key of ['brain','voice','video','edit','cover','publish'])d[key]={...base[key],...d[key]};if(legacy)d.video.routing={policy:'manual',mode:d.video.mode,reason:'保留历史制作方式，可恢复自动识别。',cues:[]};}if(!this.data.drafts.length){const d=createDraft();d.template=selectDefaultCopyId(this.data);this.data.drafts.push(d);this.data.currentId=d.id;}this.recover();this.save();}
   load(){if(!fs.existsSync(this.file))return defaults();try{const base=defaults(),saved=JSON.parse(fs.readFileSync(this.file,'utf8')),settings={...base.settings,...saved.settings};return {...base,...saved,settings:{...settings,provider:remapProviderPaths({...base.settings.provider,...saved.settings?.provider})}};}catch(e){throw new Error('本地数据无法读取，请从备份恢复。原文件已保留：'+e.message);}}
   recover(){
     for(const run of this.data.runs){
@@ -80,8 +81,12 @@ class Store{
     if(!before.video.routing)next.video.routing={policy:'manual',mode:before.video.mode||'single',sourceHash:'',confidence:'low',reason:'沿用历史手动选择；可在视频页开启自动识别。',cues:[]};
     else if(!next.video.routing)next.video.routing=structuredClone(before.video.routing);
     if(!next.video.routing||!['auto','manual'].includes(next.video.routing.policy)||!['single','multi','story','product'].includes(next.video.mode))throw new Error('视频制作方式选择无效');
-    // 兼容旧界面直接切模式；明确切换优先于自动判断，恢复自动必须显式更改策略。
-    if(before.video.routing?.policy===next.video.routing.policy&&(next.video.mode!==before.video.mode||before.video.routing.mode&&before.video.mode!==before.video.routing.mode))next.video.routing.policy='manual';
+    // 旧界面直接选模式视为手动操作，商品脚本交接保留用户已选策略。
+    const videoModeChanged=next.video.mode!==before.video.mode||
+      (before.video.routing?.mode&&before.video.mode!==before.video.routing.mode);
+    if(!options.preserveVideoRoutePolicy&&before.video.routing?.policy===next.video.routing.policy&&videoModeChanged){
+      next.video.routing.policy='manual';
+    }
     const {trustedPlan,productionReference}=require('./reference-production.cjs');
     if(next.video.productionPlan&&!trustedPlan(next,this.data))delete next.video.productionPlan;
     const routeContext={reference:productionReference(next,this.data),plan:trustedPlan(next,this.data)};
@@ -105,6 +110,13 @@ class Store{
     // 上游参数变化会使下游产物失效；素材库中的实际文件仍予以保留。
     const voiceChanged=before.finalText!==next.finalText||without(before.voice,['audioId'])!==without(next.voice,['audioId']);
     if(voiceChanged)next.voice.audioId='';
+    // 故事已经创建后再生成或替换第三步配音，也要把已确认的实际音频时长传给分镜计划。
+    // 仅在配音素材 ID 变化时同步，避免普通保存覆盖用户手动调整的参考时长。
+    const narrationAudioChanged=before.voice.audioId!==next.voice.audioId;
+    if(narrationAudioChanged&&next.video.mode==='story'&&next.story?.narrationMode==='upstream'&&!next.story.productIntroduction){
+      const audio=this.data.assets.find(asset=>asset.id===next.voice.audioId&&asset.type==='audio');
+      if(Number.isFinite(audio?.duration)&&audio.duration>=4&&audio.duration<=600)next.story.episodeDuration=audio.duration;
+    }
     const independentStory=before.video.mode==='story'&&next.video.mode==='story'&&!require('./story-links.cjs').usesUpstreamNarration(next);
     const storyVideoFields=['assetId','avatarId','audioId','model','shots'];
     const videoChanged=(!independentStory&&(voiceChanged||before.voice.audioId!==next.voice.audioId))||without(before.video,independentStory?[...storyVideoFields,'routing']:['assetId','routing'])!==without(next.video,independentStory?[...storyVideoFields,'routing']:['assetId','routing']);

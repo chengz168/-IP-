@@ -2,6 +2,7 @@
 import {computed,inject,ref,watch} from 'vue';
 import I from './Icon.vue';
 import MediaPreview from './MediaPreview.vue';
+import VideoQualityCheck from './VideoQualityCheck.vue';
 import {mediaUrl} from '../api';
 import {operationErrorMessage} from '../operation-error.mjs';
 const props=defineProps({id:String});
@@ -56,5 +57,10 @@ async function exportVideo(){
       <p v-if="asset" class="video-result-name" :title="asset.name">{{asset.name}}</p>
     </div>
     <MediaPreview v-else empty-icon="User" title="暂无预览视频" description="生成视频后将在此处显示预览"/>
+    <VideoQualityCheck :key="id" class="video-result-quality" :legacy="asset?.h3" :generation="asset?.storyGeneration"/>
   </article>
 </template>
+
+<style scoped>
+.video-result-quality { flex: 0 0 auto; }
+</style>
