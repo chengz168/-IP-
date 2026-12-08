@@ -153,6 +153,13 @@ test('真实营销候选入口先预审，再生成和审核，只保存优化�
  assert.deepEqual(seen.map(row=>new URL(row.url).hostname),['review.integration.invalid','copy.integration.invalid','review.integration.invalid']);
  assert.deepEqual(seen.map(row=>row.body.model),['gemini-integration','doubao-integration','gemini-integration']);
  assert(seen.every(row=>row.redirect==='error'));
+ const copyPrompt=JSON.stringify(seen[1].body);
+ const reviewPrompt=JSON.stringify(seen[2].body);
+ for(const angle of ['场景切入','特点切入','操作切入']){
+  assert(copyPrompt.includes(angle),`出稿请求缺少${angle}`);
+  assert(reviewPrompt.includes(angle),`审核请求缺少${angle}`);
+ }
+ assert(reviewPrompt.includes('保留各自的开头、正文重点和收束方式'));
  assert.deepEqual(result.candidates.items.map(item=>item.text),optimizedValue().candidates.map(item=>item.text));
  assert.equal(result.copyReview.originalText,JSON.stringify(copyValue()));
  assert.equal(result.copyReview.optimizedText,JSON.stringify(optimizedValue()));
