@@ -67,7 +67,7 @@ function promptSnapshot(value,compilation){
   return {version:typeof version==='number'?String(version):text(version),summary:text(summary),compiled:text(compiled),system:text(prompt.system),negative:text(first(prompt.negative,prompt.negativePrompt)),user:text(prompt.user)};
 }
 
-const submissionStateLabels={submitting:'提交意图已登记',accepted:'服务已接受',completed:'调用已返回'};
+const submissionStateLabels={submitting:'提交意图已登记',accepted:'服务已接受',completed:'调用已返回','not-submitted':'已确认未提交'};
 const modelCallPhaseLabels={requesting:'请求中',returned:'调用已返回',failed:'请求失败',cancelled:'请求已停止'};
 const modelCallCapabilityLabels={text:'文本辅助调用',vision:'视觉辅助调用',speech:'声音生成',asr:'语音识别',video:'视频生成'};
 const modelCallRoleLabels={copy:'文案生成',review:'文案审核与优化',reasoning:'推理规划'};
@@ -75,9 +75,16 @@ const modelCallRoleLabels={copy:'文案生成',review:'文案审核与优化',re
 function modelRouteSnapshot(value={}){
  return {...(['openai-compatible','openai-responses','anthropic','ollama','comfyui','bridge','windows','indextts-local','voicestudio-local','musetalk-local','faster-whisper','unknown'].includes(value.provider)?{provider:value.provider}:{}),...(['local','remote','unknown'].includes(value.source)?{source:value.source}:{}),...(typeof value.fallback==='boolean'?{fallback:value.fallback}:{}),...(['','text-roles-disabled','text-role-unconfigured'].includes(value.fallbackReason)?{fallbackReason:value.fallbackReason}:{})};
 }
+function savedMediaGeneration(run){
+ const result=run?.output||run?.failureOutput;
+ return asObject(first(result?.material?.storyGeneration,result?.asset?.storyGeneration,result?.storyGeneration));
+}
 function promptExpertModelEvidence(stage,run){
   const showSubmission=['image','video'].includes(stage),remote=showSubmission?asObject(run?.remote):null;
-  const remoteExecution=asObject(remote?.modelExecution)||{};
+  const generation=showSubmission?savedMediaGeneration(run):null;
+  const remoteExecution=asObject(remote?.modelExecution);
+  const savedExecution=remoteExecution?null:asObject(generation?.modelExecution);
+  const execution=remoteExecution||savedExecution||{};
   const modelCalls=(Array.isArray(run?.checkpoint?.modelCalls)?run.checkpoint.modelCalls:[]).flatMap(call=>{
     const item=asObject(call);if(!item)return [];
     const capability=text(item.capability),model=text(item.model),phase=text(item.phase),returnedModel=text(item.returnedModel);
@@ -86,10 +93,11 @@ function promptExpertModelEvidence(stage,run){
     return [{capability:capability||'能力未记录',capabilityLabel:modelCallRoleLabels[role]||modelCallCapabilityLabels[capability]||capability||'能力未记录',...(role?{role}:{}),...modelRouteSnapshot(item),model:model||'请求模型未记录',phase:phase||'未记录',phaseLabel:modelCallPhaseLabels[phase]||'调用阶段未记录',returnedModel:returnedModel||'服务端未报告'}];
   });
   if(!showSubmission&&!modelCalls.length)return null;
-  const submissionState=text(first(remote?.submissionState,remoteExecution.phase));
+  const submissionState=text(savedExecution?execution.phase:first(remote?.submissionState,execution.phase));
+  const submissionModel=text(first(execution.submittedModel,savedExecution?generation.model:remote?.model));
   return {
     showSubmission,
-    submission:remote?{model:text(first(remoteExecution.submittedModel,remote.model))||'模型未记录',returnedModel:text(remoteExecution.returnedModel)||'服务端未报告',stateLabel:submissionStateLabels[submissionState]||'提交状态未记录',...modelRouteSnapshot(remoteExecution)}:null,
+    submission:remote||savedExecution?{model:submissionModel||'模型未记录',returnedModel:text(execution.returnedModel)||'服务端未报告',stateLabel:submissionStateLabels[submissionState]||'提交状态未记录',...modelRouteSnapshot(execution)}:null,
     modelCalls
   };
 }
@@ -104,6 +112,49 @@ function receiptField(value,kind='text'){
  const normalized=kind==='hash'?receiptHash(value):receiptText(value);
  return {value:normalized,present,valid:!present||Boolean(normalized)};
 }
+function coverTitleReceipts(stage,input,run){
+ if(stage!=='cover'||run?.type!=='title')return [];
+ const calls=Array.isArray(run.checkpoint?.modelCalls)?run.checkpoint.modelCalls:[];
+ return [
+  {kind:'generation',receipt:asObject(input.executionReceipt),auditStage:'cover-title'},
+  {kind:'review',receipt:asObject(input.reviewReceipt),auditStage:'cover-title-review'}
+ ].filter(({receipt})=>receipt).map(({kind,receipt,auditStage})=>{
+  const isReview=kind==='review';
+  const model=receiptText(receipt.model),protocol=receiptText(receipt.protocol),requestId=receiptText(receipt.requestId);
+  const requestHash=receiptHash(receipt.requestHash),promptHash=receiptHash(receipt.promptHash);
+  const outputTextHash=receiptHash(receipt.outputTextHash);
+  const responseTextHash=receiptHash(isReview?receipt.responseTextHash:receipt.outputTextHash);
+  const responseField=receiptField(isReview?receipt.responseTextHash:receipt.outputTextHash,'hash');
+  const outputField=receiptField(receipt.outputTextHash,'hash');
+  // 先用阶段与请求摘要定位调用，其他字段只和该调用核对，避免从不同重试拼出回执。
+  const matches=requestHash?calls.filter(call=>call?.capability==='text'&&call.phase==='returned'
+   &&call.promptSource?.stage===auditStage&&(isReview?call.role==='review':!call.role||call.role==='copy')
+   &&receiptHash(call.requestHash)===requestHash):[];
+  const sameRequestId=matches.filter(call=>receiptText(call.requestId)===requestId);
+  const call=sameRequestId.length===1?sameRequestId[0]:null;
+  const requestedModel=receiptText(first(call?.requestedModel,call?.model));
+  const returnedModel=receiptText(call?.returnedModel);
+  const observedHash=receiptHash(call?.outputTextHash);
+  let bindingStatus='unverifiable';
+  if(!responseField.valid||!outputField.valid||!receiptField(receipt.requestId).valid)bindingStatus='conflict';
+  else if(model&&protocol&&requestHash&&promptHash&&(!isReview||receipt.status==='reviewed')){
+   if(!sameRequestId.length&&matches.length)bindingStatus='conflict';
+   else if(call){
+    const recordedModel=returnedModel||requestedModel,recordedProtocol=receiptText(call.protocol);
+    const recordedPromptHash=receiptHash(call.promptSource?.promptHash);
+    if((recordedModel&&model!==recordedModel)||(recordedProtocol&&protocol!==recordedProtocol)
+      ||(recordedPromptHash&&promptHash!==recordedPromptHash)||(observedHash&&responseTextHash&&responseTextHash!==observedHash)){
+     bindingStatus='conflict';
+    }else if(recordedModel&&recordedProtocol&&recordedPromptHash){
+     bindingStatus=responseTextHash&&observedHash?'verified':'partial';
+    }
+   }
+  }
+  const matchedCall=bindingStatus==='verified'||bindingStatus==='partial';
+  return {kind,bindingStatus,model,protocol,requestId,requestHash,promptHash,outputTextHash,responseTextHash,
+   requestedModel:matchedCall?requestedModel:'',returnedModel:matchedCall?returnedModel:''};
+ });
+}
 function receiptSkillSources(value){
  return list(value).slice(0,100).flatMap(item=>{
   const skill=asObject(item),id=receiptText(typeof item==='string'?item:first(skill?.id,skill?.skillId));
@@ -115,16 +166,16 @@ function promptExpertExecutionReceipt(stage,input,run){
  const receipt=asObject(input.executionReceipt);
  if(!receipt)return null;
  const expectedPhase=stage==='image'?'image-generation':'video-generation';
- const remote=asObject(run?.remote)||{},execution=asObject(remote.modelExecution),promptSource=asObject(execution?.promptSource);
+ const remote=asObject(run?.remote)||{},generation=savedMediaGeneration(run);
+ const submitted=!asObject(remote.modelExecution)&&asObject(generation?.modelExecution)?generation:remote;
+ const execution=asObject(submitted.modelExecution),promptSource=asObject(execution?.promptSource);
  const actual={
-  model:receiptText(first(execution?.returnedModel,execution?.submittedModel,execution?.requestedModel,execution?.model,remote.model)),
-  protocol:receiptText(first(execution?.protocol,remote.protocol)),
-  requestId:receiptText(first(execution?.promptId,execution?.requestId,remote.promptId,run?.remoteId)),
-  requestHash:receiptHash(first(execution?.requestHash,remote.graphSha256)),
-  promptHash:receiptHash(first(execution?.promptHash,remote.promptExecution?.promptHash)),
-  outputHash:receiptHash(first(execution?.outputHash,execution?.outputSha256,run?.output?.outputSha256,
-   run?.output?.storyGeneration?.outputSha256,run?.output?.material?.storyGeneration?.outputSha256,
-   run?.output?.asset?.storyGeneration?.outputSha256,run?.failureOutput?.storyGeneration?.outputSha256)),
+  model:receiptText(first(execution?.returnedModel,execution?.submittedModel,execution?.requestedModel,execution?.model,submitted.model)),
+  protocol:receiptText(first(execution?.protocol,submitted.protocol)),
+  requestId:receiptText(first(execution?.promptId,execution?.providerRequestId,execution?.requestId,submitted.promptId,submitted.requestId,submitted===remote?run?.remoteId:'')),
+  requestHash:receiptHash(first(execution?.requestHash,submitted.graphSha256)),
+  promptHash:receiptHash(first(execution?.promptHash,submitted.promptExecution?.promptHash)),
+  outputHash:receiptHash(first(execution?.outputHash,execution?.outputSha256,run?.output?.outputSha256,generation?.outputSha256)),
   promptCompilerVersion:receiptText(first(execution?.promptCompilerVersion,promptSource?.compilerVersion)),
   skillSources:Array.isArray(promptSource?.skills)?receiptSkillSources(promptSource.skills):null
  };
@@ -328,6 +379,7 @@ export function normalizePromptExpertReview(value,{run=null,step=null,assets=[]}
     model:{name:text(first(model.name,model.model,input.modelName,compilation.model?.name)),protocol:text(first(model.protocol,input.protocol,compilation.model?.protocol)),revision:text(first(model.revision,model.version,compilation.model?.revision))},
     modelEvidence:promptExpertModelEvidence(stage||promptExpertStageKeys[step]||'',run),
     executionReceipt:promptExpertExecutionReceipt(stage||promptExpertStageKeys[step]||'',input,run),
+    titleReceipts:coverTitleReceipts(stage,input,run),
     audioReferenceEvidence:promptExpertAudioEvidence(stage||promptExpertStageKeys[step]||'',input,compilation,run,assets),
     prompt,
     source,
@@ -379,7 +431,10 @@ function reviewCandidates(run){
   // 实际剪辑计划会取代手动和自动剪辑的初始记录，产物复核优先于执行计划。
   const execution=run?.type==='render'&&checkpoint?.model?.protocol==='ffmpeg'&&checkpoint?.executionRenderPlan?checkpoint:null;
   const resultReview=run?.output?.promptExpertReview;
-  const values=[run?.failureOutput?.promptExpertReview,resultReview,execution&&!resultReview?execution:null,execution?null:planned,run?.promptExpertReview];
+  const failureReview=run?.failureOutput?.promptExpertReview;
+  const current=['story-image','story-video','title','edit-title'].includes(run?.type)
+   ?first(failureReview,resultReview,checkpoint,planned,run?.promptExpertReview):null;
+  const values=current?[current]:[failureReview,resultReview,execution&&!resultReview?execution:null,execution?null:planned,run?.promptExpertReview];
   const result=[];
   const seen=new Set();
   for(const value of values){
@@ -397,10 +452,46 @@ function reviewCandidates(run){
   return result;
 }
 
-/** 返回某一步的提示词专家历史，按真实运行记录过滤并保留最新八条。 */
+function imageBatchReviews(run,step,assets){
+ const items=run.type==='story-image'&&run.parameters?.batchItems;
+ if(!Array.isArray(items)||!items.length)return null;
+ return items.flatMap((item,index)=>{
+  if(!asObject(item))return [];
+  // 仅活动项可读取运行顶层的远端状态；完成或排队项只读取自己的快照。
+  const active=item.status==='running'&&run.parameters.itemIndex===index;
+  const material=item.material;
+  const itemRun={
+   id:run.id,type:run.type,status:item.status,createdAt:item.startedAt||run.createdAt,
+   parameters:{promptExpertReview:item.input?.promptExpertReview,promptCompilation:item.input?.promptCompilation},
+   checkpoint:{...item.imagePreflight,modelCalls:item.modelCalls},
+   remote:item.remote||(active?run.remote:null),remoteId:item.remoteId||(active?run.remoteId:''),
+   output:material||item.candidate?{material,stale:item.stale,promptExpertReview:material?.storyGeneration?.promptExpertReview||item.candidate?.promptExpertReview}:null,
+   failureOutput:item.evidence
+  };
+  return reviewCandidates(itemRun).map(value=>{
+   const record=normalizePromptExpertReview(value,{run:itemRun,step,assets});
+   return {...record,id:`${run.id}-${index+1}-${record.id}`,batchIndex:index+1,batchName:text(item.name),canRecordDecision:false,
+    createdAt:text(first(item.endedAt,item.startedAt,record.createdAt))};
+  });
+ });
+}
+
+/** 保留最新八条运行记录；同一图片批次的各项可以一起展开。 */
 export function promptExpertHistory(data,draft,step){
   const wanted=stepStageKeys[step]||new Set();
-  return (data?.runs||[]).filter(run=>run?.draftId===draft?.id&&runTypesByStep[step]?.has(run.type)).flatMap(run=>reviewCandidates(run).map(item=>normalizePromptExpertReview(item,{run,step,assets:data?.assets||[]}))).filter(item=>!item.stage||wanted.has(item.stage)).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,8);
+  const assets=data?.assets||[];
+  const rows=(data?.runs||[]).filter(run=>run?.draftId===draft?.id&&runTypesByStep[step]?.has(run.type))
+   .flatMap(run=>imageBatchReviews(run,step,assets)??reviewCandidates(run).map(item=>normalizePromptExpertReview(item,{run,step,assets})))
+   .filter(item=>!item.stage||wanted.has(item.stage))
+   .sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
+  const selected=new Set();
+  return rows.filter(row=>{
+   const key=row.batchIndex&&row.runId?row.runId:row;
+   if(selected.has(key))return true;
+   if(selected.size>=8)return false;
+   selected.add(key);
+   return true;
+  });
 }
 
 export function promptExpertStatusLabel(status){return ({proposed:'待复核',ready:'编译完成，待复核','needs-review':'待复核',submitted:'已提交',accepted:'已采用',rejected:'已拒绝',stale:'已失效'}[status]||'待确认');}

@@ -275,6 +275,83 @@ test('剪辑进程失败时展示真实执行计划，合成成功时优先保�
  assert(result[0].qualityGate.evidence.some(item=>item.label.includes('真实输出哈希')));
 });
 
+test('标题生成和审核分别核对同一运行内的一次完整调用',async()=>{
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ const draft={id:'draft'};
+ const generation={model:'gateway-copy-v2',protocol:'compatible',requestId:'copy-id',requestHash:'a'.repeat(64),promptHash:'b'.repeat(64),outputTextHash:'c'.repeat(64)};
+ const review={status:'reviewed',model:'requested-review',protocol:'ollama',requestHash:'d'.repeat(64),promptHash:'e'.repeat(64),outputTextHash:'f'.repeat(64),responseTextHash:'1'.repeat(64)};
+ const copyCall={capability:'text',role:'copy',phase:'returned',model:'requested-copy',returnedModel:'gateway-copy-v2',protocol:'compatible',requestId:'copy-id',requestHash:generation.requestHash,outputTextHash:generation.outputTextHash,promptSource:{stage:'cover-title',promptHash:generation.promptHash}};
+ const reviewCall={capability:'text',role:'review',phase:'returned',model:'requested-review',protocol:'ollama',requestHash:review.requestHash,outputTextHash:review.responseTextHash,promptSource:{stage:'cover-title-review',promptHash:review.promptHash}};
+ const run={id:'title-run',draftId:draft.id,type:'title',checkpoint:{modelCalls:[copyCall,reviewCall]},output:{promptExpertReview:{stage:'cover',executionReceipt:generation,reviewReceipt:review}}};
+ const project=(runs)=>promptExpertHistory({runs},draft,5).find(record=>record.runId===run.id);
+ const [generated,reviewed]=project([run]).titleReceipts;
+ assert.deepEqual([generated.bindingStatus,generated.requestedModel,generated.returnedModel],['verified','requested-copy','gateway-copy-v2']);
+ assert.deepEqual([reviewed.bindingStatus,reviewed.requestedModel,reviewed.returnedModel],['verified','requested-review','']);
+ assert.equal(reviewed.outputTextHash,review.outputTextHash);
+ assert.equal(reviewed.responseTextHash,review.responseTextHash);
+
+ const old=structuredClone(run);
+ delete old.checkpoint.modelCalls[0].outputTextHash;
+ delete old.output.promptExpertReview.reviewReceipt.responseTextHash;
+ assert.deepEqual(project([old]).titleReceipts.map(receipt=>receipt.bindingStatus),['partial','partial']);
+
+ const split=structuredClone(run);
+ split.checkpoint.modelCalls[0].promptSource.promptHash=review.promptHash;
+ split.checkpoint.modelCalls.push({...copyCall,requestId:'other-id',requestHash:'f'.repeat(64)});
+ assert.equal(project([split]).titleReceipts[0].bindingStatus,'conflict');
+ const foreign=structuredClone(run);
+ foreign.checkpoint.modelCalls=[copyCall];
+ assert.equal(project([foreign,{...run,id:'another-run'}]).titleReceipts[1].bindingStatus,'unverifiable');
+ const swapped=structuredClone(run);
+ swapped.output.promptExpertReview.reviewReceipt={...generation,status:'reviewed'};
+ assert.equal(project([swapped]).titleReceipts[1].bindingStatus,'unverifiable');
+ const mismatched=structuredClone(run);
+ mismatched.output.promptExpertReview.reviewReceipt.responseTextHash=review.outputTextHash;
+ assert.equal(project([mismatched]).titleReceipts[1].bindingStatus,'conflict');
+ const previous=structuredClone(run);
+ delete previous.output.promptExpertReview.executionReceipt;
+ delete previous.output.promptExpertReview.reviewReceipt;
+ assert.deepEqual(project([previous]).titleReceipts,[]);
+});
+
+test('图片和视频运行中的实际预审替换对应的预检记录',async()=>{
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ const draft={id:'draft'};
+ for(const stage of ['image','video']){
+  const plan={id:'plan',stage};
+  const audit={id:'current',stage,claudeReview:{model:'auditor'}};
+  const run={id:'run',draftId:draft.id,type:'story-'+stage,status:'running',parameters:{promptExpertReview:plan},checkpoint:{promptExpertReview:audit}};
+  const rows=promptExpertHistory({runs:[run]},draft,3);
+  assert.deepEqual(rows.map(row=>[row.id,row.claudeReview?.model]),[['current','auditor']]);
+  const completed={...run,output:{promptExpertReview:{...audit,id:'result',status:'accepted'}}};
+  assert.deepEqual(promptExpertHistory({runs:[completed]},draft,3).map(row=>row.id),['result']);
+ }
+});
+
+test('批量图片按各项审核和执行回执展示，活动任务的远端状态只绑定当前项',async()=>{
+ const {promptExpertHistory}=await import('../src/prompt-expert-ui.mjs');
+ const draft={id:'draft'},hash='a'.repeat(64),output='b'.repeat(64);
+ const review={id:'same',stage:'image',executionReceipt:{phase:'image-generation',model:'first-model',protocol:'compatible',requestId:'first-request',requestHash:hash,outputHash:output,promptCompilerVersion:3}};
+ const items=[
+  {name:'第一张',status:'succeeded',material:{storyGeneration:{requestId:'first-request',outputSha256:output,promptExpertReview:review,modelExecution:{phase:'completed',providerRequestId:'first-request',submittedModel:'first-model',protocol:'compatible',requestHash:hash,promptSource:{compilerVersion:3}}}},modelCalls:[{model:'only-first-auditor'}]},
+  {name:'第二张',status:'running',imagePreflight:{promptExpertReview:{id:'same',stage:'image',claudeReview:{model:'only-second-auditor'}}},modelCalls:[{model:'only-second-auditor'}]},
+  {name:'后续',status:'queued',input:{promptExpertReview:{id:'same',stage:'image'}}}
+ ];
+ const run={id:'batch',draftId:draft.id,type:'story-image',status:'running',parameters:{itemIndex:1,batchItems:items},remote:{model:'second-model',submissionState:'accepted'},checkpoint:{modelCalls:[{model:'root-call'}]}};
+ const before=structuredClone(run);
+ const rows=promptExpertHistory({runs:[run]},draft,3);
+ const [first,second,queued]=[1,2,3].map(index=>rows.find(row=>row.batchIndex===index));
+ assert.equal(first.modelEvidence.submission.model,'first-model');
+ assert.equal(first.executionReceipt.bindingStatus,'verified');
+ assert.deepEqual(first.modelEvidence.modelCalls.map(call=>call.model),['only-first-auditor']);
+ assert.equal(second.modelEvidence.submission.model,'second-model');
+ assert.equal(second.claudeReview.model,'only-second-auditor');
+ assert.equal(queued.modelEvidence.submission,null);
+ assert.equal(queued.canRecordDecision,false);
+ assert.equal(new Set(rows.map(row=>row.id)).size,3);
+ assert.deepEqual(run,before);
+});
+
 test('提示词专家面板与模型面板模板可编译，保留无记录状态和动作入口',()=>{
  for(const file of ['src/components/PromptExpertPanel.vue','src/components/WorkflowModels.vue']){
   const filename=path.resolve(__dirname,'..',file);

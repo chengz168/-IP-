@@ -328,7 +328,10 @@ class Providers{
       throw error;
     }
     const usage=responseUsage;settled=true;const usageRecord=ticket?this.usageGuard.succeed(ticket,usage):null;
-    const modelExecution=modelCall?.('returned',data.model,{requestId:responseId});
+    const modelExecution=modelCall?.('returned',data.model,{
+      requestId:responseId,
+      ...(promptAudit?{outputTextHash:createHash('sha256').update(text).digest('hex')}:{})
+    });
     const request={
       model:requestedModel,
       protocol:local?'ollama':anthropic?'anthropic':openaiResponses?'openai-responses':'compatible',

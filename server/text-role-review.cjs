@@ -80,6 +80,7 @@ async function reviewCopy(providers,{result,source,ctx={},settings,schema:inputS
   if(promptAudit&&response.modelExecution){
    record.promptHash=response.modelExecution.promptSource?.promptHash||'';
    record.requestHash=response.modelExecution.requestHash||'';
+   if(response.modelExecution.outputTextHash)record.responseTextHash=response.modelExecution.outputTextHash;
   }
   record.rawReviewText=typeof response.text==='string'?response.text.slice(0,100000):'';
   ctx.signal?.throwIfAborted();

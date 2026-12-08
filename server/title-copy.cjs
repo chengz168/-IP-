@@ -53,7 +53,8 @@ async function generatePublicationCopy(providers,ctx,{stage,source,system,user,s
   if(review?.status==='reviewed'){
    const receipt={
     status:review.status,model:review.model,protocol:review.protocol,requestId:review.requestId,
-    requestHash:review.requestHash,promptHash:review.promptHash,outputTextHash:hash(audited.text)
+    requestHash:review.requestHash,promptHash:review.promptHash,outputTextHash:hash(audited.text),
+    ...(hasDigest(review.responseTextHash)?{responseTextHash:review.responseTextHash}:{})
    };
    const reviewVerified=hasCallReceipt(receipt);
    promptExpertReview=reviewPromptExpert(promptExpertReview,{
@@ -61,6 +62,7 @@ async function generatePublicationCopy(providers,ctx,{stage,source,system,user,s
     outputTextHash:receipt.outputTextHash,manualReview:false
    });
    if(reviewVerified)promptExpertReview.reviewReceipt=receipt;
+   ctx.checkpoint?.({promptExpertReview});
   }
   return {...audited,promptCompilation,promptExpertReview};
  }catch(error){

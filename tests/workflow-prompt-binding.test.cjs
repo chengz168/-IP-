@@ -102,6 +102,12 @@ function verifyReceipt(run,calls,output,offset=0){
   assert.equal(receipt.promptHash,promptHash);
  }
  assert.equal(audit.executionReceipt.outputTextHash,sha256(output));
+ assert.equal(requests[0].outputTextHash,audit.executionReceipt.outputTextHash);
+ const reviewResponse=JSON.stringify({optimizedText:output,issues:[],changes:[]});
+ assert.equal(requests[1].outputTextHash,sha256(reviewResponse));
+ assert.equal(audit.reviewReceipt.responseTextHash,requests[1].outputTextHash);
+ assert.equal(audit.reviewReceipt.outputTextHash,sha256(output));
+ assert.equal(run.checkpoint.promptExpertReview.reviewReceipt.responseTextHash,requests[1].outputTextHash);
  assert.equal(audit.reviewReceipt.status,'reviewed');
  assert.equal(audit.qualityGate.passed,false);
  assert(audit.qualityGate.needs.includes('待人工质量复核'));

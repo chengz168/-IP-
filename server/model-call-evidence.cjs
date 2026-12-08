@@ -29,12 +29,13 @@ function beginModelCall(ctx,{capability,model,protocol,role,baseUrl,fallback=fal
  if(requestHash)entry.requestHash=requestHash;
  if(recorded){calls.push(entry);if(calls.length>100)calls.shift();callsByCheckpoint.set(ctx.checkpoint,calls);}
  const save=()=>{if(recorded)ctx.checkpoint({modelCalls:structuredClone(calls)});};save();
- return (phase,returnedModel,{requestId,requestHash,audioValidation}={})=>{
+ return (phase,returnedModel,{requestId,requestHash,outputTextHash,audioValidation}={})=>{
   entry.phase=phase;
   entry.endedAt=new Date().toISOString();
   if(typeof returnedModel==='string'&&returnedModel.trim())entry.returnedModel=returnedModel;
   if(typeof requestId==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(requestId))entry.requestId=requestId;
   if(typeof requestHash==='string'&&/^[a-f0-9]{64}$/i.test(requestHash))entry.requestHash=requestHash;
+  if(phase==='returned'&&typeof outputTextHash==='string'&&/^[a-f0-9]{64}$/u.test(outputTextHash))entry.outputTextHash=outputTextHash;
   if(audioValidation&&typeof audioValidation==='object')entry.audioValidation=structuredClone(audioValidation);
   save();
   return structuredClone(entry);

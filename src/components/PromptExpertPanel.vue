@@ -22,6 +22,12 @@ function audioSeconds(value){return Number.isFinite(value)?Number(value.toFixed(
 function audioRangeLabel(item){return audioSeconds(item.sourceRange.startMs/1000)+' → '+audioSeconds(item.sourceRange.endMs/1000);}
 function audioHashLabel(value){return value?value.slice(0,16)+'…':'未记录';}
 function receiptHashLabel(value){return value?value.slice(0,16)+'…':'未记录';}
+const titleReceiptStatus={
+ verified:'调用字段与返回正文摘要已核对。',
+ partial:'调用字段已核对，缺少可核对的返回正文摘要。',
+ conflict:'回执与本次调用记录冲突，无法作为有效证据。',
+ unverifiable:'缺少可唯一对应的本次调用记录，无法核对回执。'
+};
 function createdLabel(value){if(!value)return '时间未记录';const date=new Date(value);return Number.isNaN(date.getTime())?'时间未记录':date.toLocaleString('zh-CN');}
 function recommendationActionLabel(action){return {approve:'批准通过','review-optimization':'查看优化建议','manual-fix':'需要人工修复',apply:'自动应用优化'}[action]||'待处理';}
 </script>
@@ -36,7 +42,7 @@ function recommendationActionLabel(action){return {approve:'批准通过','revie
    <div class="prompt-expert-preflight-heading"><div><h5>生成前检查</h5><p>提示词专家会先检查结构、模型与输入来源；这里的“可提交”不代表真实成片质量已通过。</p></div><span class="prompt-expert-preflight-state" :data-state="props.preflight.blocking.length?'blocked':'ready'">{{props.preflight.blocking.length?'已阻断':'可提交结构预检'}}</span></div>
    <dl class="prompt-expert-preflight-facts">
     <div><dt>当前阶段</dt><dd>{{props.preflight.stageLabel}}</dd></div>
-    <div><dt>实际模型 / 协议</dt><dd>{{props.preflight.models}}</dd></div>
+    <div><dt>已配置模型 / 协议</dt><dd>{{props.preflight.models}}</dd></div>
     <div><dt>输入来源</dt><dd>{{props.preflight.source}}</dd></div>
     <div><dt>来源状态</dt><dd>{{props.preflight.sourceReady?'已检测到输入来源':'未准备好'}}</dd></div>
    </dl>
@@ -51,7 +57,11 @@ function recommendationActionLabel(action){return {approve:'批准通过','revie
   <template v-else>
    <article v-for="record in visible" :key="record.id" class="prompt-expert-record" :class="{active:active===record.id}">
     <div class="prompt-expert-record-head">
-     <div><strong>{{record.route||'当前内容路线待确认'}}</strong><span>{{promptExpertStatusLabel(record.status)}} · {{createdLabel(record.createdAt)}}</span></div>
+     <div>
+      <strong v-if="record.batchIndex">第 {{record.batchIndex}} 张{{record.batchName?' · '+record.batchName:''}}</strong>
+      <strong v-else>{{record.route||'当前内容路线待确认'}}</strong>
+      <span>{{promptExpertStatusLabel(record.status)}} · {{createdLabel(record.createdAt)}}</span>
+     </div>
      <span class="prompt-expert-quality" :data-passed="record.qualityGate.passed===true?'yes':record.qualityGate.needs.length&&!record.qualityGate.issues.length?'pending':record.qualityGate.passed===false?'no':'pending'">{{promptExpertQualityLabel(record.qualityGate.passed,record.qualityGate)}}</span>
     </div>
     <dl class="prompt-expert-facts">
@@ -83,6 +93,23 @@ function recommendationActionLabel(action){return {approve:'批准通过','revie
       <span v-else>未记录辅助模型调用。</span>
      </div>
      <p>服务状态和返回的模型名称来自本次运行记录，不代表已核验服务端实际使用的物理权重。</p>
+    </section>
+    <section v-for="receipt in record.titleReceipts" :key="receipt.kind" class="prompt-expert-execution-receipt" :aria-label="receipt.kind==='generation'?'标题生成回执':'标题审核回执'">
+     <h5>{{receipt.kind==='generation'?'标题生成回执':'标题审核回执'}}</h5>
+     <p class="prompt-expert-receipt-binding" :data-status="receipt.bindingStatus">{{titleReceiptStatus[receipt.bindingStatus]}}</p>
+     <dl>
+      <template v-if="receipt.bindingStatus==='verified'||receipt.bindingStatus==='partial'">
+       <div><dt>请求模型</dt><dd>{{receipt.requestedModel||'未记录'}}</dd></div>
+       <div><dt>服务返回模型</dt><dd>{{receipt.returnedModel||'服务端未报告'}}</dd></div>
+      </template>
+      <div v-else><dt>回执记载模型</dt><dd>{{receipt.model||'未记录'}}</dd></div>
+      <div><dt>协议</dt><dd>{{receipt.protocol?protocolLabel(receipt.protocol):'未记录'}}</dd></div>
+      <div><dt>请求 ID</dt><dd>{{receipt.requestId||'未记录'}}</dd></div>
+      <div><dt>请求摘要</dt><dd :title="receipt.requestHash">{{receiptHashLabel(receipt.requestHash)}}</dd></div>
+      <div><dt>提示词摘要</dt><dd :title="receipt.promptHash">{{receiptHashLabel(receipt.promptHash)}}</dd></div>
+      <div><dt>返回正文摘要</dt><dd :title="receipt.responseTextHash">{{receiptHashLabel(receipt.responseTextHash)}}</dd></div>
+      <div v-if="receipt.kind==='review'"><dt>保存的审核后文案摘要</dt><dd :title="receipt.outputTextHash">{{receiptHashLabel(receipt.outputTextHash)}}</dd></div>
+     </dl>
     </section>
     <section v-if="record.executionReceipt" class="prompt-expert-execution-receipt" aria-label="图片或视频执行回执">
      <h5>{{record.executionReceipt.bindingStatus==='verified'?'本次生成执行回执':'保存的生成回执'}}</h5>

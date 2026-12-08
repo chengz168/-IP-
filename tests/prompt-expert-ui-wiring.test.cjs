@@ -11,7 +11,7 @@ test('提示词专家面板接收生成前预检契约',()=>{
  const models=read('src/components/WorkflowModels.vue');
  assert.match(panel,/preflight:\{type:Object,default:null\}/);
  assert.match(panel,/生成前检查/);
- assert.match(panel,/实际模型 \/ 协议/);
+ assert.match(panel,/已配置模型 \/ 协议/);
  assert.match(models,/:preflight="stage\.preflight"/);
  assert.match(models,/buildPreflight\(step,rows,draft\.value\)/);
 });
