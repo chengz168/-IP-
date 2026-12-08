@@ -1,0 +1,527 @@
+/* 增强的响应式设计系统 */
+
+/* ========== 断点系统 ========== */
+:root {
+  --breakpoint-xs: 480px;
+  --breakpoint-sm: 768px;
+  --breakpoint-md: 1024px;
+  --breakpoint-lg: 1280px;
+  --breakpoint-xl: 1440px;
+  --breakpoint-2xl: 1920px;
+}
+
+/* ========== 间距系统 ========== */
+:root {
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+}
+
+/* ========== 字号系统 ========== */
+:root {
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 14px;    /* base */
+  --font-size-lg: 16px;
+  --font-size-xl: 18px;
+  --font-size-2xl: 22px;
+  --font-size-3xl: 28px;
+  --font-size-4xl: 36px;
+
+  /* 行高 */
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.75;
+  --line-height-loose: 2;
+}
+
+/* 舒适模式（默认） */
+.app[data-size="comfortable"] {
+  --font-size-base: 14px;
+  --space-multiplier: 1;
+}
+
+/* 紧凑模式 */
+.app[data-size="compact"] {
+  --font-size-base: 13px;
+  --space-multiplier: 0.875;
+
+  --space-2: 7px;
+  --space-3: 10px;
+  --space-4: 14px;
+  --space-6: 20px;
+  --space-8: 28px;
+}
+
+/* 大字模式 */
+.app[data-size="large"] {
+  --font-size-base: 16px;
+  --space-multiplier: 1.125;
+
+  --space-2: 9px;
+  --space-3: 14px;
+  --space-4: 18px;
+  --space-6: 27px;
+  --space-8: 36px;
+}
+
+/* ========== 移除固定最小宽度 ========== */
+.app {
+  min-width: auto; /* 移除 900px 限制 */
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+/* ========== 工作流布局响应式 ========== */
+.workflow {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(200px, 249px) minmax(0, 1fr);
+  gap: 14px;
+}
+
+/* 中等屏幕 */
+@media (max-width: 1280px) {
+  .workflow {
+    grid-template-columns: minmax(180px, 224px) minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+
+/* 平板 */
+@media (max-width: 1024px) {
+  .workflow {
+    grid-template-columns: 1fr;
+  }
+
+  .step-sidebar {
+    max-height: none;
+    border-radius: 16px;
+  }
+
+  .steps {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .steps:before {
+    display: none; /* 隐藏连接线 */
+  }
+
+  .steps > button {
+    min-width: 140px;
+    flex-shrink: 0;
+    height: 60px;
+  }
+
+  .sidebar-task {
+    display: none;
+  }
+}
+
+/* 小屏幕 */
+@media (max-width: 768px) {
+  .app>main {
+    padding: 12px 12px 20px;
+  }
+
+  .workflow {
+    gap: 10px;
+  }
+
+  .stage-body {
+    padding: 16px;
+  }
+
+  .two-columns {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .steps > button {
+    min-width: 120px;
+    padding: 0 8px;
+  }
+
+  .steps > button strong {
+    font-size: var(--app-font-size-caption);
+  }
+
+  .steps > button em {
+    font-size: var(--app-font-size-section-title);
+  }
+}
+
+/* ========== 标题栏响应式 ========== */
+@media (max-width: 1024px) {
+  .titlebar {
+    padding-left: 12px;
+  }
+
+  .environment-title-button {
+    max-width: 140px;
+    margin-right: 8px;
+  }
+
+  .top-menu>button span {
+    display: none; /* 隐藏"菜单"文字 */
+  }
+
+  .user-button span:not(.avatar) {
+    display: none; /* 只保留头像 */
+  }
+}
+
+@media (max-width: 768px) {
+  .titlebar {
+    height: 50px;
+  }
+
+  .brand strong {
+    display: none; /* 只显示图标 */
+  }
+
+  .brand-symbol {
+    width: 36px;
+    height: 36px;
+  }
+
+  .environment-title-button {
+    display: none; /* 移动端隐藏 */
+  }
+}
+
+/* ========== 编辑布局响应式 ========== */
+.edit-columns {
+  display: grid;
+  grid-template-columns: 208px minmax(230px, .85fr) minmax(280px, 1.05fr);
+  gap: 12px;
+  height: calc(100% - 88px);
+  min-height: 460px;
+}
+
+@media (max-width: 1280px) {
+  .edit-columns {
+    grid-template-columns: 180px minmax(200px, .9fr) minmax(240px, 1fr);
+    gap: 10px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .edit-columns {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 0;
+  }
+
+  .edit-nav {
+    display: flex;
+    overflow-x: auto;
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .edit-nav > button {
+    min-width: 150px;
+    flex-shrink: 0;
+  }
+}
+
+/* ========== 卡片网格响应式 ========== */
+.asset-grid,
+.resource-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 18px;
+}
+
+@media (max-width: 1024px) {
+  .asset-grid,
+  .resource-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px;
+  }
+}
+
+@media (max-width: 768px) {
+  .asset-grid,
+  .resource-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .asset-grid,
+  .resource-grid {
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    gap: 10px;
+  }
+}
+
+/* ========== 封面编辑器响应式 ========== */
+.cover-layout {
+  display: grid;
+  grid-template-columns: 40% 60%;
+  min-height: 0;
+  flex: 1;
+}
+
+@media (max-width: 1024px) {
+  .cover-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .cover-preview {
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+}
+
+.cover-templates {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 11px;
+}
+
+@media (max-width: 1280px) {
+  .cover-templates {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 9px;
+  }
+}
+
+@media (max-width: 768px) {
+  .cover-templates {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+/* ========== 设置页面响应式 ========== */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
+  min-height: 76vh;
+}
+
+@media (max-width: 1024px) {
+  .settings-layout {
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+@media (max-width: 768px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .settings-nav {
+    display: flex;
+    overflow-x: auto;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .settings-nav button {
+    min-width: 100px;
+    flex-shrink: 0;
+  }
+
+  .settings-content {
+    padding: 20px 16px;
+  }
+}
+
+/* ========== 操作状态栏响应式 ========== */
+.operation-status {
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.operation-status > .icon,
+.operation-status > button {
+  flex-shrink: 0;
+}
+
+.operation-activity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+/* ========== Toast 响应式 ========== */
+.toast,
+.enhanced-toast {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(800px, calc(100vw - 32px));
+}
+
+@media (max-width: 768px) {
+  .toast,
+  .enhanced-toast {
+    bottom: 20px;
+    max-width: calc(100vw - 24px);
+  }
+}
+
+/* ========== 模态框响应式 ========== */
+.modal {
+  width: 530px;
+  max-width: 95vw;
+  max-height: 90vh;
+}
+
+.modal.wide {
+  width: 920px;
+}
+
+@media (max-width: 1024px) {
+  .modal.wide {
+    width: 90vw;
+  }
+}
+
+@media (max-width: 768px) {
+  .modal,
+  .modal.wide {
+    width: 95vw;
+    max-height: 95vh;
+  }
+
+  .modal-backdrop {
+    padding: 16px;
+  }
+}
+
+/* ========== 管理页面响应式 ========== */
+.management-page,
+.help-page {
+  height: 100%;
+  overflow: auto;
+  padding: 15px 24px 25px;
+}
+
+@media (max-width: 768px) {
+  .management-page,
+  .help-page {
+    padding: 12px 16px 20px;
+  }
+}
+
+.asset-management {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
+  min-height: 75%;
+}
+
+@media (max-width: 1024px) {
+  .asset-management {
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+@media (max-width: 768px) {
+  .asset-management {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .category-nav {
+    display: flex;
+    overflow-x: auto;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .category-nav > button {
+    min-width: 100px;
+    flex-shrink: 0;
+  }
+}
+
+/* ========== 工具栏响应式 ========== */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .toolbar {
+    gap: 6px;
+  }
+
+  .toolbar > .search {
+    max-width: 100%;
+    flex: 1 1 auto;
+  }
+}
+
+/* ========== 按钮响应式 ========== */
+@media (max-width: 768px) {
+  button {
+    padding: 7px 11px;
+    gap: 6px;
+  }
+
+  .primary,
+  .next,
+  .previous {
+    min-height: 40px;
+  }
+}
+
+/* ========== 表格响应式 ========== */
+@media (max-width: 1024px) {
+  table {
+    font-size: var(--app-font-size-micro);
+  }
+
+  th,
+  td {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 768px) {
+  /* 在小屏幕上可以考虑卡片布局替代表格 */
+  .task-table table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+/* ========== 滚动条优化 ========== */
+@media (max-width: 1024px) {
+  ::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+}

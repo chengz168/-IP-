@@ -1,0 +1,508 @@
+/* 增强的动画和过渡效果 */
+
+/* ========== 缓动函数 ========== */
+:root {
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-bounce: cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  --ease-smooth: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+/* ========== 页面切换动画 ========== */
+.page-enter-active,
+.page-leave-active {
+  transition: all 0.3s var(--ease-in-out);
+}
+
+.page-enter-from {
+  opacity: 0;
+  transform: translateX(20px);
+}
+
+.page-leave-to {
+  opacity: 0;
+  transform: translateX(-20px);
+}
+
+/* ========== 淡入淡出 ========== */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.3s var(--ease-out);
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* ========== 滑入滑出 ========== */
+.slide-up-enter-active,
+.slide-up-leave-active {
+  transition: all 0.3s var(--ease-in-out);
+}
+
+.slide-up-enter-from {
+  opacity: 0;
+  transform: translateY(20px);
+}
+
+.slide-up-leave-to {
+  opacity: 0;
+  transform: translateY(-20px);
+}
+
+/* ========== 缩放动画 ========== */
+.scale-enter-active,
+.scale-leave-active {
+  transition: all 0.2s var(--ease-out);
+}
+
+.scale-enter-from,
+.scale-leave-to {
+  opacity: 0;
+  transform: scale(0.95);
+}
+
+/* ========== 列表过渡 ========== */
+.list-move,
+.list-enter-active,
+.list-leave-active {
+  transition: all 0.3s var(--ease-in-out);
+}
+
+.list-enter-from,
+.list-leave-to {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+.list-leave-active {
+  position: absolute;
+}
+
+/* 交错动画 */
+.list-item {
+  transition: all 0.3s var(--ease-in-out);
+}
+
+.list-enter-active {
+  transition-delay: calc(var(--i, 0) * 50ms);
+}
+
+/* ========== 模态框动画 ========== */
+.modal-backdrop {
+  animation: backdrop-fade-in 0.3s var(--ease-out);
+}
+
+@keyframes backdrop-fade-in {
+  from {
+    opacity: 0;
+    backdrop-filter: blur(0);
+  }
+  to {
+    opacity: 1;
+    backdrop-filter: blur(4px);
+  }
+}
+
+.modal {
+  animation: modal-slide-up 0.3s var(--ease-out);
+}
+
+@keyframes modal-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(30px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ========== Toast 动画 ========== */
+.toast,
+.enhanced-toast {
+  animation: toast-slide-up 0.3s var(--ease-out);
+}
+
+@keyframes toast-slide-up {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* Toast 退出动画 */
+.toast-leave,
+.enhanced-toast-leave {
+  animation: toast-fade-out 0.2s var(--ease-in);
+}
+
+@keyframes toast-fade-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+}
+
+/* ========== 按钮交互动画 ========== */
+button {
+  transition: all 0.15s var(--ease-out);
+  position: relative;
+  overflow: hidden;
+}
+
+button:hover {
+  transform: translateY(-1px);
+}
+
+button:active {
+  transform: translateY(0) scale(0.98);
+}
+
+button.primary:hover {
+  box-shadow: 0 8px 24px rgba(96, 68, 245, 0.4);
+}
+
+/* 波纹效果 */
+button::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+  transform: translate(-50%, -50%);
+  transition: width 0.6s, height 0.6s;
+}
+
+button:active::after {
+  width: 200px;
+  height: 200px;
+  opacity: 0;
+}
+
+/* ========== 卡片悬停动画 ========== */
+.card,
+.asset-card,
+.resource-card {
+  transition: all 0.2s var(--ease-out);
+}
+
+.card:hover,
+.asset-card:hover,
+.resource-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+/* ========== 输入框焦点动画 ========== */
+input,
+textarea,
+select {
+  transition: all 0.2s var(--ease-out);
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  transform: translateY(-1px);
+}
+
+/* ========== 加载动画 ========== */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.pulse {
+  animation: pulse 2s var(--ease-in-out) infinite;
+}
+
+/* ========== 骨架屏加载动画 ========== */
+@keyframes skeleton-loading {
+  0% {
+    background-position: -200px 0;
+  }
+  100% {
+    background-position: calc(200px + 100%) 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface) 0%,
+    var(--surface-hover) 20%,
+    var(--surface) 40%,
+    var(--surface) 100%
+  );
+  background-size: 200px 100%;
+  animation: skeleton-loading 1.5s infinite linear;
+  border-radius: 4px;
+}
+
+.skeleton-text {
+  height: 12px;
+  margin-bottom: 8px;
+}
+
+.skeleton-title {
+  height: 20px;
+  width: 60%;
+  margin-bottom: 12px;
+}
+
+.skeleton-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+/* ========== 进度条动画 ========== */
+@keyframes progress-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.progress-fill::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.3),
+    transparent
+  );
+  animation: progress-shimmer 2s infinite;
+}
+
+/* 不确定进度 */
+@keyframes progress-indeterminate {
+  0% {
+    left: -40%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+.progress-indeterminate {
+  position: relative;
+  overflow: hidden;
+}
+
+.progress-indeterminate::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: progress-indeterminate 1.5s infinite var(--ease-in-out);
+}
+
+/* ========== 通知徽章动画 ========== */
+@keyframes badge-bounce {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+}
+
+.badge-new {
+  animation: badge-bounce 0.5s var(--ease-bounce);
+}
+
+/* ========== 注意力动画 ========== */
+@keyframes attention-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-5px);
+  }
+  75% {
+    transform: translateX(5px);
+  }
+}
+
+.attention-shake {
+  animation: attention-shake 0.3s var(--ease-in-out);
+}
+
+@keyframes attention-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(190, 131, 255, 0.7);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(190, 131, 255, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(190, 131, 255, 0);
+  }
+}
+
+.attention-pulse {
+  animation: attention-pulse 2s infinite;
+}
+
+/* ========== 状态转换动画 ========== */
+.status-change {
+  animation: status-change 0.4s var(--ease-out);
+}
+
+@keyframes status-change {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* ========== 展开/折叠动画 ========== */
+.expand-enter-active,
+.expand-leave-active {
+  transition: all 0.3s var(--ease-in-out);
+  overflow: hidden;
+}
+
+.expand-enter-from,
+.expand-leave-to {
+  max-height: 0;
+  opacity: 0;
+}
+
+.expand-enter-to,
+.expand-leave-from {
+  max-height: 500px;
+  opacity: 1;
+}
+
+/* ========== 操作状态栏动画 ========== */
+.operation-status {
+  animation: slide-up-from-bottom 0.3s var(--ease-out);
+}
+
+@keyframes slide-up-from-bottom {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 100%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* ========== 步骤指示器动画 ========== */
+.steps > button.active {
+  animation: step-activate 0.4s var(--ease-out);
+}
+
+@keyframes step-activate {
+  0% {
+    transform: scale(0.95);
+  }
+  50% {
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.step-icon {
+  transition: all 0.3s var(--ease-out);
+}
+
+.steps > button.active .step-icon {
+  animation: icon-pulse 0.6s var(--ease-out);
+}
+
+@keyframes icon-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.15);
+  }
+}
+
+/* ========== 媒体预览加载动画 ========== */
+.media-preview.loading {
+  position: relative;
+}
+
+.media-preview.loading::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--surface);
+  animation: skeleton-loading 1.5s infinite linear;
+}
+
+/* ========== 拖拽动画 ========== */
+.dragging {
+  opacity: 0.5;
+  transform: scale(0.98);
+  transition: all 0.2s var(--ease-out);
+}
+
+.drag-over {
+  background: rgba(190, 131, 255, 0.1);
+  border-color: var(--accent);
+  transition: all 0.2s var(--ease-out);
+}
+
+/* ========== 尊重用户偏好 ========== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .spin {
+    animation: none !important;
+  }
+}

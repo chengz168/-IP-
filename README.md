@@ -28,7 +28,9 @@ npm run build
 npm start
 ```
 
-本机已初始化的日常工作区使用 `启动本地工作台.cmd`，读取 `workspaces/local-studio` 并使用该工作区独立的Electron profile。尚未初始化时会拒绝启动，避免覆盖已有数据。`启动超级IP智能体.cmd` 和 `npm start` 是通用源码入口，默认数据目录与日常工作区不同。
+本机已初始化的日常工作区使用 `启动本地工作台.cmd` 或 `启动超级IP智能体.cmd`，也可以使用 `自动构建并启动.cmd` 先构建再打开。它们读取 `workspaces/local-studio`，使用该工作区独立的 Electron 配置目录。尚未初始化时启动器会直接提示。通用源码入口 `npm start` 默认使用 `data`。已打开日常工作台时，启动器会尝试唤起现有窗口。要载入新构建，请保存工作、正常关闭窗口后再打开。
+
+`.claude/settings.example.json` 仅用于归档构建钩子示例。
 
 浏览器开发预览使用 `npm run dev`。不要让多个服务同时写同一数据目录。运行目录由 `--studio-data-dir=绝对路径` 指定；源码通用入口未指定时使用 `data`，打包程序使用Windows用户数据目录下的 `studio`。
 

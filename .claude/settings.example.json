@@ -1,0 +1,35 @@
+{
+  "hooks": {
+    "afterEdit": "node .claude/hooks/after-changes.js",
+    "afterWrite": "node .claude/hooks/after-changes.js"
+  },
+  "permissions": {
+    "allow": [
+      "read:src/**",
+      "read:server/**",
+      "read:electron/**",
+      "read:docs/**",
+      "read:package.json",
+      "read:README.md",
+      "read:.claude/**",
+      "write:src/**",
+      "write:docs/**",
+      "write:.claude/**",
+      "execute:npm run build",
+      "execute:npm run dev",
+      "execute:npm test",
+      "execute:git status",
+      "execute:node scripts/**"
+    ]
+  },
+  "build": {
+    "auto": true,
+    "afterChanges": true,
+    "command": "npm run build",
+    "logFile": ".planning/build-log.txt"
+  },
+  "notifications": {
+    "buildComplete": true,
+    "buildFailed": true
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "version": "1.0.0",
+  "description": "自动构建配置文件",
+
+  "build": {
+    "enabled": true,
+    "command": "npm run build",
+    "checkChanges": true,
+    "autoStart": false,
+    "timeout": 120000
+  },
+
+  "triggers": {
+    "afterEdit": true,
+    "afterWrite": true,
+    "watchPatterns": [
+      "src/**/*.vue",
+      "src/**/*.js",
+      "src/**/*.ts",
+      "src/**/*.css",
+      "src/**/*.jsx",
+      "src/**/*.tsx"
+    ],
+    "excludePatterns": [
+      "node_modules/**",
+      "dist/**",
+      ".git/**",
+      "evidence/**",
+      "workspaces/**",
+      "outputs/**",
+      "**/*.test.js",
+      "**/*.spec.js"
+    ]
+  },
+
+  "notifications": {
+    "buildStart": true,
+    "buildSuccess": true,
+    "buildFailed": true,
+    "showDuration": true,
+    "showFileCount": false
+  },
+
+  "logging": {
+    "enabled": true,
+    "logFile": ".planning/build-log.txt",
+    "maxLogSize": 1048576,
+    "keepLogs": 30
+  },
+
+  "advanced": {
+    "clearConsole": false,
+    "verbose": false,
+    "parallel": false,
+    "skipTests": false
+  },
+
+  "customCommands": {
+    "preBuild": "",
+    "postBuild": "",
+    "onSuccess": "",
+    "onFailed": ""
+  }
+}

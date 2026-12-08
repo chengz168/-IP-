@@ -1,0 +1,354 @@
+/* 增强的主题系统 */
+
+/* ========== 默认暗色主题（优化对比度） ========== */
+:root {
+  /* 文本颜色 */
+  --text-primary: #f5f7ff;
+  --text-secondary: #d0d5e6;
+  --text-muted: #a5b0cc;
+  --text-disabled: #6b7280;
+
+  /* 背景色 */
+  --bg: #1b1d29;
+  --panel: #242632;
+  --surface: #20222e;
+  --surface-hover: #2a2c3a;
+
+  /* 边框 */
+  --border: #45405d;
+  --border-light: rgba(255, 255, 255, 0.06);
+  --border-hover: #7b679b;
+
+  /* 品牌色 */
+  --purple: #b653ed;
+  --blue: #3d54ff;
+  --accent: #c27aff;
+
+  /* 状态色（增强对比度） */
+  --success: #52d4a0;
+  --success-bg: rgba(82, 212, 160, 0.1);
+  --success-border: rgba(82, 212, 160, 0.3);
+
+  --warning: #ffb648;
+  --warning-bg: rgba(255, 182, 72, 0.1);
+  --warning-border: rgba(255, 182, 72, 0.3);
+
+  --error: #ff6b7d;
+  --error-bg: rgba(255, 107, 125, 0.1);
+  --error-border: rgba(255, 107, 125, 0.3);
+
+  --info: #5b9eff;
+  --info-bg: rgba(91, 158, 255, 0.1);
+  --info-border: rgba(91, 158, 255, 0.3);
+
+  /* 渐变 */
+  --gradient-primary: linear-gradient(108deg, #d25ef2, #3b52ff);
+  --gradient-warm: linear-gradient(120deg, #ffba27, #ff415b);
+  --gradient-purple: linear-gradient(120deg, #b362ff, #5453ff);
+
+  /* 阴影 */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.5);
+  --shadow-xl: 0 25px 90px rgba(0, 0, 0, 0.6);
+
+  /* 焦点环 */
+  --focus-ring: 0 0 0 3px rgba(190, 131, 255, 0.3);
+  --focus-ring-error: 0 0 0 3px rgba(255, 107, 125, 0.3);
+}
+
+/* ========== 午夜主题（已有，优化） ========== */
+.app[data-theme="midnight"] {
+  --bg: #0f1419;
+  --panel: #1a283e;
+  --surface: #172337;
+  --surface-hover: #1f2d47;
+  --border: #384e71;
+  --text-primary: #e8eef7;
+  --text-secondary: #c5d1e3;
+  --text-muted: #8fa3c0;
+}
+
+/* ========== 高对比度主题 ========== */
+.app[data-theme="high-contrast"] {
+  --bg: #000000;
+  --panel: #1a1a1a;
+  --surface: #0d0d0d;
+  --surface-hover: #262626;
+  --border: #666666;
+  --border-light: #444444;
+  --border-hover: #888888;
+
+  --text-primary: #ffffff;
+  --text-secondary: #e6e6e6;
+  --text-muted: #b3b3b3;
+  --text-disabled: #808080;
+
+  --accent: #bb88ff;
+  --purple: #cc77ff;
+
+  --success: #66ff99;
+  --warning: #ffcc44;
+  --error: #ff6666;
+  --info: #66ccff;
+}
+
+/* ========== 浅色主题（新增） ========== */
+.app[data-theme="light"] {
+  --bg: #f5f7fa;
+  --panel: #ffffff;
+  --surface: #fafbfc;
+  --surface-hover: #f0f2f5;
+  --border: #d1d5db;
+  --border-light: #e5e7eb;
+  --border-hover: #9ca3af;
+
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #6b7280;
+  --text-disabled: #9ca3af;
+
+  --accent: #7c3aed;
+  --purple: #8b5cf6;
+  --blue: #3b82f6;
+
+  --success: #10b981;
+  --success-bg: rgba(16, 185, 129, 0.1);
+  --success-border: rgba(16, 185, 129, 0.3);
+
+  --warning: #f59e0b;
+  --warning-bg: rgba(245, 158, 11, 0.1);
+  --warning-border: rgba(245, 158, 11, 0.3);
+
+  --error: #ef4444;
+  --error-bg: rgba(239, 68, 68, 0.1);
+  --error-border: rgba(239, 68, 68, 0.3);
+
+  --info: #3b82f6;
+  --info-bg: rgba(59, 130, 246, 0.1);
+  --info-border: rgba(59, 130, 246, 0.3);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.1);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.15);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.2);
+  --shadow-xl: 0 20px 60px rgba(0, 0, 0, 0.25);
+
+  /* 浅色主题专用样式调整 */
+  color: var(--text-primary);
+  background: var(--bg);
+}
+
+.app[data-theme="light"] .titlebar {
+  background: var(--panel);
+  border-bottom-color: var(--border);
+}
+
+.app[data-theme="light"] button {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.app[data-theme="light"] button:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.app[data-theme="light"] input,
+.app[data-theme="light"] textarea,
+.app[data-theme="light"] select {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.app[data-theme="light"] .card {
+  background: var(--panel);
+  border-color: var(--border-light);
+}
+
+/* ========== 专注模式（减少视觉干扰） ========== */
+.app[data-theme="focus"] {
+  --purple: #8855cc;
+  --accent: #9966dd;
+  --gradient-primary: linear-gradient(108deg, #9966dd, #5566cc);
+  --gradient-purple: linear-gradient(120deg, #8855cc, #5566cc);
+
+  /* 减少阴影效果 */
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.app[data-theme="focus"] .steps:before {
+  background: linear-gradient(#8855cc, #4a4a5a 80%, transparent);
+}
+
+.app[data-theme="focus"] .brand-symbol {
+  box-shadow: none;
+  border-color: #8855cc;
+}
+
+/* ========== 通用组件主题适配 ========== */
+
+/* 按钮 */
+button {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+button:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.primary {
+  background: var(--gradient-primary);
+  border: none;
+  color: white;
+}
+
+/* 输入框 */
+input,
+textarea,
+select {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 卡片 */
+.card {
+  background: var(--surface);
+  border-color: var(--border-light);
+}
+
+.card:hover {
+  background: var(--surface-hover);
+}
+
+/* 状态指示器 */
+.badge.succeeded,
+.step-status.ready {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.badge.failed,
+.badge.unknown,
+.badge.interrupted {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.badge.running {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info);
+}
+
+/* 错误状态 */
+input.error,
+textarea.error {
+  border-color: var(--error);
+  box-shadow: var(--focus-ring-error);
+}
+
+.error-panel {
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error);
+}
+
+/* Toast 主题适配 */
+.enhanced-toast.success {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.enhanced-toast.error {
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error);
+}
+
+.enhanced-toast.warning {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.enhanced-toast.info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info);
+}
+
+/* ========== 焦点指示器增强 ========== */
+*:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ========== 滚动条主题 ========== */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--accent);
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--surface);
+}
+
+.app[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: var(--border-hover);
+}
+
+.app[data-theme="light"] ::-webkit-scrollbar-track {
+  background: var(--border-light);
+}
+
+/* ========== 选中文本颜色 ========== */
+::selection {
+  background: rgba(190, 131, 255, 0.3);
+  color: var(--text-primary);
+}
+
+.app[data-theme="light"] ::selection {
+  background: rgba(124, 58, 237, 0.2);
+}
+
+/* ========== 颜色方案自动适配 ========== */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    /* 如果用户偏好浅色且未设置主题，可以考虑默认使用浅色 */
+    /* 当前保持暗色为默认 */
+  }
+}
